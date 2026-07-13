@@ -1,0 +1,3 @@
+# ZeroKey org root-contract backup schedule (hourly)
+# Install on production worker host when systemd timer is not used.
+10 * * * * cd /opt/zerokey/backend && /usr/bin/node scripts/backup-org-root-contract-store.js --json /var/log/zerokey/org-root-contract-backup-report.json >> /var/log/zerokey/org-root-contract-backup.log 2>&1

@@ -1,0 +1,11 @@
+[Unit]
+Description=ZeroKey Org Root-Contract Backup Schedule
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+RandomizedDelaySec=180
+Unit=org-root-contract-backup.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,61 @@
+<svg width="1440" height="860" viewBox="0 0 1440 860" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgC" x1="0" y1="0" x2="1440" y2="860" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#061126"/>
+      <stop offset="1" stop-color="#041029"/>
+    </linearGradient>
+    <linearGradient id="panelC" x1="180" y1="110" x2="1260" y2="760" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0A1B3A"/>
+      <stop offset="1" stop-color="#0A1A34"/>
+    </linearGradient>
+    <filter id="shadowC" x="130" y="80" width="1180" height="760" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="24" stdDeviation="22" flood-color="#000" flood-opacity="0.46"/>
+    </filter>
+  </defs>
+
+  <rect width="1440" height="860" fill="url(#bgC)"/>
+  <circle cx="1220" cy="120" r="220" fill="#10B98122"/>
+  <circle cx="180" cy="760" r="240" fill="#38BDF822"/>
+
+  <g filter="url(#shadowC)">
+    <rect x="160" y="100" width="1120" height="680" rx="24" fill="url(#panelC)" stroke="#35507A" stroke-opacity="0.52"/>
+  </g>
+
+  <text x="216" y="178" fill="#ECF4FF" font-size="40" font-family="Segoe UI, Arial, sans-serif" font-weight="800">Vault Operations and Watchtower</text>
+  <text x="216" y="214" fill="#9DB8DD" font-size="20" font-family="Segoe UI, Arial, sans-serif">Secure item handling with weak, reused, and compromised signal tracking.</text>
+
+  <rect x="216" y="252" width="332" height="160" rx="18" fill="#0E2548" stroke="#3B5C8F"/>
+  <text x="246" y="302" fill="#9BEAD1" font-size="16" font-family="Segoe UI, Arial, sans-serif" font-weight="700">OVERALL HEALTH</text>
+  <text x="246" y="364" fill="#EAF2FF" font-size="60" font-family="Segoe UI, Arial, sans-serif" font-weight="800">78</text>
+
+  <rect x="574" y="252" width="154" height="160" rx="18" fill="#0F2342" stroke="#31517E"/>
+  <text x="604" y="298" fill="#8FC6FF" font-size="15" font-family="Segoe UI, Arial, sans-serif" font-weight="700">TOTAL</text>
+  <text x="620" y="360" fill="#EAF2FF" font-size="52" font-family="Segoe UI, Arial, sans-serif" font-weight="800">46</text>
+
+  <rect x="744" y="252" width="154" height="160" rx="18" fill="#0F2342" stroke="#31517E"/>
+  <text x="772" y="298" fill="#66F2C8" font-size="15" font-family="Segoe UI, Arial, sans-serif" font-weight="700">STRONG</text>
+  <text x="788" y="360" fill="#D4FFF2" font-size="52" font-family="Segoe UI, Arial, sans-serif" font-weight="800">28</text>
+
+  <rect x="914" y="252" width="154" height="160" rx="18" fill="#0F2342" stroke="#31517E"/>
+  <text x="944" y="298" fill="#FBD38D" font-size="15" font-family="Segoe UI, Arial, sans-serif" font-weight="700">MEDIUM</text>
+  <text x="963" y="360" fill="#FFF2D8" font-size="52" font-family="Segoe UI, Arial, sans-serif" font-weight="800">8</text>
+
+  <rect x="1084" y="252" width="154" height="160" rx="18" fill="#0F2342" stroke="#31517E"/>
+  <text x="1114" y="298" fill="#FDA4AF" font-size="15" font-family="Segoe UI, Arial, sans-serif" font-weight="700">WEAK</text>
+  <text x="1142" y="360" fill="#FFE1E7" font-size="52" font-family="Segoe UI, Arial, sans-serif" font-weight="800">10</text>
+
+  <rect x="216" y="442" width="1022" height="306" rx="18" fill="#0B1F40" stroke="#2D4F81"/>
+  <text x="250" y="486" fill="#EAF3FF" font-size="30" font-family="Segoe UI, Arial, sans-serif" font-weight="800">Action Items</text>
+
+  <rect x="250" y="512" width="954" height="62" rx="12" fill="#132B52"/>
+  <text x="276" y="551" fill="#FFD38A" font-size="18" font-family="Segoe UI, Arial, sans-serif" font-weight="700">Weak Password Detected</text>
+  <text x="760" y="551" fill="#D2E5FF" font-size="16" font-family="Segoe UI, Arial, sans-serif">Rotate now</text>
+
+  <rect x="250" y="586" width="954" height="62" rx="12" fill="#132B52"/>
+  <text x="276" y="625" fill="#FFB4BF" font-size="18" font-family="Segoe UI, Arial, sans-serif" font-weight="700">Compromised Password Match</text>
+  <text x="760" y="625" fill="#D2E5FF" font-size="16" font-family="Segoe UI, Arial, sans-serif">Replace now</text>
+
+  <rect x="250" y="660" width="954" height="62" rx="12" fill="#132B52"/>
+  <text x="276" y="699" fill="#8CE9FF" font-size="18" font-family="Segoe UI, Arial, sans-serif" font-weight="700">Reused Password Across Accounts</text>
+  <text x="760" y="699" fill="#D2E5FF" font-size="16" font-family="Segoe UI, Arial, sans-serif">Fix duplicates</text>
+</svg>

@@ -1,0 +1,285 @@
+WHITEPAPER
+ZeroKey Organization
+Secure shared vault infrastructure for teams, governance, auditability, and enterprise 
+identity readiness
+Document boundary. This whitepaper covers the Organization product only. A separate Admin whitepaper, 
+including super-admin workflows and control-plane design, is intentionally excluded and reserved for a later 
+document.
+Version v1.0 working draft
+Document class Product architecture whitepaper
+Prepared for ZeroKey Organization
+Prepared as a polished PDF-ready draft for product definition and internal review.
+
+ZeroKey Organization Whitepaper
+Confidential Working Draft Page 2
+Abstract
+ZeroKey Organization is the team and business layer of the ZeroKey platform. It is designed to secure 
+organization-owned credentials, shared vaults, access assignments, governance workflows, audit visibility, and 
+enterprise identity integrations without reducing the product to a simple multi-user copy of the personal vault. 
+This document defines the scope, security levels, architecture, cryptographic model, lifecycle controls, and 
+compliance-oriented positioning of the Organization product. It also preserves an explicit boundary: the 
+dedicated Admin whitepaper is not included here and will be authored separately.
+Reading note: this document focuses on organization-owned risk, shared vault security, and enterprise readiness. 
+Personal vault controls remain outside scope except where boundary clarification is needed.
+Document Map
+1. Executive Summary
+2. Product Boundary and Scope
+3. Problems the Organization Product Solves
+4. Organization Operating Model
+5. Shared Vault Architecture
+6. Roles, Groups, and Permission Design
+7. Organization Security Levels
+8. Organization Security Center
+9. Cryptographic Security Architecture
+10. Authentication, SSO, and SCIM Alignment
+11. Governance, Audit, and SIEM Readiness
+12. Offboarding, Recovery, and Continuity
+13. SOC 2 Readiness and Compliance Positioning
+14. Feature Matrix
+15. Final Positioning Statement
+1. Executive Summary
+ZeroKey Organization is the secure team layer of the ZeroKey ecosystem. It is intended for startups, internal 
+teams, departments, and growing companies that need to manage shared credentials, internal secrets, 
+operational access, and lifecycle controls without relying on chat messages, spreadsheets, or broad all-access 
+folders.
+The Organization product is built around five goals: secure shared-vault collaboration, clean role-based access 
+control, measurable security posture, auditable operations, and enterprise identity readiness. It should feel 
+substantially more mature than a consumer vault with multiple users attached to it.
+This whitepaper positions the product as the operational access layer of a business. It covers the organization 
+workspace, shared vaults, groups, permission models, identity integrations, governance architecture, 
+cryptographic security design, and continuity controls. A dedicated Admin whitepaper will later expand on 
+super-admin control planes and deep administrative workflows.
+2. Product Boundary and Scope
+ZeroKey Organization is not a copy of Personal Vault. The product boundary is defined by ownership and 
+operating context.
+• Personal Vault protects private, user-owned credentials, personal recovery, and private security posture.
+
+ZeroKey Organization Whitepaper
+Confidential Working Draft Page 3
+• Organization protects business-owned credentials, shared access, team governance, auditability, policy 
+enforcement, and continuity.
+• Organization security scoring must evaluate organization-owned risk rather than private employee secrets.
+• Dedicated super-admin console design is intentionally excluded from this document and reserved for a 
+separate Admin whitepaper.
+3. Problems the Organization Product Solves
+The Organization layer exists because real businesses fail in predictable ways once secrets are shared across 
+multiple people.
+• Credentials are distributed through chat, email, or screenshots.
+• Permissions are too broad and persist after role changes.
+• Critical shared accounts are never rotated after employee exit.
+• No one can answer who viewed, copied, exported, or changed a secret.
+• External contractors receive access longer than intended.
+• Shared TOTP seeds, recovery materials, and API keys end up in informal storage.
+• Audit, governance, and compliance are treated as afterthoughts instead of system features.
+4. Organization Operating Model
+An organization in ZeroKey should function as an encrypted business workspace. It contains owners, admins, 
+members, groups, shared vaults, organization-level policies, audit history, identity settings, and continuity 
+controls.
+This workspace is a clear trust boundary: one organization cannot access another, policies remain scoped, 
+reporting stays organization-specific, and security posture is calculated at the organization layer.
+• Suitable for teams ranging from small startup groups to enterprise departments.
+• Supports business units such as Finance, Infrastructure, HR, Customer Operations, and Leadership.
+• Keeps access assignment and security posture measurable at organization scope.
+5. Shared Vault Architecture
+The core functional object is the Shared Vault. A shared vault is an encrypted container for organization-
+managed secrets and sensitive operational records.
+• Each shared vault should carry a title, description, department or function tag, member assignments, group 
+assignments, scoped permissions, and activity history.
+• Vaults should support reveal policies, export policies, approval rules, and versioned changes.
+• Department-specific vaults such as Infrastructure, Finance, HR Systems, and Emergency Access should 
+remain isolated rather than being collapsed into one flat workspace.
+This architecture prevents the common failure mode where every member inherits visibility into every shared 
+secret. Instead, each vault becomes a controlled trust domain with independent access and policy behavior.
+
+ZeroKey Organization Whitepaper
+Confidential Working Draft Page 4
+6. Roles, Groups, and Permission Design
+ZeroKey Organization should use two layers of access structure: organization-level roles and scalable access 
+assignment through groups.
+• Owner: controls organization-critical settings, continuity configuration, and top-level authority.
+• Admin: manages members, groups, vault access, and operational policies without implicitly becoming all-
+powerful.
+• Manager: limited scoped administration for assigned teams or departments.
+• Member: sees and uses only assigned resources.
+• Auditor or read-only role: governance visibility without secret editing rights.
+Permissions should be granular rather than all-or-nothing. They should exist at organization, vault, item, and 
+action levels.
+• Examples: view item, edit item, reveal secret, copy secret, export secret, manage members, manage groups, 
+view audit logs, approve requests, rotate credentials, access attachments, and manage recovery settings.
+7. Organization Security Levels
+A dedicated Organization Security Level model should measure the health of the shared operational 
+environment. It should not clone the personal-vault security score.
+Level Security state What it includes
+1 Core shared security
+Encrypted shared vaults, member roles, 
+group assignment, scoped permissions, 
+and a basic audit trail.
+2 Managed organization security
+MFA enforcement, passkey support, 
+policy controls, device records, 
+offboarding flows, and scoped admin 
+privilege.
+3 Hardened organization security
+Per-vault keys, per-item keys, encrypted 
+attachments and TOTP, reveal 
+restrictions, approval-based high-risk 
+access, and stronger key separation.
+4 Organization Security Center
+Weak, reused, or exposed shared 
+credentials; orphaned vaults; privilege 
+drift; stale devices; and security posture 
+trends.
+5 Enterprise governance readiness
+SSO compatibility, SCIM provisioning, 
+SIEM export path, advanced reporting, 
+contractor lifecycle controls, and 
+evidence-friendly governance.
+
+ZeroKey Organization Whitepaper
+Confidential Working Draft Page 5
+8. Organization Security Center
+The Organization Security Center is the intelligence layer for shared and organization-owned risk. It should 
+never become a private employee surveillance feature or a clone of the personal breach center.
+• Weak shared credentials and reused shared credentials.
+• Known exposed shared credentials, where exposure checks are privacy-preserving and do not send raw 
+secret plaintext to the server.
+• Vaults without backup ownership or with overly broad membership.
+• Over-privileged owners and admins, missing MFA for privileged members, and dormant but still authorized 
+users.
+• Unrotated high-risk credentials, stale contractor access, policy exceptions, and unusual reveal or export 
+activity.
+9. Cryptographic Security Architecture
+ZeroKey Organization should preserve a strict client-side cryptographic trust boundary. The server may hold 
+encrypted blobs, verifiers, metadata, and policy state, but it should not hold usable plaintext organization 
+secrets.
+• Argon2id for passphrase-based derivation.
+• HKDF for key separation and purpose-specific subkeys.
+• AES-256-GCM for authenticated encryption of vault contents.
+• High-entropy random root, vault, and item keys generated client-side.
+• Public-key packaging for distributing wrapped vault access material to authorized members.
+The preferred key hierarchy is Account Root Key -> Organization Root Key -> Vault Key -> Item Key. Each item is 
+encrypted by its own Item Key, which is wrapped by the Vault Key. Each Vault Key is then distributed through 
+encrypted access packages to authorized members. This structure is far stronger than a single flat key shared 
+across the entire organization.
+• Encrypted fields should include titles, usernames, passwords, private notes, custom fields, TOTP seeds, 
+attachment keys, and sensitive labels where appropriate.
+• Minimal operational metadata such as IDs, timestamps, deletion markers, and event type codes may remain 
+separately protected or plaintext where required for service operation.
+• Authentication and decryption should remain logically separated: the server verifies identity state, while the 
+client unwraps decryption material locally.
+10. Authentication, SSO, and SCIM Alignment
+The Organization product should support enterprise identity growth while keeping cryptographic protection 
+intact.
+• Passphrase-first login with optional account-secret or secret-key model.
+• Passkeys or WebAuthn for phishing-resistant authentication.
+• TOTP and recovery codes as controlled fallback factors.
+
+ZeroKey Organization Whitepaper
+Confidential Working Draft Page 6
+• Step-up authentication for sensitive actions such as revealing highly sensitive credentials, changing policy 
+settings, exporting data, approving new devices, or performing continuity actions.
+SSO should be treated as an enterprise identity option rather than the sole trust anchor. SAML and OIDC 
+compatibility allow centralized identity management, but sensitive decryption boundaries and emergency 
+access rules must remain explicit.
+SCIM readiness is essential for identity lifecycle automation. Automatic provisioning, suspension, 
+deprovisioning, group synchronization, and role alignment reduce manual error and improve offboarding 
+discipline.
+11. Governance, Audit, and SIEM Readiness
+Governance is one of the main reasons organizations adopt a business-grade vault. ZeroKey Organization 
+should make security policy enforceable rather than advisory.
+• MFA required for all members or for privileged roles only.
+• Passkey requirement for admins or owners.
+• Reveal requires step-up for selected vaults.
+• Export disabled or tightly scoped for non-privileged users.
+• Session timeout and new-device approval rules.
+• Temporary access expiration and guest restrictions.
+Auditability is a first-class requirement. The product should maintain activity history for both secret operations 
+and governance changes.
+• Events to capture: member invite, join, suspension, removal, role change, group change, vault create/delete, 
+item create/update/archive, reveal, copy, export attempt, export completion, policy changes, SSO changes, 
+SCIM changes, device approval, device revocation, and recovery actions.
+• Audit logs should store actor identity, timestamp, resource reference, action type, result, and device or 
+client context where appropriate.
+• Audit logs must not contain raw passwords, raw TOTP seeds, plaintext notes, or plaintext attachment 
+contents.
+SIEM readiness becomes important for enterprise environments that centralize monitoring. The product should 
+therefore support a clear path for structured audit export, webhook or event stream options, API retrieval, and 
+actor-resource correlation fields.
+12. Offboarding, Recovery, and Continuity
+The moment a member leaves is one of the highest-risk moments in an organization. Offboarding must be 
+immediate, structured, and measurable.
+• Suspend the member and revoke active sessions.
+• Revoke device trust and remove group assignments.
+• Remove vault access and terminate temporary grants.
+• Reassign ownership where necessary.
+
+ZeroKey Organization Whitepaper
+Confidential Working Draft Page 7
+• Track or trigger rotation for secrets that were previously revealed by the departing user.
+Continuity must exist without introducing a silent backdoor. Multiple owners, recovery administrators, break-
+glass emergency access, approval-based continuity actions, and logged recovery workflows provide business 
+resilience without casually collapsing encryption boundaries.
+13. SOC 2 Readiness and Compliance Positioning
+SOC 2 is not a feature; it is a trust and assurance outcome. The Organization product should therefore describe 
+itself honestly as designed for governance-oriented environments and structured for auditability, controlled 
+access, lifecycle management, and evidence-friendly operations.
+• Role-based access control and policy enforcement support compliance-oriented administration.
+• Audit logs, reporting, and lifecycle controls support traceability.
+• Export controls, continuity controls, and identity integrations strengthen operational maturity.
+• The product may be described as aligned for compliance readiness, but certification claims should only be 
+made when formally achieved.
+14. Feature Matrix
+The following matrix summarizes the recommended Organization scope for the current whitepaper.
+Domain Included now Why it belongs here Maturity
+Shared vaults and collections Yes Core organization operating 
+model for business-owned 
+secrets.
+Core
+Roles, groups, and scoped 
+permissions
+Yes Needed for least-privilege 
+access and scalable 
+assignment.
+Core
+Organization Security Center Yes Measures shared-vault risk 
+instead of personal-vault risk.
+Advanced
+Governance and policy 
+engine
+Yes Makes security controls 
+enforceable rather than 
+optional.
+Core
+Audit logging and reporting Yes Supports accountability, 
+investigations, and compliance 
+readiness.
+Core
+SSO alignment Yes Required for serious business 
+identity integration.
+Advanced
+SCIM lifecycle readiness Yes Improves provisioning, 
+suspension, and 
+deprovisioning discipline.
+Advanced
+SIEM export path Yes Supports external monitoring 
+and enterprise operations.
+Advanced
+Dedicated Admin control-
+plane design
+No - separate paper Reserved for the later Admin 
+whitepaper requested 
+separately.
+Separate
+
+ZeroKey Organization Whitepaper
+Confidential Working Draft Page 8
+15. Final Positioning Statement
+ZeroKey Organization should be positioned as the secure shared-secret operating layer for teams and 
+businesses. Its value is not limited to storing company passwords. It provides encrypted collaboration, access 
+governance, lifecycle discipline, auditability, identity readiness, and measurable organization-level security 
+posture.
+Where Personal Vault protects the individual, ZeroKey Organization protects the business access layer. That 
+boundary should remain clear in product design, marketing, and future whitepaper structure.
+Boundary reminder. This document does not replace the future Admin whitepaper. It intentionally stops at the 
+organization product boundary so that deep admin-console design, super-admin governance, and control-plane 
+specifics can be handled in a separate document.

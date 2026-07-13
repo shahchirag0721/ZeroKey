@@ -1,0 +1,70 @@
+name: Organization V3 Hardening
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Daily at 02:15 UTC (07:45 IST)
+    - cron: '15 2 * * *'
+  pull_request:
+    paths:
+      - 'backend/routes/orgs.js'
+      - 'backend/org/v3/**'
+      - 'backend/tests/org-v3-*.js'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - '.github/workflows/org-v3-hardening.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/routes/orgs.js'
+      - 'backend/org/v3/**'
+      - 'backend/tests/org-v3-*.js'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - '.github/workflows/org-v3-hardening.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: org-v3-hardening-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  org-v3-hardening:
+    name: Org v3 security hardening suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PORT: 5000
+      JWT_SECRET: ci_org_v3_jwt_secret_1234567890
+      EMAIL_LOOKUP_PEPPER: ci_org_v3_email_lookup_pepper_1234567890
+      EMAIL_ENCRYPTION_KEY: ci_org_v3_email_encryption_key_1234567890
+      DATA_AT_REST_KEY: ci_org_v3_data_at_rest_key_1234567890
+      DATABASE_URL: file:./prisma/org-v3-ci.db
+      ORG_INTEGRATION_QUEUE_WORKER_ENABLED: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare SQLite schema
+        run: |
+          rm -f prisma/org-v3-ci.db
+          npx prisma db push --skip-generate
+
+      - name: Run organization v3 hardening suite
+        run: npm run test:org:v3

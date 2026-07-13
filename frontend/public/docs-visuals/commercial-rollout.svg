@@ -1,0 +1,58 @@
+<svg width="1440" height="860" viewBox="0 0 1440 860" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgE" x1="0" y1="0" x2="1440" y2="860" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#071025"/>
+      <stop offset="1" stop-color="#09172F"/>
+    </linearGradient>
+    <linearGradient id="panelE" x1="140" y1="100" x2="1300" y2="780" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0D1E3C"/>
+      <stop offset="1" stop-color="#0A1730"/>
+    </linearGradient>
+    <linearGradient id="proCard" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#19C2FF"/>
+      <stop offset="1" stop-color="#36F2B2"/>
+    </linearGradient>
+    <filter id="shadowE" x="100" y="70" width="1240" height="780" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="24" stdDeviation="22" flood-color="#000" flood-opacity="0.46"/>
+    </filter>
+  </defs>
+
+  <rect width="1440" height="860" fill="url(#bgE)"/>
+  <circle cx="1230" cy="120" r="200" fill="#22D3EE2A"/>
+  <circle cx="170" cy="730" r="250" fill="#34D39924"/>
+
+  <g filter="url(#shadowE)">
+    <rect x="140" y="100" width="1160" height="680" rx="26" fill="url(#panelE)" stroke="#37547E" stroke-opacity="0.55"/>
+  </g>
+
+  <text x="198" y="176" fill="#EEF5FF" font-size="40" font-family="Segoe UI, Arial, sans-serif" font-weight="800">Pricing and Production Rollout</text>
+  <text x="198" y="212" fill="#A3BDDF" font-size="20" font-family="Segoe UI, Arial, sans-serif">Plan tiers, checkout logic, and production readiness evidence checklist.</text>
+
+  <rect x="198" y="260" width="286" height="392" rx="18" fill="#112B52" stroke="#3E669B"/>
+  <text x="228" y="308" fill="#D8E8FF" font-size="25" font-family="Segoe UI, Arial, sans-serif" font-weight="700">Free</text>
+  <text x="228" y="354" fill="#EEF6FF" font-size="44" font-family="Segoe UI, Arial, sans-serif" font-weight="800">$0</text>
+  <text x="228" y="392" fill="#ABC4E8" font-size="16" font-family="Segoe UI, Arial, sans-serif">Basic secure vault usage</text>
+  <rect x="228" y="430" width="226" height="48" rx="12" fill="#17345F"/>
+  <text x="296" y="461" fill="#DDEBFF" font-size="17" font-family="Segoe UI, Arial, sans-serif">Get Started</text>
+
+  <rect x="526" y="240" width="388" height="432" rx="20" fill="url(#proCard)" stroke="#7BE5FF"/>
+  <rect x="544" y="258" width="352" height="396" rx="16" fill="#0D203F"/>
+  <text x="576" y="308" fill="#9BEEFF" font-size="25" font-family="Segoe UI, Arial, sans-serif" font-weight="800">Premium</text>
+  <text x="576" y="358" fill="#F4FBFF" font-size="50" font-family="Segoe UI, Arial, sans-serif" font-weight="800">$4.99</text>
+  <text x="576" y="396" fill="#BCD4F3" font-size="16" font-family="Segoe UI, Arial, sans-serif">Security report, monitoring, recovery controls</text>
+  <rect x="576" y="434" width="288" height="54" rx="12" fill="url(#proCard)"/>
+  <text x="655" y="468" fill="#02273D" font-size="18" font-family="Segoe UI, Arial, sans-serif" font-weight="800">Choose Premium</text>
+  <rect x="576" y="510" width="288" height="112" rx="12" fill="#153158"/>
+  <text x="604" y="548" fill="#D8E9FF" font-size="17" font-family="Segoe UI, Arial, sans-serif">Checkout validates plan + auth</text>
+  <text x="604" y="578" fill="#C0D4F1" font-size="16" font-family="Segoe UI, Arial, sans-serif">Monthly / yearly routing preserved</text>
+
+  <rect x="956" y="260" width="286" height="392" rx="18" fill="#112B52" stroke="#3E669B"/>
+  <text x="986" y="308" fill="#D8E8FF" font-size="25" font-family="Segoe UI, Arial, sans-serif" font-weight="700">Family</text>
+  <text x="986" y="354" fill="#EEF6FF" font-size="44" font-family="Segoe UI, Arial, sans-serif" font-weight="800">$9.99</text>
+  <text x="986" y="392" fill="#ABC4E8" font-size="16" font-family="Segoe UI, Arial, sans-serif">Seat-aware secure collaboration</text>
+  <rect x="986" y="430" width="226" height="48" rx="12" fill="#17345F"/>
+  <text x="1064" y="461" fill="#DDEBFF" font-size="17" font-family="Segoe UI, Arial, sans-serif">Choose Family</text>
+
+  <rect x="198" y="688" width="1044" height="68" rx="14" fill="#0E2245" stroke="#3A5C8F"/>
+  <text x="228" y="730" fill="#BFE1FF" font-size="18" font-family="Segoe UI, Arial, sans-serif">Production closeout: live headers proof + webhook env + receiver signature verification.</text>
+</svg>

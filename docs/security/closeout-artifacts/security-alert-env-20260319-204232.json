@@ -1,0 +1,12 @@
+{
+  "generatedAt": "2026-03-19T15:12:38.921Z",
+  "mode": "production",
+  "smokeCheck": false,
+  "webhookConfigured": false,
+  "timeoutMs": 3000,
+  "warnings": [],
+  "failures": [
+    "SECURITY_ALERT_WEBHOOK_URL missing in production mode."
+  ],
+  "passed": false
+}

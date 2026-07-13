@@ -1,0 +1,12 @@
+﻿ZeroKey independent audit handoff bundle
+Generated: 2026-05-20 11:30:49 +05:30
+
+Included files:
+docs/security/EXTERNAL_AUDIT_SCOPE.md
+docs/security/AUDIT_PREP_CHECKLIST.md
+docs/security/AUDIT_EVIDENCE_PACK_2026-03-18.md
+docs/security/SECURITY_WHITEPAPER_PUBLIC.md
+docs/security/CRYPTO_SPEC_V2.md
+docs/security/THREAT_MODEL.md
+docs/security/INDEPENDENT_AUDIT_EXECUTION_PLAN.md
+docs/security/AUDITOR_OUTREACH_EMAIL_TEMPLATE.md

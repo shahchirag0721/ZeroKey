@@ -1,0 +1,67 @@
+<svg width="1440" height="860" viewBox="0 0 1440 860" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgB2" x1="0" y1="0" x2="1440" y2="860" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0D102C"/>
+      <stop offset="0.5" stop-color="#13233F"/>
+      <stop offset="1" stop-color="#102B2A"/>
+    </linearGradient>
+    <linearGradient id="cyan2" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#22D3EE"/>
+      <stop offset="1" stop-color="#06B6D4"/>
+    </linearGradient>
+    <linearGradient id="amber2" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#FDE68A"/>
+      <stop offset="1" stop-color="#F59E0B"/>
+    </linearGradient>
+    <linearGradient id="emerald2" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#6EE7B7"/>
+      <stop offset="1" stop-color="#10B981"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1440" height="860" fill="url(#bgB2)"/>
+  <circle cx="1240" cy="130" r="210" fill="#14B8A640"/>
+  <circle cx="160" cy="730" r="250" fill="#F59E0B30"/>
+
+  <rect x="170" y="96" width="1100" height="666" rx="30" fill="#0E1832" stroke="#43527A" stroke-opacity="0.75"/>
+  <text x="220" y="170" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="44" font-weight="800">Security Architecture Map</text>
+  <text x="220" y="210" fill="#C2D1EB" font-family="Segoe UI, Arial, sans-serif" font-size="21">End-to-end chain from user secret derivation to controlled backend policy layer.</text>
+
+  <rect x="220" y="252" width="206" height="110" rx="16" fill="#102747" stroke="#2C5A89"/>
+  <text x="248" y="300" fill="#88E8FF" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">User Secret</text>
+  <text x="248" y="330" fill="#D2E7FF" font-family="Segoe UI, Arial, sans-serif" font-size="16">Passphrase + key</text>
+
+  <rect x="472" y="252" width="206" height="110" rx="16" fill="#2D2345" stroke="#6C4FA0"/>
+  <text x="502" y="300" fill="#D8B4FE" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">Argon2id</text>
+  <text x="502" y="330" fill="#E8D8FF" font-family="Segoe UI, Arial, sans-serif" font-size="16">Derive auth/unlock</text>
+
+  <rect x="724" y="252" width="206" height="110" rx="16" fill="#3A231F" stroke="#8C5B49"/>
+  <text x="754" y="300" fill="#FDBA74" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">Root Key</text>
+  <text x="754" y="330" fill="#FFE4CF" font-family="Segoe UI, Arial, sans-serif" font-size="16">Wrapped envelope</text>
+
+  <rect x="976" y="252" width="244" height="110" rx="16" fill="#19362B" stroke="#2D7A5B"/>
+  <text x="1012" y="300" fill="#86EFAC" font-family="Segoe UI, Arial, sans-serif" font-size="20" font-weight="700">HKDF Subkeys</text>
+  <text x="1012" y="330" fill="#D7FDE7" font-family="Segoe UI, Arial, sans-serif" font-size="16">Scoped key domains</text>
+
+  <path d="M426 307H472" stroke="url(#cyan2)" stroke-width="4" stroke-linecap="round"/>
+  <path d="M678 307H724" stroke="url(#amber2)" stroke-width="4" stroke-linecap="round"/>
+  <path d="M930 307H976" stroke="url(#emerald2)" stroke-width="4" stroke-linecap="round"/>
+
+  <rect x="220" y="408" width="488" height="304" rx="22" fill="#10233F" stroke="#2B5682"/>
+  <text x="254" y="458" fill="#7DD3FC" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800">Client Trust Zone</text>
+  <rect x="254" y="482" width="420" height="58" rx="12" fill="#153C66"/>
+  <text x="280" y="518" fill="#E6F3FF" font-family="Segoe UI, Arial, sans-serif" font-size="18">AES-256-GCM vault encryption</text>
+  <rect x="254" y="554" width="420" height="58" rx="12" fill="#153C66"/>
+  <text x="280" y="590" fill="#E6F3FF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Unlock required for sensitive reads</text>
+  <rect x="254" y="626" width="420" height="58" rx="12" fill="#153C66"/>
+  <text x="280" y="662" fill="#E6F3FF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Lock clears active key state</text>
+
+  <rect x="746" y="408" width="474" height="304" rx="22" fill="#1F2139" stroke="#5E4B7A"/>
+  <text x="780" y="458" fill="#C4B5FD" font-family="Segoe UI, Arial, sans-serif" font-size="24" font-weight="800">Backend Control Zone</text>
+  <rect x="780" y="482" width="406" height="58" rx="12" fill="#40305E"/>
+  <text x="806" y="518" fill="#F2E9FF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Session + CSRF validation</text>
+  <rect x="780" y="554" width="406" height="58" rx="12" fill="#40305E"/>
+  <text x="806" y="590" fill="#F2E9FF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Step-up gated risky actions</text>
+  <rect x="780" y="626" width="406" height="58" rx="12" fill="#40305E"/>
+  <text x="806" y="662" fill="#F2E9FF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Ciphertext + metadata persistence</text>
+</svg>

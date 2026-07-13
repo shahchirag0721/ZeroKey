@@ -1,0 +1,55 @@
+﻿# ZeroKey Root .gitignore
+
+# Dependencies
+node_modules/
+frontend/node_modules/
+backend/node_modules/
+
+# Environment files (contains secrets!)
+.env
+.env.local
+.env.production
+.env.*.local
+backend/.env
+frontend/.env
+
+# Database files (NEVER commit database!)
+database/*.db
+database/*.db-journal
+database/*.db-wal
+database/*.db-shm
+database/*_backup_*.db
+backend/database/*.db
+backend/database/*.db-journal
+backend/database/*.db-wal
+backend/database/*.db-shm
+
+# Runtime / backups
+backend/runtime/
+runtime/
+
+# OS files
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# IDE / Editor
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Build outputs
+dist/
+build/
+frontend/dist/
+frontend/build/
+
+# Logs
+*.log
+logs/
+backend/logs/
+
+# npm cache
+.npm-cache/

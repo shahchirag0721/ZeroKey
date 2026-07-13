@@ -1,0 +1,22 @@
+{
+  "generatedAt": "2026-03-19T15:20:42.506Z",
+  "productionMode": true,
+  "passed": true,
+  "smoke": {
+    "attempted": false,
+    "passed": false,
+    "detail": null
+  },
+  "config": {
+    "webhookConfigured": true,
+    "webhookIsHttps": true,
+    "timeoutMs": 3000,
+    "timeoutValid": true
+  },
+  "overrides": {
+    "webhookUrlOverrideApplied": true,
+    "timeoutOverrideApplied": true
+  },
+  "warnings": [],
+  "failures": []
+}

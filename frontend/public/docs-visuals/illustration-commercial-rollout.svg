@@ -1,0 +1,38 @@
+<svg width="1440" height="860" viewBox="0 0 1440 860" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgE2" x1="0" y1="0" x2="1440" y2="860" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#10142C"/>
+      <stop offset="0.52" stop-color="#13243D"/>
+      <stop offset="1" stop-color="#173F4A"/>
+    </linearGradient>
+  </defs>
+  <rect width="1440" height="860" fill="url(#bgE2)"/>
+  <circle cx="1230" cy="130" r="210" fill="#22D3EE33"/>
+  <circle cx="180" cy="760" r="250" fill="#A78BFA33"/>
+
+  <rect x="146" y="96" width="1148" height="668" rx="30" fill="#101A35" stroke="#485A82" stroke-opacity="0.72"/>
+  <text x="200" y="174" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="44" font-weight="800">Pricing and Rollout Visual</text>
+  <text x="200" y="212" fill="#C4D2EB" font-family="Segoe UI, Arial, sans-serif" font-size="21">Tier comparison, checkout progression, and deployment readiness checklist.</text>
+
+  <rect x="200" y="258" width="286" height="360" rx="20" fill="#1C2F59" stroke="#426DA3"/>
+  <text x="230" y="306" fill="#BFDBFE" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="800">Free</text>
+  <text x="230" y="358" fill="#F1F5F9" font-family="Segoe UI, Arial, sans-serif" font-size="56" font-weight="800">$0</text>
+  <text x="230" y="396" fill="#D8E8FF" font-family="Segoe UI, Arial, sans-serif" font-size="16">Core vault access</text>
+
+  <rect x="520" y="236" width="398" height="404" rx="24" fill="#1D3D62" stroke="#22D3EE"/>
+  <rect x="548" y="266" width="342" height="344" rx="16" fill="#0F223F"/>
+  <text x="582" y="316" fill="#86E9FF" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="800">Premium</text>
+  <text x="582" y="370" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="56" font-weight="800">$3.99</text>
+  <text x="582" y="408" fill="#D2E7FF" font-family="Segoe UI, Arial, sans-serif" font-size="16">Security reports + sharing + breach tools</text>
+  <rect x="582" y="438" width="274" height="50" rx="13" fill="#0EA5E9"/>
+  <text x="666" y="470" fill="#082F49" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="800">Recommended</text>
+
+  <rect x="952" y="258" width="286" height="360" rx="20" fill="#3C2554" stroke="#8756A5"/>
+  <text x="982" y="306" fill="#E9D5FF" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="800">Family</text>
+  <text x="982" y="358" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="56" font-weight="800">$7.99</text>
+  <text x="982" y="396" fill="#F2E7FF" font-family="Segoe UI, Arial, sans-serif" font-size="16">Multi-seat secure sharing</text>
+
+  <rect x="200" y="652" width="1038" height="82" rx="16" fill="#172748" stroke="#3D5D92"/>
+  <text x="236" y="686" fill="#A5F3FC" font-family="Segoe UI, Arial, sans-serif" font-size="18" font-weight="700">Production readiness:</text>
+  <text x="236" y="714" fill="#E5EEFF" font-family="Segoe UI, Arial, sans-serif" font-size="16">Live headers proof + webhook env + receiver signature validation.</text>
+</svg>

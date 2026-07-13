@@ -1,0 +1,55 @@
+<svg width="1440" height="860" viewBox="0 0 1440 860" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgC2" x1="0" y1="0" x2="1440" y2="860" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0C1030"/>
+      <stop offset="0.5" stop-color="#1E1B46"/>
+      <stop offset="1" stop-color="#163A52"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="1440" height="860" fill="url(#bgC2)"/>
+  <circle cx="1260" cy="130" r="220" fill="#22D3EE2E"/>
+  <circle cx="180" cy="760" r="240" fill="#A78BFA33"/>
+
+  <rect x="166" y="96" width="1110" height="666" rx="30" fill="#11172F" stroke="#46547B" stroke-opacity="0.72"/>
+  <text x="216" y="172" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="44" font-weight="800">Vault Operations Hub</text>
+  <text x="216" y="210" fill="#C4D0EA" font-family="Segoe UI, Arial, sans-serif" font-size="21">Manage Login, Card, Identity, Note, and SSH records with action-driven workflows.</text>
+
+  <rect x="216" y="252" width="200" height="128" rx="18" fill="#12305A" stroke="#3A6DA1"/>
+  <text x="244" y="296" fill="#7DD3FC" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">Login</text>
+  <text x="244" y="330" fill="#DCEBFF" font-family="Segoe UI, Arial, sans-serif" font-size="16">Website credentials</text>
+
+  <rect x="438" y="252" width="200" height="128" rx="18" fill="#3A1F4F" stroke="#8453A3"/>
+  <text x="466" y="296" fill="#D8B4FE" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">Card</text>
+  <text x="466" y="330" fill="#F0DFFF" font-family="Segoe UI, Arial, sans-serif" font-size="16">Payment records</text>
+
+  <rect x="660" y="252" width="200" height="128" rx="18" fill="#3F2C1A" stroke="#9C6A3C"/>
+  <text x="688" y="296" fill="#FDBA74" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">Identity</text>
+  <text x="688" y="330" fill="#FFE5D0" font-family="Segoe UI, Arial, sans-serif" font-size="16">Personal profiles</text>
+
+  <rect x="882" y="252" width="200" height="128" rx="18" fill="#0E3B3A" stroke="#2F8A87"/>
+  <text x="910" y="296" fill="#5EEAD4" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">Secure Note</text>
+  <text x="910" y="330" fill="#D7FFF8" font-family="Segoe UI, Arial, sans-serif" font-size="16">Confidential text</text>
+
+  <rect x="1104" y="252" width="140" height="128" rx="18" fill="#223B15" stroke="#5E8F35"/>
+  <text x="1128" y="296" fill="#BEF264" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="700">SSH</text>
+  <text x="1128" y="330" fill="#E9FFC6" font-family="Segoe UI, Arial, sans-serif" font-size="16">Key items</text>
+
+  <rect x="216" y="420" width="530" height="292" rx="22" fill="#152040" stroke="#3E5A8C"/>
+  <text x="250" y="470" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="800">Workflow Actions</text>
+  <rect x="250" y="494" width="462" height="56" rx="12" fill="#23447A"/>
+  <text x="278" y="529" fill="#DBECFF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Create, edit, copy, reveal, and rotate items</text>
+  <rect x="250" y="566" width="462" height="56" rx="12" fill="#23447A"/>
+  <text x="278" y="601" fill="#DBECFF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Folder and type filters for fast retrieval</text>
+  <rect x="250" y="638" width="462" height="56" rx="12" fill="#23447A"/>
+  <text x="278" y="673" fill="#DBECFF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Security scan links to remediation actions</text>
+
+  <rect x="780" y="420" width="464" height="292" rx="22" fill="#2D1E4D" stroke="#6F4A93"/>
+  <text x="814" y="470" fill="#F3E8FF" font-family="Segoe UI, Arial, sans-serif" font-size="30" font-weight="800">Monitoring Signals</text>
+  <rect x="814" y="494" width="396" height="56" rx="12" fill="#4D2F72"/>
+  <text x="842" y="529" fill="#F1E6FF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Weak password detection</text>
+  <rect x="814" y="566" width="396" height="56" rx="12" fill="#4D2F72"/>
+  <text x="842" y="601" fill="#F1E6FF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Reused and compromised tracking</text>
+  <rect x="814" y="638" width="396" height="56" rx="12" fill="#4D2F72"/>
+  <text x="842" y="673" fill="#F1E6FF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Direct fix buttons in security dashboard</text>
+</svg>

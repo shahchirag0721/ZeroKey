@@ -1,0 +1,82 @@
+name: Organization V3 Ops Phase
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Daily at 03:10 UTC (08:40 IST)
+    - cron: '10 3 * * *'
+  pull_request:
+    paths:
+      - 'backend/routes/orgs.js'
+      - 'backend/org/v3/**'
+      - 'backend/scripts/run-org-rotation-worker.js'
+      - 'backend/scripts/backup-org-root-contract-store.js'
+      - 'backend/scripts/verify-org-ops-readiness.js'
+      - 'backend/tests/org-rotation-worker-*.js'
+      - 'backend/tests/org-root-contract-backup-cycle-check.js'
+      - 'backend/tests/org-ops-readiness-check.js'
+      - 'backend/tests/org-incident-tabletop-simulation-check.js'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - '.github/workflows/org-v3-ops-phase.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/routes/orgs.js'
+      - 'backend/org/v3/**'
+      - 'backend/scripts/run-org-rotation-worker.js'
+      - 'backend/scripts/backup-org-root-contract-store.js'
+      - 'backend/scripts/verify-org-ops-readiness.js'
+      - 'backend/tests/org-rotation-worker-*.js'
+      - 'backend/tests/org-root-contract-backup-cycle-check.js'
+      - 'backend/tests/org-ops-readiness-check.js'
+      - 'backend/tests/org-incident-tabletop-simulation-check.js'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - '.github/workflows/org-v3-ops-phase.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: org-v3-ops-phase-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  org-v3-ops-phase:
+    name: Org v3 operational hardening suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PORT: 5000
+      JWT_SECRET: ci_org_v3_ops_jwt_secret_1234567890
+      EMAIL_LOOKUP_PEPPER: ci_org_v3_ops_email_lookup_pepper_1234567890
+      EMAIL_ENCRYPTION_KEY: ci_org_v3_ops_email_encryption_key_1234567890
+      DATA_AT_REST_KEY: ci_org_v3_ops_data_at_rest_key_1234567890
+      DATABASE_URL: file:./prisma/org-v3-ops-ci.db
+      ORG_INTEGRATION_QUEUE_WORKER_ENABLED: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare SQLite schema
+        run: |
+          rm -f prisma/org-v3-ops-ci.db
+          npx prisma db push --skip-generate
+
+      - name: Run organization v3 ops phase suite
+        run: npm run test:org:ops-phase

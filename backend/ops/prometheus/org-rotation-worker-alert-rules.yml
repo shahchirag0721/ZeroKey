@@ -1,0 +1,32 @@
+groups:
+  - name: zerokey-org-rotation-worker
+    rules:
+      - alert: ZeroKeyOrgRotationWorkerDown
+        expr: org_rotation_worker_up{service="zerokey-org-rotation-worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: zerokey-org-rotation-worker
+        annotations:
+          summary: ZeroKey org rotation worker is down
+          description: org_rotation_worker_up is 0 for 2 minutes.
+
+      - alert: ZeroKeyOrgRotationWorkerUnhealthy
+        expr: org_rotation_worker_health{service="zerokey-org-rotation-worker"} == 0
+        for: 2m
+        labels:
+          severity: critical
+          service: zerokey-org-rotation-worker
+        annotations:
+          summary: ZeroKey org rotation worker is unhealthy
+          description: org_rotation_worker_health is 0 for 2 minutes.
+
+      - alert: ZeroKeyOrgRotationWorkerConsecutiveFailures
+        expr: org_rotation_worker_consecutive_failures{service="zerokey-org-rotation-worker"} >= 3
+        for: 5m
+        labels:
+          severity: warning
+          service: zerokey-org-rotation-worker
+        annotations:
+          summary: ZeroKey org rotation worker has consecutive failures
+          description: Consecutive failures reached 3 or more for 5 minutes.

@@ -1,0 +1,68 @@
+name: Dependency SCA
+
+on:
+  pull_request:
+    paths:
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - 'scripts/verify-lockfile-policy.cjs'
+      - '.github/workflows/dependency-sca.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'frontend/package.json'
+      - 'frontend/package-lock.json'
+      - 'backend/package.json'
+      - 'backend/package-lock.json'
+      - 'scripts/verify-lockfile-policy.cjs'
+      - '.github/workflows/dependency-sca.yml'
+
+jobs:
+  frontend-sca:
+    name: Frontend lockfile + audit gate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install (locked)
+        run: npm ci --ignore-scripts
+
+      - name: Security SCA gate
+        run: npm run security:sca
+
+  backend-sca:
+    name: Backend lockfile + audit gate
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install (locked)
+        run: npm ci --ignore-scripts
+
+      - name: Security SCA gate
+        run: npm run security:sca

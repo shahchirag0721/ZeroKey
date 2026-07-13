@@ -1,0 +1,55 @@
+<svg width="1440" height="860" viewBox="0 0 1440 860" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgD" x1="0" y1="0" x2="1440" y2="860" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#060F22"/>
+      <stop offset="1" stop-color="#08142A"/>
+    </linearGradient>
+    <linearGradient id="panelD" x1="160" y1="100" x2="1280" y2="780" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#0A1A37"/>
+      <stop offset="1" stop-color="#0C1930"/>
+    </linearGradient>
+    <filter id="shadowD" x="120" y="70" width="1200" height="780" filterUnits="userSpaceOnUse" color-interpolation-filters="sRGB">
+      <feDropShadow dx="0" dy="24" stdDeviation="22" flood-color="#000" flood-opacity="0.46"/>
+    </filter>
+  </defs>
+
+  <rect width="1440" height="860" fill="url(#bgD)"/>
+  <circle cx="1200" cy="130" r="190" fill="#3B82F633"/>
+  <circle cx="180" cy="740" r="240" fill="#22D3EE22"/>
+
+  <g filter="url(#shadowD)">
+    <rect x="160" y="100" width="1120" height="680" rx="24" fill="url(#panelD)" stroke="#35507C" stroke-opacity="0.55"/>
+  </g>
+
+  <text x="216" y="176" fill="#EEF5FF" font-size="40" font-family="Segoe UI, Arial, sans-serif" font-weight="800">Account Protection Center</text>
+  <text x="216" y="212" fill="#9CB7DB" font-size="20" font-family="Segoe UI, Arial, sans-serif">Passkeys, 2FA, device trust, recovery, and deletion guardrails.</text>
+
+  <rect x="216" y="252" width="520" height="222" rx="18" fill="#0E2447" stroke="#396198"/>
+  <text x="250" y="296" fill="#90E8FF" font-size="18" font-family="Segoe UI, Arial, sans-serif" font-weight="700">Authentication Hardening</text>
+  <rect x="250" y="322" width="452" height="54" rx="12" fill="#17345F"/>
+  <text x="278" y="355" fill="#D8E8FF" font-size="17" font-family="Segoe UI, Arial, sans-serif">Passkeys enrolled: 2</text>
+  <rect x="250" y="388" width="452" height="54" rx="12" fill="#17345F"/>
+  <text x="278" y="421" fill="#D8E8FF" font-size="17" font-family="Segoe UI, Arial, sans-serif">2FA status: Enabled</text>
+
+  <rect x="760" y="252" width="478" height="222" rx="18" fill="#0E2447" stroke="#396198"/>
+  <text x="792" y="296" fill="#8CF2C8" font-size="18" font-family="Segoe UI, Arial, sans-serif" font-weight="700">Device Security</text>
+  <rect x="792" y="322" width="414" height="54" rx="12" fill="#17345F"/>
+  <text x="820" y="355" fill="#D8E8FF" font-size="17" font-family="Segoe UI, Arial, sans-serif">Trusted devices: 3</text>
+  <rect x="792" y="388" width="414" height="54" rx="12" fill="#17345F"/>
+  <text x="820" y="421" fill="#D8E8FF" font-size="17" font-family="Segoe UI, Arial, sans-serif">Last risky event: None</text>
+
+  <rect x="216" y="500" width="1022" height="248" rx="18" fill="#0A203F" stroke="#2F4F81"/>
+  <text x="250" y="548" fill="#EAF2FF" font-size="30" font-family="Segoe UI, Arial, sans-serif" font-weight="800">Critical Safety Workflows</text>
+
+  <rect x="250" y="574" width="300" height="138" rx="14" fill="#142F59"/>
+  <text x="276" y="612" fill="#B3CDFF" font-size="18" font-family="Segoe UI, Arial, sans-serif" font-weight="700">Recovery</text>
+  <text x="276" y="640" fill="#E9F2FF" font-size="16" font-family="Segoe UI, Arial, sans-serif">Challenge-based reset flow</text>
+
+  <rect x="570" y="574" width="300" height="138" rx="14" fill="#142F59"/>
+  <text x="596" y="612" fill="#B3CDFF" font-size="18" font-family="Segoe UI, Arial, sans-serif" font-weight="700">Deletion</text>
+  <text x="596" y="640" fill="#E9F2FF" font-size="16" font-family="Segoe UI, Arial, sans-serif">7-day protected schedule</text>
+
+  <rect x="890" y="574" width="314" height="138" rx="14" fill="#142F59"/>
+  <text x="916" y="612" fill="#B3CDFF" font-size="18" font-family="Segoe UI, Arial, sans-serif" font-weight="700">Step-up Gates</text>
+  <text x="916" y="640" fill="#E9F2FF" font-size="16" font-family="Segoe UI, Arial, sans-serif">High-risk actions require re-verify</text>
+</svg>

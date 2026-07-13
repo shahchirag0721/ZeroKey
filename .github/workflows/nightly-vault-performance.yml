@@ -1,0 +1,51 @@
+name: Nightly Vault Performance
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Daily at 01:30 UTC (07:00 IST)
+    - cron: '30 1 * * *'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-vault-performance
+  cancel-in-progress: false
+
+jobs:
+  vault-performance:
+    name: Vault Performance Scale Suite
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      PORT: 5000
+      JWT_SECRET: ci_jwt_secret_for_perf_suite_1234567890
+      EMAIL_LOOKUP_PEPPER: ci_email_lookup_pepper_for_perf_suite_1234567890
+      EMAIL_ENCRYPTION_KEY: ci_email_encryption_key_for_perf_suite_1234567890
+      DATABASE_URL: file:./prisma/perf-ci.db
+      ORG_INTEGRATION_QUEUE_WORKER_ENABLED: 'false'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Prepare SQLite schema
+        run: |
+          rm -f prisma/perf-ci.db
+          npx prisma db push --skip-generate
+
+      - name: Run performance suite
+        run: npm run test:performance:vault

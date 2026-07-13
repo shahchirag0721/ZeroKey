@@ -1,0 +1,25 @@
+route:
+  receiver: security-ops-default
+  routes:
+    - matchers:
+        - alertname=~"ZeroKeyOrgRotationWorkerDown|ZeroKeyOrgRotationWorkerUnhealthy"
+      receiver: security-ops-pager
+      continue: false
+    - matchers:
+        - alertname="ZeroKeyOrgRotationWorkerConsecutiveFailures"
+      receiver: security-ops-warn
+      continue: false
+
+receivers:
+  - name: security-ops-default
+    # Replace with your default routing target.
+    webhook_configs:
+      - url: https://alerts.example.internal/default
+  - name: security-ops-pager
+    # Replace with your paging/on-call integration.
+    webhook_configs:
+      - url: https://alerts.example.internal/pager
+  - name: security-ops-warn
+    # Replace with your warning/triage integration.
+    webhook_configs:
+      - url: https://alerts.example.internal/warn

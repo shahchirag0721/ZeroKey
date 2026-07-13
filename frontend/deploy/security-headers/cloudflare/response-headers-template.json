@@ -1,0 +1,38 @@
+{
+  "description": "Template mapping for Cloudflare Response Header Transform Rules.",
+  "headers": [
+    {
+      "name": "Content-Security-Policy",
+      "value": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; img-src 'self' data: https://quickchart.io https://www.google.com; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://api.zerokey.com; trusted-types zerokey default; require-trusted-types-for 'script'; form-action 'self'; upgrade-insecure-requests"
+    },
+    {
+      "name": "Strict-Transport-Security",
+      "value": "max-age=31536000; includeSubDomains; preload"
+    },
+    {
+      "name": "Referrer-Policy",
+      "value": "no-referrer"
+    },
+    {
+      "name": "X-Content-Type-Options",
+      "value": "nosniff"
+    },
+    {
+      "name": "X-Frame-Options",
+      "value": "DENY"
+    },
+    {
+      "name": "Permissions-Policy",
+      "value": "camera=(), microphone=(), geolocation=()"
+    },
+    {
+      "name": "Cross-Origin-Opener-Policy",
+      "value": "same-origin"
+    },
+    {
+      "name": "Cross-Origin-Resource-Policy",
+      "value": "same-origin"
+    }
+  ]
+}
+

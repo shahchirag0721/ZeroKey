@@ -1,0 +1,47 @@
+<svg width="1440" height="860" viewBox="0 0 1440 860" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="bgF2" x1="0" y1="0" x2="1440" y2="860" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#11152E"/>
+      <stop offset="0.5" stop-color="#13233C"/>
+      <stop offset="1" stop-color="#203322"/>
+    </linearGradient>
+  </defs>
+  <rect width="1440" height="860" fill="url(#bgF2)"/>
+  <circle cx="1240" cy="120" r="210" fill="#34D39933"/>
+  <circle cx="190" cy="730" r="250" fill="#F9731633"/>
+
+  <rect x="142" y="92" width="1156" height="676" rx="30" fill="#111C36" stroke="#51638B" stroke-opacity="0.72"/>
+  <text x="196" y="170" fill="#F8FAFC" font-family="Segoe UI, Arial, sans-serif" font-size="44" font-weight="800">Technical Whitepaper Snapshot</text>
+  <text x="196" y="208" fill="#C6D3EA" font-family="Segoe UI, Arial, sans-serif" font-size="21">Implemented controls vs production pending checklist in one governance view.</text>
+
+  <rect x="196" y="246" width="210" height="42" rx="21" fill="#10B981"/>
+  <text x="252" y="273" fill="#072E1F" font-family="Segoe UI, Arial, sans-serif" font-size="15" font-weight="800">CODE VERIFIED</text>
+
+  <rect x="196" y="314" width="740" height="410" rx="24" fill="#152746" stroke="#3D6599"/>
+  <text x="232" y="366" fill="#EAF2FF" font-family="Segoe UI, Arial, sans-serif" font-size="32" font-weight="800">Control Status Matrix</text>
+
+  <rect x="232" y="390" width="668" height="58" rx="12" fill="#244779"/>
+  <text x="260" y="425" fill="#DBEBFF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Argon2id-first verifier flow and migration guardrails</text>
+
+  <rect x="232" y="462" width="668" height="58" rx="12" fill="#244779"/>
+  <text x="260" y="497" fill="#DBEBFF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Step-up + device assertion for high-risk actions</text>
+
+  <rect x="232" y="534" width="668" height="58" rx="12" fill="#244779"/>
+  <text x="260" y="569" fill="#DBEBFF" font-family="Segoe UI, Arial, sans-serif" font-size="18">Recipient-key sharing and anti-replay challenge</text>
+
+  <rect x="232" y="606" width="668" height="58" rx="12" fill="#5A351D"/>
+  <text x="260" y="641" fill="#FFE7D0" font-family="Segoe UI, Arial, sans-serif" font-size="18">Pending rollout proofs: headers + webhook receiver validation</text>
+
+  <rect x="968" y="314" width="294" height="190" rx="20" fill="#233A2A" stroke="#4E8A67"/>
+  <text x="996" y="360" fill="#86EFAC" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="800">Crypto Stack</text>
+  <text x="996" y="394" fill="#DEFCE7" font-family="Segoe UI, Arial, sans-serif" font-size="17">Argon2id</text>
+  <text x="996" y="424" fill="#DEFCE7" font-family="Segoe UI, Arial, sans-serif" font-size="17">AES-256-GCM</text>
+  <text x="996" y="454" fill="#DEFCE7" font-family="Segoe UI, Arial, sans-serif" font-size="17">HKDF-SHA256</text>
+  <text x="996" y="484" fill="#DEFCE7" font-family="Segoe UI, Arial, sans-serif" font-size="17">Signed alert webhook</text>
+
+  <rect x="968" y="534" width="294" height="190" rx="20" fill="#3D2A1C" stroke="#99643F"/>
+  <text x="996" y="580" fill="#FDBA74" font-family="Segoe UI, Arial, sans-serif" font-size="22" font-weight="800">Runbook</text>
+  <text x="996" y="614" fill="#FFE9D6" font-family="Segoe UI, Arial, sans-serif" font-size="17">1. Deploy domain</text>
+  <text x="996" y="644" fill="#FFE9D6" font-family="Segoe UI, Arial, sans-serif" font-size="17">2. Verify headers</text>
+  <text x="996" y="674" fill="#FFE9D6" font-family="Segoe UI, Arial, sans-serif" font-size="17">3. Wire receiver verification</text>
+</svg>

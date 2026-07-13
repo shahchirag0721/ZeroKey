@@ -1,0 +1,57 @@
+{
+  "generatedAt": "2026-03-19T15:23:54.008Z",
+  "passed": false,
+  "targets": [
+    {
+      "startUrl": "https://www.zerokey.com",
+      "finalUrl": "https://zerokey.com/",
+      "finalStatus": 200,
+      "redirectChain": [
+        {
+          "url": "https://www.zerokey.com",
+          "status": 301,
+          "method": "HEAD"
+        },
+        {
+          "url": "https://zerokey.com/",
+          "status": 200,
+          "method": "HEAD"
+        }
+      ],
+      "finalMethod": "HEAD",
+      "error": null,
+      "requiredHeaders": {
+        "content-security-policy": null,
+        "strict-transport-security": null,
+        "x-content-type-options": null,
+        "x-frame-options": null,
+        "permissions-policy": null,
+        "referrer-policy": null,
+        "cross-origin-opener-policy": null,
+        "cross-origin-resource-policy": null
+      },
+      "cspUnsafeInline": false,
+      "cspUnsafeEval": false,
+      "failures": [
+        "https://zerokey.com/: missing header content-security-policy.",
+        "https://zerokey.com/: missing header strict-transport-security.",
+        "https://zerokey.com/: missing header x-content-type-options.",
+        "https://zerokey.com/: missing header x-frame-options.",
+        "https://zerokey.com/: missing header permissions-policy.",
+        "https://zerokey.com/: missing header referrer-policy.",
+        "https://zerokey.com/: missing header cross-origin-opener-policy.",
+        "https://zerokey.com/: missing header cross-origin-resource-policy."
+      ]
+    }
+  ],
+  "failures": [
+    "https://zerokey.com/: missing header content-security-policy.",
+    "https://zerokey.com/: missing header strict-transport-security.",
+    "https://zerokey.com/: missing header x-content-type-options.",
+    "https://zerokey.com/: missing header x-frame-options.",
+    "https://zerokey.com/: missing header permissions-policy.",
+    "https://zerokey.com/: missing header referrer-policy.",
+    "https://zerokey.com/: missing header cross-origin-opener-policy.",
+    "https://zerokey.com/: missing header cross-origin-resource-policy."
+  ]
+}

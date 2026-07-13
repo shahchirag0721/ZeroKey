@@ -1,0 +1,24 @@
+{
+  "generatedAt": "2026-03-19T15:25:58.525Z",
+  "productionMode": true,
+  "passed": false,
+  "smoke": {
+    "attempted": false,
+    "passed": false,
+    "detail": null
+  },
+  "config": {
+    "webhookConfigured": false,
+    "webhookIsHttps": false,
+    "timeoutMs": 3000,
+    "timeoutValid": true
+  },
+  "overrides": {
+    "webhookUrlOverrideApplied": false,
+    "timeoutOverrideApplied": true
+  },
+  "warnings": [],
+  "failures": [
+    "SECURITY_ALERT_WEBHOOK_URL missing in production mode."
+  ]
+}

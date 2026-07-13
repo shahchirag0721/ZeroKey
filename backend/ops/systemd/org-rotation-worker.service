@@ -1,0 +1,36 @@
+[Unit]
+Description=ZeroKey Organization Rotation Worker
+After=network.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/zerokey/backend
+Environment=NODE_ENV=production
+Environment=ORG_ROTATION_WORKER_ENABLED=true
+Environment=ORG_ROTATION_WORKER_MODE=live
+Environment=ORG_ROTATION_WORKER_HEALTH_ENABLED=true
+Environment=ORG_ROTATION_WORKER_HEALTH_HOST=127.0.0.1
+Environment=ORG_ROTATION_WORKER_HEALTH_PORT=9715
+Environment=ORG_ROTATION_WORKER_HEARTBEAT_FILE=/var/run/zerokey/org-rotation-worker-heartbeat.json
+Environment=ORG_ROTATION_WORKER_EXIT_ON_UNHEALTHY=true
+Environment=ORG_ROTATION_WORKER_MAX_CONSECUTIVE_FAILURES=5
+Environment=ORG_ROTATION_WORKER_MAX_TICK_STALENESS_MS=180000
+Environment=ORG_ROTATION_WORKER_HEALTH_EVALUATION_INTERVAL_MS=15000
+Environment=ORG_ROTATION_WORKER_UNHEALTHY_ALERT_COOLDOWN_MS=60000
+ExecStart=/usr/bin/node /opt/zerokey/backend/scripts/run-org-rotation-worker.js
+Restart=always
+RestartSec=5
+User=zerokey
+Group=zerokey
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/zerokey/backend/runtime /var/run/zerokey
+LimitNOFILE=65535
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

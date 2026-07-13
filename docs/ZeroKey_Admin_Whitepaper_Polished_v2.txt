@@ -1,0 +1,361 @@
+WHITEPAPER
+ZeroKey Admin
+Administrative control plane for governance, identity lifecycle, 
+reporting, and enterprise-grade security operations
+______________________________________________________________________________________________
+Document boundary. This whitepaper covers the Admin control plane only. Shared-
+vault product scope remains in the Organization whitepaper and is referenced here 
+only where required for governance and security context.
+Version v1.0 working draft
+Document class Product architecture whitepaper
+Prepared for ZeroKey Admin
+Scope posture Admin plane separated from 
+Organization workspace model
+Prepared as a polished PDF-ready draft for product definition, platform architecture, and internal review.
+
+Abstract
+ZeroKey Admin is the administrative control plane for the ZeroKey platform. It governs 
+identity lifecycle, delegated administration, policy enforcement, auditability, reporting, 
+compliance-readiness, and high-risk operational workflows without collapsing the 
+encryption boundaries defined by the vault products. This whitepaper defines the Admin 
+product boundary, its security objectives, its relationship to Organization workspaces, and 
+the enterprise features expected in a business-grade password and secret management 
+platform.
+The design goal is straightforward: administrators should be able to govern access, reduce 
+risk, prove what happened, and operate at business scale - but they should not gain a silent 
+plaintext backdoor over every secret simply because they hold administrative authority.
+1. Product Boundary and Positioning
+ZeroKey Admin is not the same thing as Personal Vault and it is not a duplicate of 
+Organization. Personal Vault protects the individual. Organization protects shared vaults 
+and business resources. Admin governs the control plane above them: who may enter, what 
+policies apply, how identity is provisioned, how evidence is produced, and how risky 
+operations are approved, logged, and exported.
+This means the Admin product owns platform governance and operating controls, not 
+everyday vault content usage. It should expose the management surface used by security 
+teams, identity administrators, compliance leads, helpdesk staff, and platform owners.
+What belongs inside Admin
+• Administrative console, delegated roles, and operational authority boundaries.
+• Policy engine, step-up rules, approval workflows, and exception handling.
+• Identity integrations such as SSO, SCIM, group sync, directory mapping, and controlled 
+fallback paths.
+• Audit log, reports, evidence export, monitoring hooks, and SIEM readiness.
+• Lifecycle operations such as onboarding, suspension, offboarding, recovery governance, 
+and break-glass procedures.
+What intentionally stays outside Admin
+• Personal private-vault content and personal security scoring.
+• Shared-vault item design and organization collaboration mechanics already defined in the 
+Organization whitepaper.
+• Any hidden universal decryption backdoor based only on administrator privilege.
+
+ZeroKey Admin Whitepaper
+Confidential Working Draft 3
+2. Core Objectives of the Admin Control Plane
+A serious admin plane has to solve more than seat management. It must let a company run 
+a secure service at scale, prove that governance exists, and keep blast radius low when 
+identities change or an account is compromised.
+Objective Why it matters What ZeroKey Admin should do
+Govern access Prevent permission sprawl 
+and silent privilege drift.
+Centralize roles, scoping, approvals, 
+and revocation.
+Operate safely Admin mistakes can create 
+company-wide incidents.
+Require step-up, dual control, and 
+clear workflow guardrails.
+Prove activity Customers and auditors need 
+evidence.
+Provide durable logs, reports, 
+exports, and retention-aware 
+evidence surfaces.
+Integrate identity Manual provisioning breaks 
+at scale.
+Support SSO, SCIM, directory sync, 
+and controlled account recovery.
+
+ZeroKey Admin Whitepaper
+Confidential Working Draft 4
+3. Admin Personas and Delegated Authority
+Admin should be designed around delegated authority, not a single all-powerful operator. 
+Modern business products expose multiple administrative personas because finance, 
+security, compliance, identity, and helpdesk work are rarely owned by one person.
+Role Primary scope Should be able to do Should not implicitly 
+get
+Owner Platform authority
+Set global settings, appoint 
+top-level admins, define 
+recovery posture, approve 
+major trust changes.
+Automatic plaintext 
+access to all secrets.
+Security admin Risk and controls
+Manage policies, review 
+alerts, view reports, 
+approve sensitive 
+workflows, monitor audit 
+logs.
+Billing or subscription 
+powers unless assigned.
+Identity admin Provisioning
+Run SSO, SCIM, directory 
+mapping, group sync, and 
+account state transitions.
+Vault content rights 
+beyond assigned scope.
+Helpdesk admin Operational support
+Assist with account 
+recovery, device reset, 
+invite troubleshooting, and 
+limited user support.
+Policy editing or high-risk 
+export rights.
+Auditor Evidence and 
+oversight
+Read logs, reports, 
+configuration history, and 
+evidence surfaces.
+Secret editing or silent 
+impersonation.
+4. Admin Console Architecture
+The admin console should feel like a control plane, not a settings dump. It must separate 
+everyday navigation from high-risk controls and keep the most important operational 
+surfaces consistently visible.
+Recommended console domains
+• Directory: members, guests, groups, service accounts, and provisioning state.
+• Governance: policies, approval rules, exceptions, delegated roles, and enforcement state.
+• Monitoring: audit log, security events, posture indicators, export history, and admin 
+activity.
+
+ZeroKey Admin Whitepaper
+Confidential Working Draft 5
+• Identity: SSO configuration, SCIM connectors, domain verification, and directory sync 
+health.
+• Recovery and continuity: break-glass accounts, emergency workflows, recovery 
+governance, and owner survivability.
+• Evidence: downloadable reports, control mappings, retention views, and SIEM/API 
+integration settings.
+Control-plane principle. Admin authority should manage trust and access state. It 
+should not automatically collapse the cryptographic separation between 
+administrators and encrypted vault content.
+5. Policy Engine and Governance Model
+Governance is the center of the Admin product. Without a policy engine, administrative 
+work becomes manual, inconsistent, and hard to prove. Policies should be tiered, 
+composable, and visible in both enforcement and exception states.
+Policy categories
+• Authentication policies: MFA requirements, passkey requirements, password rules, and 
+allowed fallback methods.
+• Session policies: idle timeout, lock behavior, re-auth thresholds, device approval 
+requirements, and network restrictions.
+• Sharing and reveal policies: export restrictions, reveal restrictions, clipboard policies, 
+attachment access, and guest limitations.
+• Administrative policies: who may change identity settings, who may approve exceptions, 
+whether dual approval is required, and when step-up is mandatory.
+• Lifecycle policies: contractor expiration, dormant-user suspension, re-certification 
+cadence, offboarding behavior, and post-exit rotation requirements.
+Governance outcomes
+A strong policy engine lets the platform answer practical questions: who can do this action, 
+what rule allowed it, whether an exception exists, when it expires, who approved it, and 
+what evidence is available later.
+6. Identity and Lifecycle Management
+Admin is where the platform connects to enterprise identity. That means provisioning must 
+be structured, reversible, and automatable.
+
+ZeroKey Admin Whitepaper
+Confidential Working Draft 6
+SSO
+Single sign-on should provide centralized identity control and cleaner authentication 
+operations, while still preserving local protections for sensitive actions. SSO should support 
+organization-specific identity providers, controlled fallback paths, and policy-based 
+enforcement for privileged roles.
+SCIM
+SCIM should control lifecycle at scale: automatic user creation, suspension, deprovisioning, 
+and group membership synchronization. This reduces access drift and removes reliance on 
+manual admin memory.
+Operational lifecycle states
+• Invited - not yet active.
+• Provisioned - identity created and mapped to groups or default roles.
+• Active - currently allowed to authenticate and use assigned resources.
+• Suspended - temporarily blocked while retaining record continuity.
+• Offboarded - access removed, sessions revoked, devices revoked, and recovery scope 
+closed.
+For enterprises, lifecycle state changes should be traceable, reviewable, and exportable 
+because user state is often compliance-relevant evidence.
+7. Audit, Reporting, and SIEM Readiness
+Auditability is one of the strongest reasons to justify a dedicated Admin product. A platform 
+that cannot prove what happened will struggle with incident review, customer trust, and 
+compliance readiness.
+Surface What it should show Why it exists
+Audit log
+Actor, action, target resource, 
+device, result, timestamp, and 
+policy context.
+Operational accountability and 
+investigation.
+Security reports
+Weak or exposed shared 
+credentials, MFA gaps, stale 
+admins, dormant accounts, 
+and risky exceptions.
+Posture visibility and 
+remediation planning.
+
+ZeroKey Admin Whitepaper
+Confidential Working Draft 7
+Surface What it should show Why it exists
+Admin reports
+Provisioning actions, role 
+changes, policy edits, exports, 
+recovery events, and 
+approvals.
+Governance evidence and 
+executive review.
+SIEM feed
+Structured events with 
+correlation fields and 
+predictable schemas.
+Central monitoring, alerting, 
+and long-term retention.
+Where possible, reports should distinguish between immutable server-known events and 
+client-reported usage signals so investigators understand evidentiary strength.
+8. High-Risk Administrative Workflows
+Not every admin action is equally dangerous. The Admin plane should classify high-risk 
+operations and wrap them in stronger controls.
+• Changing SSO settings or domain verification.
+• Enabling or disabling SCIM connectors.
+• Granting owner-level authority or removing the last owner.
+• Changing export policies or generating broad evidence exports.
+• Resetting recovery posture or break-glass configuration.
+• Approving new trusted devices for privileged administrators.
+• Bulk suspension, bulk offboarding, or global policy rollback.
+These actions should support step-up authentication, explicit confirmation, richer logging, 
+and optional dual authorization. In mature deployments, certain workflows should also 
+support a mandatory justification field and approval expiration window.
+9. Security Architecture of the Admin Plane
+The Admin product needs its own security model because compromising an admin 
+workflow can have broader impact than compromising a single user session.
+Authentication and step-up
+• Passphrase-first policy aligned to modern NIST guidance for single-factor passwords.
+• Passkeys or equivalent phishing-resistant methods for privileged roles wherever possible.
+• Mandatory step-up for trust-changing actions, not only at sign-in time.
+• Recovery paths that are logged, policy-bound, and narrower than full admin takeover.
+
+ZeroKey Admin Whitepaper
+Confidential Working Draft 8
+Session and device trust
+• HttpOnly, Secure, SameSite-protected session handling for web administration.
+• Device records for every privileged device, including trust state, registration time, and last 
+activity.
+• Fast remote revocation of devices and sessions after suspicious activity or staff departure.
+• Policy controls for idle timeout, network restrictions, and forced reauthentication 
+windows.
+Action approval
+Action approval should be treated as a first-class primitive. An approval engine is how the 
+product prevents single-operator mistakes from becoming organization-wide incidents.
+Security boundary. Admin sessions should be able to govern access and policy state 
+without granting themselves silent, universal decryption of all customer or 
+organization secrets.
+10. Cryptographic and Trust Boundaries
+An admin plane for a zero-knowledge-aligned product must be explicit about its limits. 
+Administrative power can manage entitlement, wrapping, approval, revocation, and policy 
+state. It should not silently rewrite the platform into a plaintext escrow system.
+What Admin may control
+• Who is provisioned and what roles they hold.
+• Which groups and organizations they are mapped into.
+• Which policies, approvals, and exception rules apply.
+• Which recovery workflows are available and who may activate them.
+• Whether evidence exports, reporting feeds, and SIEM integrations are enabled.
+What Admin should not implicitly control
+• Raw master passphrases, secret keys, or equivalent user-root materials.
+• Undocumented universal decrypt-all capabilities based only on operator role.
+• Silent password reveal for every vault item without policy-defined workflow and 
+evidence trail.
+This distinction is critical. Without it, the product may still be useful operationally, but it 
+will no longer have a credible trust model.
+
+ZeroKey Admin Whitepaper
+Confidential Working Draft 9
+11. Recovery, Continuity, and Break-Glass
+Business platforms need continuity, but continuity features are also some of the most 
+sensitive features in the system. Admin should provide structure rather than informal 
+overrides.
+• Multiple owners so the company is never dependent on one person.
+• Designated recovery administrators with narrow permissions.
+• Break-glass accounts or emergency vault access with explicit logging and expiration.
+• Time-delayed or approval-based recovery for the highest-risk actions.
+• Offboarding workflows that close recovery scope and recommend rotation where secrets 
+may already have been seen.
+A good recovery model keeps the company operational without silently breaking the 
+security claims made to users and customers.
+12. SOC 2, Evidence Readiness, and Compliance 
+Positioning
+SOC 2 is not an in-product feature. It is an assurance outcome built on controls, process, 
+evidence, and repeatability. But the Admin plane is where many of the evidence-friendly 
+capabilities live.
+• Role-based access and delegated administration.
+• Audit trails for administrative and security-relevant events.
+• Report export surfaces with stable schemas and clear retention expectations.
+• Policy history and approval traceability.
+• Lifecycle records for provisioning, suspension, and offboarding.
+• Integration points for SIEM or downstream evidence collection.
+This means ZeroKey Admin should be positioned as compliance-enabling and evidence-
+friendly. It should not claim certifications that do not yet exist, but it should make future 
+assurance work much easier.
+13. Admin Security Levels
+A dedicated Admin Security Level model helps communicate maturity. It measures the 
+quality of governance and operational controls, not the health of personal vaults.
+
+ZeroKey Admin Whitepaper
+Confidential Working Draft 10
+Level Security state What it includes
+1 Basic admin control Member directory, invite and suspend flows, simple 
+admin roles, and a minimal audit trail.
+2 Managed governance Policy engine, device/session controls, step-up for 
+sensitive actions, and scoped delegated roles.
+3 Hardened admin plane
+Structured approvals, narrow recovery controls, 
+evidence exports, and stronger trust-boundary 
+enforcement.
+4 Operational security center
+Risk dashboards, advanced reports, stale-access 
+detection, export oversight, and continuous posture 
+review.
+5 Enterprise governance 
+readiness
+SSO, SCIM, SIEM integration, approval routing, 
+evidence-friendly retention, and compliance-oriented 
+operating controls.
+
+ZeroKey Admin Whitepaper
+Confidential Working Draft 11
+14. Feature Matrix
+The table below separates the major domains of the Admin product so the scope is clear 
+and reviewable.
+Domain Priority Phase Representative capabilities
+Delegated roles Core Now Owner, security admin, identity 
+admin, helpdesk admin, auditor.
+Policy engine Core Now Auth, session, reveal, export, 
+lifecycle, and approval policies.
+Identity integrations Core Now+
+SSO, SCIM, domain binding, 
+directory sync, fallback 
+governance.
+Audit and reports Core Now Audit log, admin reports, export 
+history, evidence surfaces.
+Monitoring and SIEM Advanced Next
+Structured event export, API feed, 
+correlation fields, retention-aware 
+export.
+Recovery and 
+continuity Core Now+
+Break-glass controls, owner 
+survivability, narrow recovery 
+permissions.
+Compliance readiness Advanced Next Control mapping, evidence packs, 
+review workflows, attestations.
+15. Final Positioning Statement
+ZeroKey Admin should be positioned as the operational governance layer of the ZeroKey 
+platform. It is where identity, policy, evidence, monitoring, recovery, and administrative 
+risk are managed. It exists to make the platform controllable at team and enterprise scale 
+without undermining the cryptographic trust boundaries that make the vault products 
+credible in the first place.
+Where Personal Vault protects the individual, and Organization protects shared business 
+resources, ZeroKey Admin protects the control plane.

@@ -1,0 +1,22 @@
+[Unit]
+Description=ZeroKey Org Root-Contract Backup Job
+After=network.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/zerokey/backend
+Environment=NODE_ENV=production
+Environment=ORG_KEY_TRANSPARENCY_ROOT_CONTRACT_STORE_DIR=/var/lib/zerokey/org-root-contract-store
+Environment=ORG_KEY_TRANSPARENCY_ROOT_CONTRACT_BACKUP_DIR=/var/backups/zerokey/org-root-contract-store
+Environment=ORG_KEY_TRANSPARENCY_ROOT_CONTRACT_BACKUP_RETENTION_DAYS=30
+Environment=ORG_KEY_TRANSPARENCY_ROOT_CONTRACT_BACKUP_MAX_PER_ORG=60
+ExecStart=/usr/bin/node /opt/zerokey/backend/scripts/backup-org-root-contract-store.js --json /var/log/zerokey/org-root-contract-backup-report.json
+User=zerokey
+Group=zerokey
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/zerokey /var/backups/zerokey /var/log/zerokey /opt/zerokey/backend/runtime
+StandardOutput=journal
+StandardError=journal

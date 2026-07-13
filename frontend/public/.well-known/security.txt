@@ -1,0 +1,5 @@
+Contact: mailto:security@zerokey.com
+Policy: https://www.zerokey.com/security
+Canonical: https://www.zerokey.com/.well-known/security.txt
+Preferred-Languages: en
+Expires: 2027-05-20T00:00:00.000Z
