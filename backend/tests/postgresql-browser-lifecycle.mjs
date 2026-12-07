@@ -13,8 +13,13 @@ import path from 'node:path';
 import { createRequire, registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
-import { createBrowserMemoryReader } from './windows-browser-memory-sampler.mjs';
+import { parseArgs } from 'node:util';
+import { createBrowserMemoryReader } from './browser-memory-sampler.mjs';
 import { startChromium } from '../../scripts/chromium-fixture.mjs';
+import qualification from './browser-qualification-contract.cjs';
+
+const { QualificationBlocked, browserMinimumMiB, unlockMinimumMiB, childOptions, selectWorkload,
+    checkBrowserCapability, chromiumSandboxUnavailable, verifyWorkloadEvidence } = qualification;
 
 const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -41,15 +46,14 @@ const logoutResponses = [];
 const recoveryProfiles = [];
 const signupProfiles = [];
 const upgradeProfiles = [];
-const comparePerformance = process.argv.includes('--performance-only');
-const unlockCapacityOnly = process.argv.includes('--unlock-capacity-only');
-const sustainedSeconds = process.argv.includes('--auth-http-sustained')
-    ? Number(process.argv[process.argv.indexOf('--auth-http-sustained') + 1]) : 0;
-const browserSoakSeconds = process.argv.includes('--browser-memory-soak')
-    ? Number(process.argv[process.argv.indexOf('--browser-memory-soak') + 1]) : 0;
-const httpLoad = process.argv.includes('--auth-http-load') || sustainedSeconds > 0;
-const releaseSmoke = process.argv.includes('--release-smoke');
-const combinedBrowser = !httpLoad && !releaseSmoke;
+const workload = selectWorkload(parseArgs({ options: childOptions }).values, { child: true });
+const { name: workloadName } = workload;
+const comparePerformance = workloadName === 'browser-performance';
+const sustainedSeconds = workloadName === 'auth-http-sustained' ? workload.seconds : 0;
+const browserSoakSeconds = workloadName === 'browser-memory-soak' ? workload.seconds : 0;
+const httpLoad = workloadName === 'auth-http-load' || sustainedSeconds > 0;
+const releaseSmoke = workloadName === 'release-smoke';
+const combinedBrowser = workload.browser === true;
 const releaseDist = process.env.ZEROKEY_FIXTURE_RELEASE_DIST;
 const releaseStage = process.env.ZEROKEY_FIXTURE_RELEASE_STAGE;
 const runtimeRelease = releaseStage || process.env.ZEROKEY_FIXTURE_PREVIOUS_RELEASE;
@@ -58,7 +62,7 @@ const requireRuntime = runtimeRelease
     : createRequire(new URL('../server.js', import.meta.url));
 const playwrightModule = process.env.ZEROKEY_FIXTURE_PLAYWRIGHT_MODULE;
 const browserEngine = process.env.ZEROKEY_FIXTURE_PLAYWRIGHT_ENGINE || 'chromium';
-const qualifyRecoveryKit = process.argv.includes('--recovery-kit');
+const qualifyRecoveryKit = workloadName === 'browser-recovery-kit';
 const qualifyBrowserWasm = process.env.ZEROKEY_FIXTURE_BROWSER_WASM === 'true';
 const qualifyVaultRestore = !releaseDist || process.env.ZEROKEY_FIXTURE_VAULT_RESTORE === 'true';
 const expectedReadback = process.env.ZEROKEY_EXPECT_WEBSITE_READBACK;
@@ -174,8 +178,8 @@ async function waitFor(check, limit = 45_000) {
 function requireBrowserMemory() {
     if (!combinedBrowser) return true;
     const availableMiB = Math.floor(availableMemoryBytes() / 1048576);
-    if (availableMiB >= 700 && !memoryStopped) return true;
-    memoryStopped ??= { status: 'blocked', phase: stage, availableMiB, minimumMiB: 700 };
+    if (availableMiB >= browserMinimumMiB && !memoryStopped) return true;
+    memoryStopped ??= { status: 'blocked', phase: stage, availableMiB, minimumMiB: browserMinimumMiB };
     return false;
 }
 
@@ -237,6 +241,12 @@ const initializeFixture = `(() => {
             }
         };
     })()`;
+async function pageMemoryMetrics(send, { collect = false } = {}) {
+    if (collect) await send('HeapProfiler.collectGarbage');
+    const [heap, dom] = await Promise.all([send('Runtime.getHeapUsage'), send('Memory.getDOMCounters')]);
+    return { heap, dom };
+}
+
 async function chromiumPage(sharedContextId) {
     const browserContextId = sharedContextId ?? (await connector.send('Target.createBrowserContext')).browserContextId;
     const { targetId } = await connector.send('Target.createTarget', { url: 'about:blank', browserContextId });
@@ -253,11 +263,7 @@ async function chromiumPage(sharedContextId) {
         return result.result.value;
     }
     return { evaluate, setViewport, context: browserContextId,
-        async memoryMetrics({ collect = false } = {}) {
-            if (collect) await send('HeapProfiler.collectGarbage');
-            const [heap, dom] = await Promise.all([send('Runtime.getHeapUsage'), send('Memory.getDOMCounters')]);
-            return { heap, dom };
-        },
+        memoryMetrics: options => pageMemoryMetrics(send, options),
         navigate: url => send('Page.navigate', { url }),
         pressEnter: async () => {
             await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
@@ -291,6 +297,7 @@ async function playwrightPage(origin, sharedContext) {
     });
     const page = await context.newPage();
     await page.addInitScript({ content: initializeFixture });
+    let pageCdp;
     let downloadPath;
     const pendingDownloads = new Set();
     page.on('download', (download) => {
@@ -302,6 +309,10 @@ async function playwrightPage(origin, sharedContext) {
     });
     return {
         context, evaluate: expression => page.evaluate(expression),
+        async memoryMetrics(options) {
+            pageCdp ??= await context.newCDPSession(page);
+            return pageMemoryMetrics(method => pageCdp.send(method), options);
+        },
         navigate: url => page.goto(url, { waitUntil: 'domcontentloaded' }),
         setViewport: (width, height) => page.setViewportSize({ width, height }),
         pressEnter: () => page.keyboard.press('Enter'),
@@ -462,7 +473,7 @@ async function submitUnlockWithOutcome(page) {
 }
 
 async function checkSameAccountTabAdmission(page, second, credentials) {
-    const result = { minimumMiB: 828, availableMiB: null, completed: 0, rejected: 0, sequentialRetry: false };
+    const result = { minimumMiB: unlockMinimumMiB, availableMiB: null, completed: 0, rejected: 0, sequentialRetry: false };
     await second.open('/dashboard');
     await page.click('button[aria-label="Lock vault"]');
     const tabs = [page, second];
@@ -500,22 +511,21 @@ async function checkSameAccountTabAdmission(page, second, credentials) {
 }
 
 async function verifyIndependentAccountUnlockCapacity(origin, availableBeforeBrowserMiB) {
-    const report = { browser: browserVersion, browserWasm: qualifyBrowserWasm, minimumMiB: 828, completed: 0,
+    const report = { browser: browserVersion, browserWasm: qualifyBrowserWasm, minimumMiB: unlockMinimumMiB, completed: 0,
         admission: { phase: 'browser launch', availableMiB: availableBeforeBrowserMiB } };
     const accounts = [];
     const available = () => Math.floor(availableMemoryBytes() / 1048576);
     try {
-        if (!connector) return;
         for (const number of [1, 2]) {
-            report.admission = { phase: 'setup', availableMiB: available(), minimumMiB: 700 };
-            if (report.admission.availableMiB < 700) return;
+            report.admission = { phase: 'setup', availableMiB: available(), minimumMiB: browserMinimumMiB };
+            if (report.admission.availableMiB < browserMinimumMiB) return;
             const account = await register(origin, number);
             accounts.push(account);
             await account.page.click('button[aria-label="Lock vault"]');
             await account.page.wait('#workspace-passphrase');
         }
         await Promise.all(accounts.map(({ page, credentials }) => prepareUnlock(page, credentials)));
-        report.admission = { phase: 'concurrent unlocks', availableMiB: available(), minimumMiB: 828 };
+        report.admission = { phase: 'concurrent unlocks', availableMiB: available(), minimumMiB: unlockMinimumMiB };
         if (report.admission.availableMiB < report.minimumMiB) return;
         assert.notEqual(accounts[0].credentials.email, accounts[1].credentials.email);
         if (!qualifyBrowserWasm) for (const { page } of accounts) assert.equal(await page.evaluate('window.fixtureWasmReplies || 0'), 0);
@@ -533,7 +543,6 @@ async function verifyIndependentAccountUnlockCapacity(origin, availableBeforeBro
             report.wallMs = Math.round(performance.now() - started);
             report.minAvailableMiB = Math.min(minAvailableMiB, available());
         }
-        console.log(`PASS: two independent browser account unlocks completed in ${report.wallMs} ms.`);
     } finally {
         await Promise.allSettled(accounts.map(({ page }) => page.close()));
         writeFileSync(path.join(fixtureScratch, 'independent-unlock-capacity.json'), JSON.stringify(report, null, 2), { flag: 'wx' });
@@ -1507,9 +1516,9 @@ function hostCounters() {
 
 async function verifyBrowserMemorySoak(origin, availableBeforeBrowserMiB) {
     const mib = 1024 ** 2;
-    const minimumMiB = 700;
+    const minimumMiB = browserMinimumMiB;
     const result = { node: process.version, browser: browserVersion, browserWasm: qualifyBrowserWasm,
-        releaseInventorySha256: createHash('sha256').update(readFileSync(path.join(releaseStage, 'crypto-release-inventory.json'))).digest('hex'),
+        releaseInventorySha256,
         requestedSeconds: browserSoakSeconds, minimumMiB, availableBeforeBrowserMiB, completedCycles: 0,
         phases: [], hostSamples: [], stopped: null, complete: false };
     const receipt = path.join(fixtureScratch, 'browser-memory-soak.json');
@@ -1543,19 +1552,16 @@ async function verifyBrowserMemorySoak(origin, availableBeforeBrowserMiB) {
             workerTargets: targetInfos.filter(target => ['worker', 'shared_worker', 'service_worker'].includes(target.type)).length,
             nodeRssMiB: Math.round(process.memoryUsage.rss() / mib), host: hostCounters(), ...extra };
         result.phases.push(point);
-        if (process.platform === 'win32' && !memory) result.unsampledProcessPhases = (result.unsampledProcessPhases ?? 0) + 1;
+        if (!memory) result.unsampledProcessPhases = (result.unsampledProcessPhases ?? 0) + 1;
         rejectLowMemory(phase, point.availableMiB);
         checkpoint();
     }
     const previousMeasure = measureWorkflow;
     try {
-        if (!connector) {
-            rejectLowMemory('browser launch', availableBeforeBrowserMiB);
-            return;
-        }
         admit('before opening a context');
         reader = createBrowserMemoryReader({ byType: true });
         await snapshot('idle browser before app context');
+        if (result.unsampledProcessPhases) return;
         admit('before app context');
         page = await newPage(origin);
         await snapshot('blank page in the same context');
@@ -1641,7 +1647,8 @@ async function verifyBrowserMemorySoak(origin, availableBeforeBrowserMiB) {
             .filter(point => ['first logged-out baseline', 'unlocked after edit', 'locked', 'settled after logout'].includes(point.phase))
             .map(point => point.documentEpoch)).size === 1;
         result.complete = !result.stopped && !result.unsampledProcessPhases && result.completedCycles >= 6
-            && result.activeDurationMs >= browserSoakSeconds * 1000;
+            && result.activeDurationMs >= browserSoakSeconds * 1000 && result.sameDocumentDuringCycles
+            && result.hostSamples.length >= 2;
     } catch (error) {
         if (error !== abortForMemory) {
             result.failureStage = stage;
@@ -1655,7 +1662,7 @@ async function verifyBrowserMemorySoak(origin, availableBeforeBrowserMiB) {
     }
 }
 
-async function verifyControlledPerformance(origin, availableBeforeBrowserMiB) {
+async function verifyControlledPerformance(origin) {
     const resources = [];
     const latency = monitorEventLoopDelay({ resolution: 25 });
     const observedBrowserCpu = new Map();
@@ -1668,12 +1675,11 @@ async function verifyControlledPerformance(origin, availableBeforeBrowserMiB) {
     let browserMemory;
     let archive;
     let failureStage;
-    const minimumMiB = 700;
+    const minimumMiB = browserMinimumMiB;
     const mib = 1048576;
     const writeReceipt = () => writeFileSync(path.join(fixtureScratch, 'controlled-performance.json'), JSON.stringify({
         node: process.version, browser: browserVersion, provider: process.env.ZEROKEY_ARGON2_PROVIDER,
-        browserWasm: qualifyBrowserWasm, releaseInventorySha256: releaseStage
-            ? createHash('sha256').update(readFileSync(path.join(releaseStage, 'crypto-release-inventory.json'))).digest('hex') : null,
+        browserWasm: qualifyBrowserWasm, releaseInventorySha256,
         logicalCpuCount: cpus().length, totalMemoryMiB: Math.floor(totalMemoryBytes() / mib), completedRepeats, admissionStopped,
         simultaneousUnlock, processSamplingErrors, failureStage, signupProfiles, recoveryProfiles, resetResponses: recoveryDurations,
         upgradeProfiles, resources,
@@ -1709,12 +1715,10 @@ async function verifyControlledPerformance(origin, availableBeforeBrowserMiB) {
     const ensureAdmission = name => { if (!checkAdmission(name)) throw memoryStop; };
 
     try {
-        if (!connector) {
-            stop('browser launch', availableBeforeBrowserMiB);
-            return;
-        }
         if (!checkAdmission('browser workflow')) return;
         browserMemory = createBrowserMemoryReader();
+        await snapshot();
+        if (processSamplingErrors) return;
         measureWorkflow = async (name, operation) => {
             const before = await snapshot();
             if (name !== 'settle-after-logout-and-context-close') ensureAdmission(name);
@@ -1834,12 +1838,17 @@ async function verifyControlledPerformance(origin, availableBeforeBrowserMiB) {
     }
 }
 
+let blockedReason;
 try {
+    if (combinedBrowser) checkBrowserCapability(workload, browserEngine);
     const [identity] = await prisma.$queryRaw`SELECT current_database() db,current_user AS role,inet_server_port() AS port,
+        host(inet_server_addr()) AS address, current_setting('unix_socket_directories') AS sockets,
         current_setting('data_directory') AS directory`;
     assert.equal(identity.db, 'kdf_profile_fixture');
     assert.equal(identity.role, 'zk_fixture');
     assert.equal(identity.port, Number(postgres.port));
+    assert.equal(identity.address, '127.0.0.1');
+    assert.equal(identity.sockets, '');
     assert.equal(path.resolve(identity.directory), path.resolve(process.env.ZEROKEY_PROFILE_PG_DATA));
     assert.equal(await prisma.user.count(), 0);
     if (!httpLoad && !releaseSmoke && !playwrightModule) assert.ok(existsSync(chromium));
@@ -1904,7 +1913,7 @@ try {
                         if (req.method === 'POST' && req.url === '/api/auth/recovery/reset') {
                             recoveryDurations.push({ status: upstream.statusCode, milliseconds: Math.round(performance.now() - requestStarted.get(req)) });
                         }
-                        if (req.method === 'POST' && req.url === '/api/auth/logout' && process.argv.includes('--session-only')) {
+                        if (req.method === 'POST' && req.url === '/api/auth/logout' && workloadName === 'browser-session') {
                             logoutResponses.push({ status: upstream.statusCode, milliseconds: Math.round(performance.now() - requestStarted.get(req)) });
                         }
                         if (dropRecoveryResponse && req.method === 'POST'
@@ -2006,7 +2015,10 @@ try {
         });
         if (!requireBrowserMemory()) throw new Error('Browser startup stopped at the RAM floor.');
         browserVersion = playwrightBrowser.version();
-    } else if (!httpLoad && !releaseSmoke && (!(comparePerformance || unlockCapacityOnly || browserSoakSeconds) || availableBeforeBrowserMiB >= 700)) {
+        if (workload.cdp) connector = await playwrightBrowser.newBrowserCDPSession().catch(() => {
+            throw new QualificationBlocked('cdp-unavailable', 'Chromium launched but its CDP resource session could not be established.');
+        });
+    } else if (combinedBrowser) {
         const profile = mkdtempSync(path.join(fixtureScratch, 'chromium-'));
         browser = startChromium({ executable: chromium, profile });
         connector = await browser.attach(AbortSignal.timeout(45_000));
@@ -2025,22 +2037,22 @@ try {
             const results = await checkAuthHttpLoad(origin, prisma);
             writeFileSync(path.join(fixtureScratch, 'auth-http-load.json'), JSON.stringify(results, null, 2), { flag: 'wx' });
         }
-    } else if (process.argv.includes('--backup-only')) {
+    } else if (workloadName === 'browser-backup') {
         await verifyEncryptedBackup(origin);
         writeFileSync(path.join(fixtureScratch, 'browser-backup-result.json'), JSON.stringify({
             passed: true, browserEngine, browserVersion, releaseInventorySha256, encryptedExportAndDecryption: true,
         }, null, 2), { flag: 'wx' });
-    } else if (process.argv.includes('--session-only')) {
+    } else if (workloadName === 'browser-session') {
         await verifyWorkspaceSession(origin);
-    } else if (process.argv.includes('--mfa-management-only')) {
+    } else if (workloadName === 'browser-mfa-management') {
         await verifyTwoFactorManagement(origin);
-    } else if (process.argv.includes('--mfa-audit-only')) {
+    } else if (workloadName === 'browser-mfa-audit') {
         await verifyFreshMfaAudit(origin);
     } else if (comparePerformance) {
-        await verifyControlledPerformance(origin, availableBeforeBrowserMiB);
+        await verifyControlledPerformance(origin);
     } else if (browserSoakSeconds) {
         await verifyBrowserMemorySoak(origin, availableBeforeBrowserMiB);
-    } else if (unlockCapacityOnly) {
+    } else if (workloadName === 'browser-unlock-capacity') {
         await verifyIndependentAccountUnlockCapacity(origin, availableBeforeBrowserMiB);
     } else {
         if (expectedReadback) {
@@ -2178,28 +2190,48 @@ try {
             resetResponses: recoveryDurations, recoveryProfiles, workflows, completedAt: new Date().toISOString(),
         }, null, 2), { flag: 'wx' });
     }
+    if (workload.receipt) {
+        stage = 'qualification evidence validation';
+        verifyWorkloadEvidence(workload, JSON.parse(readFileSync(path.join(fixtureScratch, workload.receipt), 'utf8')));
+    }
+    if (memoryStopped) throw new QualificationBlocked('memory-admission', 'The browser fixture reached the runtime RAM floor.');
 } catch (error) {
     if (memoryStopped) {
         writeFileSync(path.join(fixtureScratch, 'browser-runtime-admission.json'), JSON.stringify(memoryStopped, null, 2), { flag: 'wx' });
         console.error(`Browser lifecycle stopped by the 700 MiB RAM floor at ${memoryStopped.availableMiB} MiB free.`);
     }
+    if (memoryStopped) blockedReason = 'memory-admission';
+    else if (error instanceof QualificationBlocked) {
+        blockedReason = error.reason;
+        console.error(error.message);
+    } else if (stage === 'isolated Playwright startup' && browserEngine === 'chromium' && chromiumSandboxUnavailable(error)) {
+        blockedReason = 'chromium-sandbox-unavailable';
+        console.error('Sandboxed Chromium could not start. Retry on a supported host with working user namespaces.');
+    }
     const location = /postgresql-browser-lifecycle\.mjs:(\d+):\d+/.exec(String(error?.stack || ''));
     console.error('Browser lifecycle stopped at ' + stage + (location ? ' (line ' + location[1] + ')' : '') + '.');
-    process.exitCode = 1;
+    process.exitCode = blockedReason ? 2 : 1;
 } finally {
     clearInterval(memoryTimer);
-    await browser?.close().catch(() => {
-        console.error('Chromium fixture profile cleanup could not be verified.');
-        process.exitCode = 1;
-    });
-    await (playwrightClose ?? playwrightBrowser?.close());
-    if (vite) await vite.close();
-    if (backend) {
-        await new Promise(resolve => {
-            backend.close(resolve);
+    const cleanup = await Promise.allSettled([
+        Promise.resolve().then(() => browser?.close()),
+        Promise.resolve().then(() => playwrightClose ?? playwrightBrowser?.close()),
+        Promise.resolve().then(() => vite?.close()),
+        backend && new Promise((resolve, reject) => {
+            backend.close(error => error ? reject(error) : resolve());
             backend.closeAllConnections();
-        });
+        }),
+    ]);
+    cleanup.push(...await Promise.allSettled([
+        Promise.resolve().then(() => runtimePrisma?.$disconnect()),
+        Promise.resolve().then(() => prisma.$disconnect()),
+    ]));
+    if (cleanup.some(result => result.status === 'rejected')) {
+        console.error('Fixture cleanup did not complete.');
+        process.exitCode = 1;
     }
-    if (runtimePrisma) await runtimePrisma.$disconnect();
-    await prisma.$disconnect();
+    if (process.exitCode) writeFileSync(path.join(fixtureScratch, 'browser-runtime-result.json'), JSON.stringify({
+        workload: workloadName, engine: combinedBrowser ? browserEngine : null, stage, releaseInventorySha256,
+        status: process.exitCode === 2 ? 'blocked' : 'failed', reason: blockedReason,
+    }, null, 2), { flag: 'wx' });
 }

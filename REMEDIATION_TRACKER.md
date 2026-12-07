@@ -1,5 +1,11 @@
 # ZeroKey remediation tracker
 
+### Milestone 02 cloud runner remediation · 2026-12-08
+
+- The owner reported successful package, Firefox, Recovery Kit, encrypted backup, API and backend capacity runs in Codespaces. HTTP smoke and Firefox used a temporary TCP-only fixture repair. Sustained auth completed 244 of 244 requests in 180.59 seconds. At concurrency 25, 18 finished and 7 returned bounded busy responses. [Inventory and provenance](docs/security/zerokey-v2-milestone-02/CLOUD_QUALIFICATION.md#existing-codespaces-evidence)
+- The local runner now disables fixture Unix sockets, validates browser capabilities and workload completion, contains absolute stage paths under `runtime`, and preserves redacted results for blocked and failed runs. A real Windows PostgreSQL 16 fixture verified TCP loopback, SCRAM rejection and shutdown. Focused launcher, path containment and memory regressions passed. [Framework repair and focused tests](docs/security/zerokey-v2-milestone-02/CLOUD_QUALIFICATION.md#testing-framework-repair)
+- Codespaces sandbox restrictions block secure Chromium startup. Chromium lifecycle, performance, memory soak and browser unlock capacity still need exact runtime receipts. The native sanitizer gate still needs a tracked fuzz harness and pinned nightly. M02 is **ACTIVE / HOLD**. [Remaining work](docs/security/zerokey-v2-milestone-02/CLOUD_QUALIFICATION.md#outstanding-heavy-workloads)
+
 ### Milestone 02 Codespaces clean-checkout repair
 
 - Bound the missing Prisma Studio peers to the reviewed frontend package versions and preserved the backend's existing locked package versions. Strict dependency resolution and full CycloneDX generation passed for both projects.

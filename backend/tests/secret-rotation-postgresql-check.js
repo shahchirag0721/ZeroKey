@@ -8,20 +8,16 @@ const path = require('node:path');
 const { parseArgs } = require('node:util');
 const { createPrivateDirectory, writeExclusiveSecretFile } = require('../lib/privateSecretFiles');
 const { generateSecret } = require('../lib/secretSecurity');
+const { QualificationBlocked, browserMinimumMiB, combinedMinimumMiB, launcherOptions, selectWorkload,
+    checkBrowserCapability, postgresStartupOptions, verifyWorkloadEvidence } = require('./browser-qualification-contract.cjs');
 
 const { values } = parseArgs({ options: {
     'pg-bin': { type: 'string' }, schema: { type: 'string' }, 'schema-dir': { type: 'string' }, scratch: { type: 'string' },
     'registry-only': { type: 'boolean' }, 'stores-only': { type: 'boolean' }, 'profile-only': { type: 'boolean' },
     'profile-race-only': { type: 'boolean' }, 'profile-repeat-only': { type: 'boolean' },
-    'browser-lifecycle': { type: 'boolean' }, 'browser-recovery-kit': { type: 'boolean' },
-    'browser-backup': { type: 'boolean' }, 'browser-session': { type: 'boolean' },
-    'browser-mfa-management': { type: 'boolean' }, 'browser-mfa-audit': { type: 'boolean' },
-    'browser-performance': { type: 'boolean' }, 'auth-http-load': { type: 'boolean' }, 'release-dist': { type: 'string' },
+    ...launcherOptions, 'release-dist': { type: 'string' },
     'playwright-module': { type: 'string' }, 'playwright-engine': { type: 'string' },
     'release-stage': { type: 'string' }, 'release-rollback': { type: 'boolean' }, 'previous-local-release': { type: 'string' },
-    'release-smoke': { type: 'boolean' },
-    'browser-unlock-capacity': { type: 'boolean' },
-    'auth-http-sustained': { type: 'string' }, 'browser-memory-soak': { type: 'string' },
 } });
 const names = [
     'JWT_SECRET', 'AUTH_ATTEMPT_HASH_KEY', 'AUTH_VERIFIER_PEPPER', 'RECOVERY_VERIFIER_PEPPER', 'HUMAN_CODE_PEPPER',
@@ -29,6 +25,8 @@ const names = [
 ];
 const rotated = ['JWT_SECRET', 'AUTH_VERIFIER_PEPPER', 'EMAIL_ENCRYPTION_KEY', 'DATA_AT_REST_KEY', 'TWO_FACTOR_ENCRYPTION_KEY'];
 let stage = 'setup';
+let scratch;
+let outcome;
 
 function check(condition, message) { if (!condition) throw new Error(message); }
 
@@ -67,56 +65,51 @@ async function freePort() {
 }
 
 function admitsCombinedBrowser(phase) {
-    const minimumMiB = Math.ceil(2.1 * 1024);
+    const minimumMiB = combinedMinimumMiB;
     const availableMiB = Math.floor(availableMemoryBytes() / 1048576);
-    if (availableMiB >= minimumMiB) return true;
-    const scratch = createPrivateDirectory(values.scratch);
+    if (availableMiB >= minimumMiB) return;
     fs.writeFileSync(path.join(scratch, 'browser-admission.json'), JSON.stringify({
         status: 'blocked', phase, availableMiB, minimumMiB,
         startedBrowser: false, startedPostgreSQL: false,
     }, null, 2), { flag: 'wx' });
-    console.log(`Combined browser/PostgreSQL admission stopped at ${availableMiB} MiB free. Requires ${minimumMiB} MiB.`);
-    process.exitCode = 2;
-    return false;
+    throw new QualificationBlocked('memory-admission',
+        `Combined browser/PostgreSQL admission stopped at ${availableMiB} MiB free. Requires ${minimumMiB} MiB.`);
 }
 
 async function main() {
     if (Boolean(values.schema) === Boolean(values['schema-dir']) || !values.scratch || !values['pg-bin']) {
         throw new Error('Provide PostgreSQL binaries, one schema-only fixture source, and a new scratch directory.');
     }
-    const releaseStage = values['release-stage'] ? fs.realpathSync(values['release-stage']) : '';
-    for (const flag of ['auth-http-sustained', 'browser-memory-soak']) {
-        if (values[flag] === undefined) continue;
-        const seconds = Number(values[flag]);
-        assert.ok(releaseStage && Number.isInteger(seconds) && seconds >= 120 && seconds <= 600,
-            'Use the verified release stage and specify a soak duration of 120 to 600 seconds.');
+    const workload = selectWorkload(values);
+    const playwrightEngine = values['playwright-engine'];
+    scratch = createPrivateDirectory(values.scratch);
+    if (workload) outcome = { workload: workload.name, engine: workload.browser ? playwrightEngine || 'chromium' : null };
+    const wantsPlaywright = Boolean(values['playwright-module'] || playwrightEngine);
+    if (wantsPlaywright) {
+        assert.ok(values['playwright-module'] && playwrightEngine && workload?.browser &&
+            (values['release-stage'] || values['release-dist'] || values['previous-local-release']),
+        'Provide a Playwright module and engine with a compiled browser fixture.');
+        checkBrowserCapability(workload, playwrightEngine);
     }
-    const browserSoak = values['browser-memory-soak'];
-    const authSoak = values['auth-http-sustained'];
-    const lifecycleModes = ['release-smoke', 'browser-lifecycle', 'browser-recovery-kit', 'browser-backup', 'browser-session',
-        'browser-mfa-management', 'browser-mfa-audit', 'browser-performance', 'browser-unlock-capacity',
-        'auth-http-load', 'auth-http-sustained', 'browser-memory-soak'];
-    assert.ok(lifecycleModes.filter(flag => values[flag]).length <= 1, 'Run one isolated workload per fixture.');
-    const combinedBrowser = lifecycleModes.some(flag => flag.startsWith('browser-') && values[flag]);
-    if (combinedBrowser && !admitsCombinedBrowser('before fixture startup')) return;
-    if (browserSoak || authSoak) {
+    const combinedBrowser = workload?.browser;
+    if (combinedBrowser) admitsCombinedBrowser('before fixture startup');
+    if (workload?.name === 'auth-http-sustained') {
         const availableMiB = Math.floor(availableMemoryBytes() / 1048576);
-        if (availableMiB < 700) {
-            const scratch = createPrivateDirectory(values.scratch);
-            const receipt = browserSoak ? 'browser-memory-soak.json' : 'auth-http-sustained.json';
-            const report = { node: process.version, requestedSeconds: Number(browserSoak || authSoak), complete: false,
+        if (availableMiB < browserMinimumMiB) {
+            const report = { node: process.version, requestedSeconds: workload.seconds, complete: false,
                 totalMemoryMiB: Math.floor(totalMemoryBytes() / 1048576),
-                stopped: { reason: 'memory', phase: 'before cluster or browser startup', availableMiB, minimumMiB: 700 },
-                completedCycles: 0, requestsSent: 0 };
-            fs.writeFileSync(path.join(scratch, receipt), JSON.stringify(report, null, 2), { flag: 'wx' });
-            console.log(`Soak admission stopped before starting any fixture at ${availableMiB} MiB free.`);
-            return;
+                stopped: { reason: 'memory', phase: 'before cluster startup', availableMiB, minimumMiB: browserMinimumMiB },
+                requestsSent: 0 };
+            fs.writeFileSync(path.join(scratch, workload.receipt), JSON.stringify(report, null, 2), { flag: 'wx' });
+            throw new QualificationBlocked('memory-admission', `HTTP soak admission stopped at ${availableMiB} MiB free.`);
         }
     }
+    stage = 'release and fixture validation';
+    const releaseStage = values['release-stage'] ? fs.realpathSync(values['release-stage']) : '';
     const previousRelease = values['previous-local-release'] ? fs.realpathSync(values['previous-local-release']) : '';
     assert.ok(!releaseStage || !values['release-dist'], 'Choose a compiled frontend or a complete stage.');
     assert.ok(!values['release-rollback'] || releaseStage, 'Select rollback from a complete stage.');
-    assert.ok(!values['release-smoke'] || releaseStage, 'Verify packaged HTTP behavior with a complete stage.');
+    assert.ok(workload?.release !== 'stage' || releaseStage, 'Provide a verified release stage for this workload.');
     if (previousRelease) {
         assert.ok(!releaseStage && !values['release-dist'] && values['browser-mfa-audit'],
             'Run the previous paired backend and frontend with the isolated MFA audit fixture.');
@@ -137,32 +130,25 @@ async function main() {
         }
         console.log(`PASS: ${hashes.size} files match the previous paired frontend and backend staging receipt.`);
     }
-    if (releaseStage) run(process.execPath, [path.resolve(__dirname, '../../scripts/stage-crypto-release.mjs'), '--verify', releaseStage],
-        { stage: 'release inventory verification', timeout: 600_000 });
+    if (releaseStage) {
+        run(process.execPath, [path.resolve(__dirname, '../../scripts/stage-crypto-release.mjs'), '--verify', releaseStage],
+            { stage: 'release inventory verification', timeout: 600_000 });
+        if (outcome) outcome.releaseInventorySha256 = createHash('sha256')
+            .update(fs.readFileSync(path.join(releaseStage, 'crypto-release-inventory.json'))).digest('hex');
+    }
     const releaseDist = (releaseStage || previousRelease)
         ? path.join(releaseStage || previousRelease, values['release-rollback'] ? 'rollback-dist' : 'frontend/dist')
         : values['release-dist'] ? fs.realpathSync(values['release-dist']) : '';
     const playwrightModule = values['playwright-module'] ? fs.realpathSync(values['playwright-module']) : '';
-    const playwrightEngine = values['playwright-engine'];
-    if (playwrightModule || playwrightEngine) {
-        assert.ok(playwrightModule && ['chromium', 'firefox', 'webkit'].includes(playwrightEngine)
-            && releaseDist && (values['browser-session'] || values['browser-mfa-audit'] || values['browser-lifecycle']
-                || values['browser-recovery-kit'] || values['browser-backup']),
-        'Specify a Playwright engine and module with a compiled lifecycle, session or MFA fixture.');
-    }
     if (releaseDist) {
         const relative = path.relative(fs.realpathSync(path.join(__dirname, '../../runtime')), releaseDist);
         assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative), 'Release build must be under runtime.');
-        assert.ok(values['release-smoke'] || values['browser-session'] || values['browser-mfa-audit'] || values['auth-http-load'] || values['browser-lifecycle']
-            || values['browser-recovery-kit'] || values['browser-backup']
-            || (releaseStage && (values['browser-performance'] || values['browser-unlock-capacity'] || browserSoak || authSoak)),
-            'Use a release build with the session, MFA audit, HTTP workload or packaged performance fixture.');
+        assert.ok(workload?.release, 'Select a workload that supports a release build.');
         assert.ok(fs.existsSync(path.join(releaseDist, 'index.html')), 'Release HTML is missing.');
     }
     const fixture = path.resolve(values.schema || values['schema-dir']);
     values['pg-bin'] = path.resolve(values['pg-bin']);
-    if (combinedBrowser && !admitsCombinedBrowser('before disposable PostgreSQL startup')) return;
-    const scratch = createPrivateDirectory(values.scratch);
+    if (combinedBrowser) admitsCombinedBrowser('before disposable PostgreSQL startup');
     process.chdir(scratch);
     for (const name of Object.keys(process.env)) {
         if (/^(?:PG|DATABASE_URL$|REDIS_|JWT_SECRET$|(?:ACCOUNT|AUTH|ORG|SECURITY|APP|EMAIL|DATA_AT_REST|HUMAN_CODE|RECOVERY|TWO_FACTOR)_)/.test(name)) delete process.env[name];
@@ -183,8 +169,10 @@ async function main() {
     const pwfile = path.join(scratch, 'init-password');
     const data = path.join(scratch, 'postgres');
     writeExclusiveSecretFile(scratch, 'init-password', password + '\n');
-    run(executable('initdb'), ['-D', data, '-U', 'zk_fixture', '--pwfile', pwfile, '--auth=scram-sha-256', '--no-locale', '--encoding=UTF8']);
-    fs.unlinkSync(pwfile);
+    stage = 'disposable PostgreSQL initialization';
+    try {
+        run(executable('initdb'), ['-D', data, '-U', 'zk_fixture', '--pwfile', pwfile, '--auth=scram-sha-256', '--no-locale', '--encoding=UTF8']);
+    } finally { fs.unlinkSync(pwfile); }
     const port = await freePort();
     process.env.PGHOST = '127.0.0.1';
     process.env.PGPORT = String(port);
@@ -201,13 +189,14 @@ async function main() {
     let server;
     let started = false;
     try {
-        run(executable('pg_ctl'), ['-D', data, '-l', path.join(scratch, 'postgres.log'), '-o', '-p ' + port + ' -h 127.0.0.1', '-w', 'start'], { silent: true, stage: 'starting the disposable cluster' });
+        stage = 'disposable PostgreSQL startup';
+        // On Windows the server can inherit the launcher's capture handles. Its own log is private to this fixture.
+        run(executable('pg_ctl'), ['-D', data, '-l', path.join(scratch, 'postgres.log'), '-o', postgresStartupOptions(port), '-t', '60', '-w', 'start'],
+            { silent: true, stage: 'starting the disposable TCP-only cluster (see the private postgres.log)' });
         started = true;
         stage = 'database creation';
         const storageOnly = values['stores-only'];
-        const browserFixture = values['browser-lifecycle'] || values['browser-recovery-kit'] || values['browser-backup'] || values['browser-session']
-            || values['browser-mfa-management'] || values['browser-mfa-audit'] || values['browser-performance'] || values['auth-http-load']
-            || values['release-smoke'] || values['browser-unlock-capacity'] || browserSoak || authSoak;
+        const browserFixture = workload !== null;
         const profileOnly = values['profile-only'] || values['profile-race-only'] || values['profile-repeat-only'] || browserFixture;
         const profileFixture = !storageOnly && !values['registry-only'];
         const schemaTargets = profileOnly ? [] : storageOnly ? [database] : [database, registryDatabase];
@@ -241,19 +230,8 @@ async function main() {
                     '-f', path.resolve(__dirname, '../../database/postgresql/006_account_identity_registry.sql')]);
                 stage = 'isolated browser and PostgreSQL lifecycle';
                 const script = path.resolve(__dirname, 'postgresql-browser-lifecycle.mjs');
-                const browserMode = values['release-smoke'] ? ['--release-smoke']
-                    : values['browser-recovery-kit'] ? ['--recovery-kit']
-                    : values['browser-backup'] ? ['--backup-only']
-                    : values['browser-session'] ? ['--session-only']
-                    : values['browser-mfa-management'] ? ['--mfa-management-only']
-                    : values['browser-mfa-audit'] ? ['--mfa-audit-only']
-                    : values['browser-performance'] ? ['--performance-only']
-                    : values['browser-unlock-capacity'] ? ['--unlock-capacity-only']
-                    : browserSoak ? ['--browser-memory-soak', browserSoak]
-                    : authSoak ? ['--auth-http-sustained', authSoak]
-                    : values['auth-http-load'] ? ['--auth-http-load'] : [];
                 await new Promise((resolve, reject) => {
-                    const child = spawn(process.execPath, [script, ...browserMode], {
+                    const child = spawn(process.execPath, [script, ...workload.args], {
                         stdio: 'inherit', windowsHide: true, timeout: 2_400_000,
                         env: { ...process.env, DATABASE_URL: url + profileDatabase, PGDATABASE: profileDatabase,
                             ACCOUNT_IDENTITY_PEPPER: generateSecret(),
@@ -262,7 +240,7 @@ async function main() {
                             ZEROKEY_FIXTURE_PREVIOUS_RELEASE: previousRelease,
                             ZEROKEY_FIXTURE_PLAYWRIGHT_MODULE: playwrightModule,
                             ZEROKEY_FIXTURE_PLAYWRIGHT_ENGINE: playwrightEngine || '',
-                            ...((values['browser-performance'] || values['browser-unlock-capacity'] || browserSoak) && { AUTH_VERIFIER_ARGON2_MEMORY_KIB: '65536',
+                            ...((workload.cdp || workload.name === 'browser-unlock-capacity') && { AUTH_VERIFIER_ARGON2_MEMORY_KIB: '65536',
                                 AUTH_VERIFIER_ARGON2_ITERATIONS: '3', AUTH_VERIFIER_ARGON2_PARALLELISM: '1',
                                 TWO_FACTOR_RECOVERY_ARGON2_MEMORY_KIB: '19456', TWO_FACTOR_RECOVERY_ARGON2_ITERATIONS: '2',
                                 TWO_FACTOR_RECOVERY_ARGON2_PARALLELISM: '1' }),
@@ -273,9 +251,14 @@ async function main() {
                     child.once('error', reject);
                     child.once('close', (code, signal) => {
                         if (code === 0) resolve();
+                        else if (code === 2 && !signal) reject(new QualificationBlocked('child-environment-blocked', 'The workload was blocked. See the child diagnostic receipt.'));
                         else reject(new Error(signal ? 'Browser lifecycle process was interrupted.' : 'Browser lifecycle did not complete.'));
                     });
                 });
+                if (workload.receipt) {
+                    const report = JSON.parse(fs.readFileSync(path.join(scratch, workload.receipt), 'utf8'));
+                    verifyWorkloadEvidence(workload, report);
+                }
                 return;
             }
             stage = 'independent vault root recovery workflow';
@@ -601,19 +584,35 @@ async function main() {
         assert.equal((await prisma.userTwoFactor.findUnique({ where: { userId: user.id } })).secretEncrypted, independentTotp.secretEncrypted);
         console.log('Identity-only PostgreSQL stage refused unresolved records and preserved already-rotated fields.');
     } finally {
-        if (server) await new Promise(resolve => server.close(resolve));
-        if (prisma) await prisma.$disconnect();
-        if (started || fs.existsSync(path.join(data, 'postmaster.pid'))) {
-            run(executable('pg_ctl'), ['-D', data, '-m', 'fast', '-w', 'stop'], { silent: true, stage: 'stopping the disposable cluster' });
+        try {
+            if (server) await new Promise(resolve => server.close(resolve));
+            if (prisma) await prisma.$disconnect();
+        } finally {
+            try {
+                if (started || fs.existsSync(path.join(data, 'postmaster.pid'))) {
+                    run(executable('pg_ctl'), ['-D', data, '-m', 'fast', '-w', 'stop'], { silent: true, stage: 'stopping the disposable cluster' });
+                }
+            } finally { delete process.env.PGPASSWORD; }
         }
-        delete process.env.PGPASSWORD;
     }
 }
 
 main().catch(error => {
+    if (error instanceof QualificationBlocked) {
+        outcome = { ...outcome, reason: error.reason };
+        console.error(error.message);
+        process.exitCode = 2;
+        return;
+    }
     const allowed = /^(?:Provide |Unexpected result from |Initial |Password |Two-factor |Restored |Expected |Dry run |Partial |Rollback |Re-running |Email |User |Client |Folder |TOTP |Nested |Prior |Recovery-code |New |The verified |Expired |Concurrent |Session |Renewed |Logout |Legacy organization |Prelogin |Account recovery |The protected backup account snapshot differs |Account identity registry permissions or constraints )/;
     const safeCode = /^(?:P\d{4}|ERR_ASSERTION)$/.test(error.code || '') ? ' [' + error.code + ']' : '';
     const fixtureLine = /(?:postgresql-account-registry-fixture|account-integrity-check|email-integrity-fixture|secret-rotation-postgresql-check)\.js:\d+/.exec(error.stack || '')?.[0];
     console.error('Secret rotation rehearsal stopped at ' + stage + safeCode + (fixtureLine ? ' (' + fixtureLine + ')' : '') + '. ' + (allowed.test(error.message) ? error.message : 'Check fixture availability and schema.'));
+    process.exitCode = 1;
+}).finally(() => {
+    if (outcome) fs.writeFileSync(path.join(scratch, 'qualification-result.json'), JSON.stringify({ ...outcome, stage,
+        status: process.exitCode === 2 ? 'blocked' : process.exitCode ? 'failed' : 'passed' }, null, 2), { flag: 'wx' });
+}).catch(() => {
+    console.error('Could not preserve the qualification result.');
     process.exitCode = 1;
 });

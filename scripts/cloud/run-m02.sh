@@ -64,6 +64,44 @@ case "$mode" in
   redis)
     "$node22" backend/tests/redis-tls-acl-qualification.mjs
     ;;
+  chromium-preflight)
+    export PLAYWRIGHT_BROWSERS_PATH="$tools/browsers"
+    receipt_dir=$(mktemp -d "$PWD/runtime/m02-linux-preflight.XXXXXXXX")
+    node --input-type=module - "$tools/playwright/node_modules/playwright/index.mjs" "$receipt_dir/chromium-preflight.json" <<'NODE'
+import { writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import memory from './scripts/qualification-memory.cjs';
+import qualification from './backend/tests/browser-qualification-contract.cjs';
+const [, , modulePath, receipt] = process.argv;
+const availableMiB = Math.floor(memory.availableMemoryBytes() / 1048576);
+const { combinedMinimumMiB: minimumMiB } = qualification;
+const report = { status: 'failed', chromiumSandbox: true, availableMiB, minimumMiB };
+let browser;
+try {
+    if (availableMiB < minimumMiB) throw new qualification.QualificationBlocked('memory-admission', 'Insufficient effective available memory');
+    const { chromium } = await import(pathToFileURL(modulePath).href);
+    browser = await chromium.launch({ headless: true, chromiumSandbox: true, timeout: 30_000 });
+    const page = await browser.newPage();
+    await page.goto('data:text/plain,ZeroKey%20sandbox%20probe');
+    if ((await page.locator('body').innerText()) !== 'ZeroKey sandbox probe') throw new Error('Unexpected probe document');
+    const cdp = await browser.newBrowserCDPSession();
+    const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
+    if (!processInfo.some(({ type }) => type === 'browser')) throw new Error('Missing browser CDP target');
+    report.browser = browser.version();
+    report.status = 'passed';
+} catch (error) {
+    const sandbox = qualification.chromiumSandboxUnavailable(error);
+    report.reason = sandbox ? 'chromium-sandbox-unavailable' : error.reason || 'chromium-preflight-failed';
+    report.status = sandbox || error instanceof qualification.QualificationBlocked ? 'blocked' : 'failed';
+} finally {
+    try { await browser?.close(); }
+    catch { report.status = 'failed'; report.reason = 'browser-cleanup-failed'; }
+    writeFileSync(receipt, JSON.stringify(report, null, 2), { flag: 'wx' });
+    console.log(`Chromium preflight ${report.status}${report.reason ? ' (' + report.reason + ')' : ''}. Receipt ${receipt}`);
+    process.exitCode = report.status === 'passed' ? 0 : report.status === 'blocked' ? 2 : 1;
+}
+NODE
+    ;;
   stage)
     build=$(mktemp -d "$PWD/runtime/m02-linux-build.XXXXXXXX")
     node docs/security/zerokey-v2-milestone-02/cloud-release-lineage.locks.mjs check-current "${2:-codespaces-fix}"
@@ -91,43 +129,53 @@ case "$mode" in
     node scripts/stage-crypto-release.mjs --verify "$stage"
     sha256sum "$stage/crypto-release-inventory.json" "$build/"*.cdx.json
     ;;
-  smoke|browser|recovery-kit|backup)
-    stage=${2:?Pass the new Linux package directory.}
-    expected=${3:?Pass the independently recorded inventory SHA-256.}
+  smoke|browser|recovery-kit|backup|browser-performance|browser-unlock-capacity|browser-memory-soak|auth-http-load|auth-http-sustained)
+    expected=${3:-}
+    stage=$(node scripts/cloud/m02-release-stage.mjs "${2:-}" "$expected") || exit 2
     readback=${4:-rust}
     engine=${5:-chromium}
-    [[ $expected =~ ^[0-9a-f]{64}$ && $stage == runtime/* ]] || exit 2
-    test "$(sha256sum "$stage/crypto-release-inventory.json" | cut -d ' ' -f 1)" = "$expected"
-    [[ $(pg_config --version) == 'PostgreSQL 16'* ]] || { echo 'PostgreSQL 16 tools are required.' >&2; exit 2; }
+    [[ $(pg_config --version 2>/dev/null) =~ ^PostgreSQL\ 16\. ]] || { echo 'PostgreSQL 16 tools are required.' >&2; exit 2; }
     rollback=()
     case "$readback" in
       rust) ;;
       esm) rollback+=(--release-rollback) ;;
-      *) exit 2 ;;
+      *) echo 'Select the rust or esm release build.' >&2; exit 2 ;;
     esac
     receipt_dir=$(mktemp -d "$PWD/runtime/m02-linux-run.XXXXXXXX")
     scratch="$receipt_dir/fixture"
     export ZEROKEY_ARGON2_PROVIDER=native ZEROKEY_EXPECT_WEBSITE_READBACK="$readback"
     export ORG_INTEGRATION_QUEUE_WORKER_ENABLED=false ORG_ROTATION_WORKER_ENABLED=false
     export ZEROKEY_FIXTURE_BROWSER_WASM=true ZEROKEY_FIXTURE_VAULT_RESTORE=true
-    if [[ $mode == smoke ]]; then
-      flags=(--release-smoke)
-      receipt="$scratch/packaged-http-smoke.json"
-    else
-      [[ $engine == chromium || $engine == firefox ]] || exit 2
+    case "$mode" in
+      smoke) flags=(--release-smoke); receipt=packaged-http-smoke.json ;;
+      browser) flags=(--browser-lifecycle); receipt=browser-lifecycle-result.json ;;
+      recovery-kit) flags=(--browser-recovery-kit); receipt=browser-lifecycle-result.json ;;
+      backup) flags=(--browser-backup); receipt=browser-backup-result.json ;;
+      browser-performance|browser-unlock-capacity|auth-http-load) flags=("--$mode") ;;
+      browser-memory-soak|auth-http-sustained) flags=("--$mode" "${6:-180}") ;;
+    esac
+    if [[ $mode != smoke && $mode != auth-http-* ]]; then
+      [[ $engine == chromium || $engine == firefox ]] || { echo 'Select the installed chromium or firefox engine.' >&2; exit 2; }
       export PLAYWRIGHT_BROWSERS_PATH="$tools/browsers"
-      case "$mode" in
-        browser) flags=(--browser-lifecycle); receipt="$scratch/browser-lifecycle-result.json" ;;
-        recovery-kit) flags=(--browser-recovery-kit); receipt="$scratch/browser-lifecycle-result.json" ;;
-        backup) flags=(--browser-backup); receipt="$scratch/browser-backup-result.json" ;;
-      esac
       flags+=(--playwright-module "$tools/playwright/node_modules/playwright/index.mjs" --playwright-engine "$engine")
     fi
+    status=0
     node backend/tests/secret-rotation-postgresql-check.js --pg-bin "$(pg_config --bindir)" \
-      --schema-dir database/postgresql --scratch "$scratch" --release-stage "$stage" "${flags[@]}" "${rollback[@]}"
-    [[ -s $receipt ]] || { echo "Fixture did not emit a passing receipt under $receipt_dir." >&2; exit 2; }
-    if [[ $mode != smoke ]]; then
-      node --input-type=module - "$receipt" "$expected" "$readback" "$mode" <<'NODE'
+      --schema-dir database/postgresql --scratch "$scratch" --release-stage "$stage" "${flags[@]}" "${rollback[@]}" || status=$?
+    if (( status != 0 )); then
+      echo "Fixture exited with status $status. Review the redacted JSON receipts under $receipt_dir." >&2
+      exit "$status"
+    fi
+    node --input-type=module - "$scratch/qualification-result.json" "$expected" <<'NODE'
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const [, , file, expected] = process.argv;
+const report = JSON.parse(readFileSync(file, 'utf8'));
+assert.equal(report.status, 'passed');
+assert.equal(report.releaseInventorySha256, expected);
+NODE
+    if [[ $mode == browser || $mode == recovery-kit || $mode == backup ]]; then
+      node --input-type=module - "$scratch/$receipt" "$expected" "$readback" "$mode" <<'NODE'
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 const [, , file, expected, readback, mode] = process.argv;
@@ -143,7 +191,7 @@ if (mode === 'backup') {
 }
 NODE
     fi
-    printf 'Verified Linux fixture receipt: %s\n' "$receipt"
+    printf 'Verified Linux fixture receipt: %s\n' "$scratch/qualification-result.json"
     ;;
-  *) echo 'Usage: bash scripts/cloud/run-m02.sh install|api|rust|redis|stage|smoke|browser|recovery-kit|backup' >&2; exit 2 ;;
+  *) echo 'Usage: bash scripts/cloud/run-m02.sh install|api|rust|redis|stage|chromium-preflight|smoke|browser|recovery-kit|backup|browser-performance|browser-unlock-capacity|browser-memory-soak|auth-http-load|auth-http-sustained [stage SHA256 rust|esm engine seconds]' >&2; exit 2 ;;
 esac

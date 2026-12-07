@@ -1,9 +1,14 @@
 import assert from 'node:assert/strict';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
-import { cpus, freemem } from 'node:os';
+import { cpus } from 'node:os';
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
+import memory from '../../scripts/qualification-memory.cjs';
+import qualification from './browser-qualification-contract.cjs';
+
+const { availableMemoryBytes } = memory;
+const { authLoadWaves, browserMinimumMiB } = qualification;
 
 const mib = 1024 ** 2;
 const encode = bytes => randomBytes(bytes).toString('base64');
@@ -73,13 +78,13 @@ export async function checkAuthHttpLoad(origin, prisma, sustained) {
     const results = [];
     let admissionStopped = null;
     function checkAdmission(concurrency, phase) {
-        const availableMiB = Math.floor(freemem() / mib);
-        if (availableMiB >= 700) return true;
-        admissionStopped = { concurrency, phase, availableMiB, minimumMiB: 700 };
+        const availableMiB = Math.floor(availableMemoryBytes() / mib);
+        if (availableMiB >= browserMinimumMiB) return true;
+        admissionStopped = { concurrency, phase, availableMiB, minimumMiB: browserMinimumMiB };
         console.log(`Host memory guard stopped the ${concurrency}-request wave with ${availableMiB} MiB free (${phase}).`);
         return false;
     }
-    for (const concurrency of [1, 5, 10, 25, 50, 100]) {
+    for (const concurrency of authLoadWaves) {
         while (accounts.length < concurrency && checkAdmission(concurrency, 'fixture setup')) await addAccount();
         if (admissionStopped || !checkAdmission(concurrency, 'request dispatch')) break;
         const events = [];
@@ -87,13 +92,13 @@ export async function checkAuthHttpLoad(origin, prisma, sustained) {
         const metrics = channel('zerokey.secret-hash.timing');
         const lag = monitorEventLoopDelay({ resolution: 20 });
         let peakRss = process.memoryUsage.rss();
-        let minFree = freemem();
+        let minFree = availableMemoryBytes();
         let peakDbConnections = 0;
         let connectionSamplingFailed = false;
         let sampleConnections;
         const timer = setInterval(() => {
             peakRss = Math.max(peakRss, process.memoryUsage.rss());
-            minFree = Math.min(minFree, freemem());
+            minFree = Math.min(minFree, availableMemoryBytes());
             if (!sampleConnections) sampleConnections = prisma.$queryRaw`SELECT count(*)::int AS count
                 FROM pg_stat_activity WHERE datname = current_database()`
                 .then(([{ count }]) => { peakDbConnections = Math.max(peakDbConnections, count); })
@@ -135,8 +140,8 @@ export async function checkAuthHttpLoad(origin, prisma, sustained) {
         assert.equal(connectionSamplingFailed, false, 'PostgreSQL connection sampling failed');
         assert.equal(failures, 0, 'Unexpected HTTP failure in the isolated load run');
         assert.ok(result.peakRecoveryWorkers <= 1 && result.peakWorkers <= 2);
-        if (minFree < 700 * mib) {
-            admissionStopped = { afterConcurrency: concurrency, phase: 'during admitted wave', availableMiB: result.minFreeMiB, minimumMiB: 700 };
+        if (minFree < browserMinimumMiB * mib) {
+            admissionStopped = { afterConcurrency: concurrency, phase: 'during admitted wave', availableMiB: result.minFreeMiB, minimumMiB: browserMinimumMiB };
             console.log(`Host memory guard deferred further waves after ${result.minFreeMiB} MiB free was observed.`);
             break;
         }
@@ -161,13 +166,13 @@ async function checkSustainedAuth({ accounts, addAccount, request, prisma, secon
             total.all += Object.values(times).reduce((sum, value) => sum + value, 0);
             return total;
         }, { idle: 0, all: 0 });
-        return { phase, elapsedMs: Math.round(performance.now() - start), availableMiB: round(freemem() / mib),
+        return { phase, elapsedMs: Math.round(performance.now() - start), availableMiB: round(availableMemoryBytes() / mib),
             rssMiB: round(memory.rss / mib), heapMiB: round(memory.heapUsed / mib), externalMiB: round(memory.external / mib),
             cpuMs: round((processor.user + processor.system) / 1000), host };
     }
     function stopForMemory(point) {
-        if (point.availableMiB >= 700 && freemem() >= 700 * mib) return;
-        results.stopped ??= { reason: 'memory', phase: point.phase, availableMiB: point.availableMiB, minimumMiB: 700 };
+        if (point.availableMiB >= browserMinimumMiB && availableMemoryBytes() >= browserMinimumMiB * mib) return;
+        results.stopped ??= { reason: 'memory', phase: point.phase, availableMiB: point.availableMiB, minimumMiB: browserMinimumMiB };
     }
     for (let index = 0; index < concurrency; index++) {
         stopForMemory(sample('synthetic registration'));

@@ -7,7 +7,7 @@ on:
         description: Qualification batch
         required: true
         type: choice
-        options: [api, rust, redis, browser, windows-core]
+        options: [api, rust, redis, chromium-preflight, browser, browser-performance, browser-unlock-capacity, browser-memory-soak, windows-core]
       included_usage_verified:
         description: Confirm available included usage and billing stop controls
         required: true
@@ -45,8 +45,13 @@ jobs:
               bash scripts/cloud/run-m02.sh "$QUALIFICATION_BATCH"
               ;;
             rust) bash scripts/cloud/run-m02.sh rust ;;
-            browser)
+            chromium-preflight)
               bash scripts/cloud/setup-m02.sh browser
+              bash scripts/cloud/run-m02.sh chromium-preflight
+              ;;
+            browser|browser-performance|browser-unlock-capacity|browser-memory-soak)
+              bash scripts/cloud/setup-m02.sh browser
+              bash scripts/cloud/run-m02.sh chromium-preflight
               bash scripts/cloud/run-m02.sh install
               bash scripts/cloud/run-m02.sh stage
               shopt -s nullglob
@@ -54,14 +59,18 @@ jobs:
               test "${#stages[@]}" -eq 1
               stage=${stages[0]%/crypto-release-inventory.json}
               digest=$(sha256sum "${stages[0]}" | cut -d ' ' -f 1)
-              bash scripts/cloud/run-m02.sh browser "$stage" "$digest" rust chromium
-              bash scripts/cloud/run-m02.sh browser "$stage" "$digest" esm chromium
-              bash scripts/cloud/run-m02.sh browser "$stage" "$digest" rust firefox
+              if [[ $QUALIFICATION_BATCH == browser ]]; then
+                bash scripts/cloud/run-m02.sh browser "$stage" "$digest" rust chromium
+                bash scripts/cloud/run-m02.sh browser "$stage" "$digest" esm chromium
+                bash scripts/cloud/run-m02.sh browser "$stage" "$digest" rust firefox
+              else
+                bash scripts/cloud/run-m02.sh "$QUALIFICATION_BATCH" "$stage" "$digest" rust chromium 180
+              fi
               ;;
             *) exit 2 ;;
           esac
       - name: Retain browser qualification receipts
-        if: ${{ always() && inputs.batch == 'browser' }}
+        if: ${{ always() && (inputs.batch == 'chromium-preflight' || startsWith(inputs.batch, 'browser')) }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zerokey-linux-browser-receipts
@@ -69,6 +78,12 @@ jobs:
             runtime/m02-linux-run.*/fixture/browser-lifecycle-result.json
             runtime/m02-linux-run.*/fixture/browser-admission.json
             runtime/m02-linux-run.*/fixture/browser-runtime-admission.json
+            runtime/m02-linux-run.*/fixture/browser-runtime-result.json
+            runtime/m02-linux-run.*/fixture/qualification-result.json
+            runtime/m02-linux-run.*/fixture/controlled-performance.json
+            runtime/m02-linux-run.*/fixture/independent-unlock-capacity.json
+            runtime/m02-linux-run.*/fixture/browser-memory-soak.json
+            runtime/m02-linux-preflight.*/chromium-preflight.json
           if-no-files-found: ignore
           retention-days: 3
   windows-core:

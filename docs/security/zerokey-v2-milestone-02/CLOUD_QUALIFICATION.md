@@ -1,6 +1,28 @@
 # M02 cloud qualification
 
-The published baseline used for the first qualification run was `0a3c40ede7835958ac6b6f177a6c9056fdef2e78` on `m02/cloud-qualification`. Use a checkout containing the reviewed clean-checkout fix for the next run. [Published qualification branch](https://github.com/shahchirag0721/ZeroKey/tree/m02/cloud-qualification) · [Clean-checkout repair](CODESPACES_CLEAN_CHECKOUT.md)
+The initial cloud baseline was `0a3c40ede7835958ac6b6f177a6c9056fdef2e78`. The reviewed clean-checkout repair was published as `ed7fd4820c652b1767b2d24ae3fb9b2842b064f9` on `m02/cloud-qualification`. The testing framework changes below are a subsequent local repair. **M02 remains ACTIVE / HOLD.** [Published qualification branch](https://github.com/shahchirag0721/ZeroKey/tree/m02/cloud-qualification) · [Clean-checkout repair](CODESPACES_CLEAN_CHECKOUT.md)
+
+## Existing Codespaces evidence
+
+The operator reported 43,854 verified files for inventory SHA-256 `dd3b499d5b11e3b6201f1337d0353f5a0c9874be15276e1724a58d118f748942`. The exact remote receipts were unavailable in the isolated local checkout.
+
+| Workload | Evidence and provenance |
+| --- | --- |
+| Package | Strict frontend and backend dependency installs, both Prisma client generations, secure candidate and ESM rollback builds, both SBOMs and package integrity completed. |
+| Packaged HTTP and Firefox | PostgreSQL HTTP smoke, Firefox candidate Rust/WASM lifecycle and Firefox ESM rollback lifecycle passed with the temporary TCP-only PostgreSQL startup change. Preserve these as patched-harness results. |
+| Other functional and API batches | Offline encrypted Recovery Kit, encrypted backup with separate-account restore, and seven API regression batches completed. Exact harness state for each needs the original receipt. |
+| Auth capacity | Waves 1, 5, 10 and 25 completed. At 25, 18 requests completed and 7 received bounded busy responses. |
+| Sustained auth | 244 of 244 requests completed in 180.59 seconds. Zero failures and zero busy responses. |
+| Heavy browser attempts | A temporary Playwright allowlist edit let the heavy modes reach dispatch. The Firefox 180-second soak had 13,219 MiB before launch, zero cycles, zero samples and `complete: false`. Its prior exit status 0 provides no acceptance evidence. Sandboxed Chromium stopped before application navigation. |
+
+## Testing framework repair
+
+- PostgreSQL bound its TCP listener to loopback but still attempted to create the default Unix socket lock in `/var/run/postgresql`. The fixture now disables Unix sockets explicitly and attests loopback TCP, role, port, data directory and empty socket directories. Windows preserves detached `pg_ctl` output handles. The disposable Windows PostgreSQL 16 transport test verified correct SCRAM authentication, rejection of an incorrect password and clean shutdown.
+- The launcher and child share one workload registry. A completed browser soak requires six same-document cycles, the requested elapsed duration and actual host, browser and page samples. Performance verifies two repeats, resource samples and the same-account unlock guard. Independent-account capacity verifies both unlocks and can run on Firefox because those assertions use no CDP. Unsupported measurements and resource admission failures exit 2. Other failures exit 1. Fixture diagnostics use redacted JSON in private scratch directories.
+- Playwright Chromium attaches browser and page CDP sessions with the sandbox enabled. Firefox cannot supply the required CDP process, heap and DOM measurements through Playwright. Linux supplies per-process RSS through `/proc`, with discovered and sampled process counts. Summed RSS can double-count shared pages. It is separate from CDP heap and DOM counters, WASM linear memory and Windows private committed memory. Keep Windows private-commit comparisons on a matched Windows host. [Playwright CDP support](https://playwright.dev/docs/api/class-browsercontext#browser-context-new-cdp-session)
+- The cloud runner accepts absolute or checkout-relative stage paths and checks the resolved directory, regular inventory file and pinned SHA-256 before the disposable launcher verifies all staged files. A successful exit also requires a matching qualification receipt.
+
+Local verification on December 8 passed all 14 focused tests on Node 24.23.0, including actual Windows PostgreSQL 16 transport and authentication, the blocked Firefox launcher subprocess, symlink containment, browser fixture cleanup and memory-admission coverage. Bash and JavaScript syntax checks passed. The heavy suites were not run on the Windows host, which showed 721 MiB available before local verification.
 
 On 7 December 2026 the owner's GitHub account showed an allowance of 120 core-hours and 15 GB-month of storage and a zero-dollar Codespaces budget with Usage blocked. Check remaining usage before starting or resuming an instance. [Billing evidence](GIT_SECRET_REMEDIATION.md#codespaces-billing-verified-in-github)
 
@@ -33,10 +55,43 @@ bash scripts/cloud/run-m02.sh backup "$STAGE" "$INVENTORY_SHA256" rust chromium
 
 Chromium requires the host’s browser sandbox to work. On a sandbox startup error, use an authorized supported Linux runner and preserve the failed receipt. Combined launch needs 2,151 MiB effective available memory. The fixtures retain their 700 MiB runtime and 828 MiB concurrent-dispatch guards. PostgreSQL and Redis use disposable loopback listeners. Run performance comparisons on an authorized host with enough effective memory and use only comparable measurements for browser process telemetry. [Operational acceptance and exact Windows tracks](OPERATIONAL_ACCEPTANCE.md)
 
+## Outstanding heavy workloads
+
+Codespaces reported enabled unprivileged namespaces, but creating one returned `Operation not permitted` and standalone Chromium reported `No usable sandbox!`. Run the Chromium workloads on a supported Linux VM using the commands below. Run one job at a time. Repeat only a previously blocked workload once its host prerequisite is available.
+
+```bash
+bash scripts/cloud/setup-m02.sh browser
+bash scripts/cloud/run-m02.sh chromium-preflight
+# After preflight passes, prepare a clean release on this host if needed.
+bash scripts/cloud/run-m02.sh install
+bash scripts/cloud/run-m02.sh stage codespaces-fix
+# Set STAGE and INVENTORY_SHA256 to the directory and independently recorded digest for this build.
+bash scripts/cloud/run-m02.sh browser "$STAGE" "$INVENTORY_SHA256" rust chromium
+bash scripts/cloud/run-m02.sh browser "$STAGE" "$INVENTORY_SHA256" esm chromium
+bash scripts/cloud/run-m02.sh browser-performance "$STAGE" "$INVENTORY_SHA256" rust chromium
+bash scripts/cloud/run-m02.sh browser-memory-soak "$STAGE" "$INVENTORY_SHA256" rust chromium 180
+bash scripts/cloud/run-m02.sh browser-unlock-capacity "$STAGE" "$INVENTORY_SHA256" rust chromium
+```
+
+Independent unlock capacity can also be exercised on Codespaces by choosing `firefox` in the last command. Keep it labeled with that browser engine. Native Chromium preflight is still required for Chromium lifecycle and resource qualification.
+
+For the focused regression checks on Linux, with the pinned Node 24 binaries on `PATH` and PostgreSQL 16 installed:
+
+```bash
+export PATH="$PWD/runtime/m02-cloud-tools/node-v24.23.0-linux-x64/bin:$PATH"
+ZEROKEY_TEST_PG_BIN="$(pg_config --bindir)" node --test --test-concurrency=1 \
+  backend/tests/browser-qualification-contract.test.cjs backend/tests/postgresql-fixture-transport.test.cjs \
+  scripts/cloud/m02-release-stage.test.mjs scripts/qualification-memory.test.cjs scripts/chromium-fixture.test.mjs
+```
+
+### Native Rust qualification
+
+There is no tracked `cargo-fuzz` target, native fuzz workspace or sanitizer-nightly pin in this checkout. The deterministic parser tests and existing WASM differential tools cover malformed input and compatibility. That evidence does not meet the native sanitizer gate. An approved native fuzz harness and locked toolchain are implementation prerequisites for coverage-guided native execution. Target the bounded Recovery Kit framing, Personal Vault readback wire decoder and Organization wire decoder first. Keep cryptographic inputs synthetic. Use a Linux x86-64 host with LLVM/Clang, a qualified pinned nightly and pinned `cargo-fuzz` when the target exists. The repository’s stable pin is `1.94.1`. Run existing native conformance separately with `bash scripts/cloud/run-m02.sh rust` and `cargo +1.94.1 test --locked --manifest-path crypto/native/Cargo.toml`. [cargo-fuzz supported tooling](https://rust-fuzz.github.io/book/cargo-fuzz/setup.html)
+
 ## GitHub Actions and evidence synchronization
 
-The manual workflow has read-only repository permissions, one batch per run, fixed timeouts, and three-day retention on allowlisted browser receipts. GitHub requires the workflow file on the default branch before `workflow_dispatch` can start it. The current synchronization scope preserves `main`, so use the Codespaces commands until the workflow can be enabled through a separately reviewed default-branch change. [GitHub manual dispatch requirements](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
+GitHub-hosted `ubuntu-24.04` uses a VM with 2 vCPU, 8 GB RAM and 14 GB SSD for private repositories. The listed Free included Actions compute credit is $12 monthly. Check the actual remaining Actions balance, storage, disk space and billing stop control before starting. The available memory and sandbox must still pass the fixture preflight. The manual workflow has read-only repository permissions, one batch per run, fixed timeouts and three-day retention on allowlisted receipts. GitHub requires the workflow on the default branch before it can be dispatched. With `main` outside this authorization, use an approved standalone VM if the workflow is unavailable. [GitHub-hosted runners](https://docs.github.com/en/actions/reference/runners/github-hosted-runners) · [Included usage](https://docs.github.com/en/billing/reference/product-usage-included) · [Manual dispatch](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
 Record the tested commit, package inventory, browser version and allowed JSON receipts. Keep runtime trees, browser profiles, database files, TLS keys and raw logs out of Git. Review and scan the exact diff before committing cloud fixes. On Windows, fetch the branch and inspect its diff in a separate checkout before integrating reviewed changes. Leave the existing dirty checkout intact.
 
-Native sanitizer coverage needs a separately pinned nightly toolchain and Linux x86-64, LLVM and `cargo-fuzz`. The stable Rust batch resolves dependencies and runs Shared Core and Platform tests. Native sanitizer receipts, exact Windows browser runs, actual Safari and physical device testing, signing, protected restoration, and independent review each have their own acceptance gate. [Native tooling](https://rust-fuzz.github.io/book/cargo-fuzz/setup.html) · [Acceptance matrix](ACCEPTANCE_MATRIX.md)
+Exact Windows browser runs, actual Safari and physical-device testing, release signing, protected owner restoration and independent review remain separate acceptance gates. [Acceptance matrix](ACCEPTANCE_MATRIX.md)
