@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>ZeroKey Favicon Concepts Preview</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #F8FAFC;
+      color: #0F172A;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 40px;
+    }
+    h1 {
+      font-size: 28px;
+      font-weight: 800;
+      margin-bottom: 8px;
+    }
+    p {
+      color: #64748B;
+      font-size: 14px;
+      margin-bottom: 40px;
+    }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 32px;
+      max-width: 1000px;
+      width: 100%;
+    }
+    .card {
+      background: #FFFFFF;
+      border: 1px solid #E2E8F0;
+      border-radius: 24px;
+      padding: 32px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05);
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+    .card:hover {
+      transform: translateY(-4px);
+      box-shadow: 0 20px 30px -10px rgba(20, 95, 228, 0.15);
+      border-color: #145FE4;
+    }
+    .icon-wrapper {
+      width: 120px;
+      height: 120px;
+      margin-bottom: 24px;
+    }
+    .tag {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: #145FE4;
+      background: #EFF6FF;
+      padding: 4px 12px;
+      border-radius: 99px;
+      margin-bottom: 12px;
+    }
+    .title {
+      font-size: 18px;
+      font-weight: 700;
+      margin-bottom: 8px;
+    }
+    .desc {
+      font-size: 12px;
+      color: #64748B;
+      text-align: center;
+      line-height: 1.5;
+    }
+  </style>
+</head>
+<body>
+  <h1>ZeroKey Favicon Concepts</h1>
+  <p>Choose your preferred favicon concept for ZeroKey</p>
+
+  <div class="grid">
+    <!-- Concept 1 -->
+    <div class="card">
+      <span class="tag">Option 1</span>
+      <div class="icon-wrapper">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+          <defs>
+            <linearGradient id="bg1" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#1E6BFA"/>
+              <stop offset="100%" stop-color="#0B45B3"/>
+            </linearGradient>
+          </defs>
+          <rect x="32" y="32" width="448" height="448" rx="112" fill="url(#bg1)"/>
+          <g transform="translate(256, 256) scale(1.15)">
+            <path d="M 0,-120 C 50,-120 100,-100 100,-60 C 100,40 40,100 0,130 C -40,100 -100,40 -100,-60 C -100,-100 -50,-120 0,-120 Z" fill="#FFFFFF"/>
+            <path d="M 0,-100 C 40,-100 80,-84 80,-50 C 80,30 32,80 0,106 C -32,80 -80,30 -80,-50 C -80,-84 -40,-100 0,-100 Z" fill="#145FE4"/>
+            <circle cx="0" cy="-20" r="22" fill="#FFFFFF"/>
+            <polygon points="-12,-16 12,-16 18,36 -18,36" fill="#FFFFFF"/>
+          </g>
+        </svg>
+      </div>
+      <div class="title">Royal Shield &amp; Keyhole</div>
+      <div class="desc">Enterprise 1Password-style blue squircle with a metallic shield &amp; central keyhole.</div>
+    </div>
+
+    <!-- Concept 2 -->
+    <div class="card">
+      <span class="tag">Option 2</span>
+      <div class="icon-wrapper">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+          <defs>
+            <linearGradient id="bg2" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#0F172A"/>
+              <stop offset="100%" stop-color="#145FE4"/>
+            </linearGradient>
+          </defs>
+          <rect x="32" y="32" width="448" height="448" rx="112" fill="url(#bg2)"/>
+          <g transform="translate(256, 256)">
+            <!-- Stylized Z Key -->
+            <path d="M -80,-80 L 80,-80 L -40,40 L 80,40 L 80,80 L -80,80 L 40,-40 L -80,-40 Z" fill="#FFFFFF"/>
+            <circle cx="40" cy="60" r="12" fill="#145FE4"/>
+          </g>
+        </svg>
+      </div>
+      <div class="title">ZeroKey Signature 'Z'</div>
+      <div class="desc">Futuristic dark-to-blue badge with a sharp metallic 'Z' key logo emblem.</div>
+    </div>
+
+    <!-- Concept 3 -->
+    <div class="card">
+      <span class="tag">Option 3</span>
+      <div class="icon-wrapper">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="100%" height="100%">
+          <defs>
+            <linearGradient id="bg3" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#2563EB"/>
+              <stop offset="100%" stop-color="#1D4ED8"/>
+            </linearGradient>
+          </defs>
+          <rect x="32" y="32" width="448" height="448" rx="112" fill="url(#bg3)"/>
+          <g transform="translate(256, 256)">
+            <!-- Zero Ring + Lock -->
+            <circle cx="0" cy="0" r="100" fill="none" stroke="#FFFFFF" stroke-width="28"/>
+            <rect x="-40" y="-10" width="80" height="70" rx="16" fill="#FFFFFF"/>
+            <path d="M -24,-10 V -35 C -24,-52 24,-52 24,-35 V -10" fill="none" stroke="#FFFFFF" stroke-width="16" stroke-linecap="round"/>
+            <circle cx="0" cy="20" r="8" fill="#145FE4"/>
+          </g>
+        </svg>
+      </div>
+      <div class="title">Zero Ring + Padlock</div>
+      <div class="desc">Clean circular '0' ring with an integrated zero-knowledge padlock.</div>
+    </div>
+  </div>
+</body>
+</html>

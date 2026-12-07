@@ -1,19 +1,7 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import TravelWorkspace, { type TravelVaultItem } from '@/components/workspace/TravelWorkspace';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import {
-  AlertTriangle,
-  Briefcase,
-  EyeOff,
-  Globe,
-  RefreshCw,
-  Shield,
-  SlidersHorizontal,
-  Wallet,
-} from 'lucide-react';
-import { Switch } from '@/components/ui/switch';
-import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
-import AboutSection from '@/components/AboutSection';
 import { useVaultKey } from '@/contexts/VaultKeyContext';
 import { apiUrl } from '@/lib/apiBase';
 import { getAuthToken } from '@/lib/authToken';
@@ -33,46 +21,6 @@ const CARD_META_PREFIX = '__zerokey_card__:';
 const IDENTITY_META_PREFIX = '__zerokey_identity__:';
 const NOTE_META_PREFIX = '__zerokey_note__:';
 const SSH_META_PREFIX = '__zerokey_ssh__:';
-
-const PRESETS: Array<{
-  id: TravelModePreset;
-  name: string;
-  description: string;
-}> = [
-    {
-      id: 'minimal',
-      name: 'Minimal',
-      description: 'Keep only 3 essential entries visible.',
-    },
-    {
-      id: 'work',
-      name: 'Work Focus',
-      description: 'Show only work entries, hide personal + finance.',
-    },
-    {
-      id: 'finance',
-      name: 'Finance Shield',
-      description: 'Hide finance entries and keep other categories visible.',
-    },
-    {
-      id: 'custom',
-      name: 'Custom',
-      description: 'Manually choose which items stay hidden.',
-    },
-  ];
-
-type TravelCategory = 'personal' | 'work' | 'finance';
-
-type TravelVaultItem = {
-  id: string;
-  title: string;
-  username: string;
-  url: string;
-  itemType: string;
-  category: TravelCategory;
-  updatedAt: string;
-  decryptError: boolean;
-};
 
 type VaultApiRow = {
   id: string;
@@ -140,7 +88,7 @@ function extractDomain(rawUrl = '') {
   }
 }
 
-function inferTravelCategory(item: { title: string; username: string; itemType: string; url: string }): TravelCategory {
+function inferTravelCategory(item: { title: string; username: string; itemType: string; url: string }): TravelVaultItem['category'] {
   const context = `${item.title} ${item.username} ${extractDomain(item.url)} ${item.itemType}`.toLowerCase();
   const financeSignals = [
     'bank',
@@ -290,15 +238,20 @@ export default function TravelMode() {
   const [travelItems, setTravelItems] = useState<TravelVaultItem[]>(() => readTravelItemsCache());
   const [isLoading, setIsLoading] = useState(() => readTravelItemsCache().length === 0);
   const [isSaving, setIsSaving] = useState(false);
-  const [showNotice, setShowNotice] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(() => readTravelItemsCache().length > 0);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const loadVersion = useRef(0);
 
   const [storedState, setStoredState] = useState<TravelModeState>(() => readTravelModeState());
   const [selectedPreset, setSelectedPreset] = useState<TravelModePreset | null>(() => readTravelModeState().preset);
   const [draftHiddenIds, setDraftHiddenIds] = useState<string[]>(() => readTravelModeState().hiddenItemIds);
 
   const loadItems = useCallback(async (silent = false): Promise<{ ok: boolean; count: number }> => {
+    const requestVersion = ++loadVersion.current;
     if (!isUnlocked) {
       clearTravelItemsRuntimeCache();
+      setHasLoaded(false);
+      setLoadError(null);
       setTravelItems([]);
       setIsLoading(false);
       return { ok: false, count: 0 };
@@ -306,14 +259,15 @@ export default function TravelMode() {
 
     const authConfig = getAuthConfig();
     if (!authConfig) {
+      setHasLoaded(false);
+      setLoadError('Your session is unavailable. Sign in again to load your items.');
       setTravelItems([]);
       setIsLoading(false);
       return { ok: false, count: 0 };
     }
 
-    if (!silent) {
-      setIsLoading(true);
-    }
+    setIsLoading(true);
+    setLoadError(null);
 
     try {
       const res = await axios.get(apiUrl('/api/vault'), {
@@ -365,19 +319,26 @@ export default function TravelMode() {
         .filter((entry): entry is TravelVaultItem => Boolean(entry))
         .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
+      if (requestVersion !== loadVersion.current) return { ok: false, count: 0 };
+      setHasLoaded(true);
+      setLoadError(null);
       writeTravelItemsCache(decrypted);
       setTravelItems(decrypted);
       setDraftHiddenIds((prev) => normalizeHiddenIdsForItems(prev, decrypted));
       return { ok: true, count: decrypted.length };
     } catch {
+      if (requestVersion !== loadVersion.current) return { ok: false, count: 0 };
+      setLoadError('Unable to load your vault inventory. Your applied Travel Mode settings have not changed.');
       if (!silent) {
         toast.error('Unable to load vault items for Travel Mode.');
       }
       return { ok: false, count: 0 };
     } finally {
-      setIsLoading(false);
+      if (requestVersion === loadVersion.current) setIsLoading(false);
     }
   }, [decryptItemSecret, isUnlocked]);
+
+  const invalidatePendingLoads = useCallback(() => { loadVersion.current++; }, []);
 
   useEffect(() => {
     const cachedItems = readTravelItemsCache();
@@ -386,10 +347,11 @@ export default function TravelMode() {
       setDraftHiddenIds((prev) => normalizeHiddenIdsForItems(prev, cachedItems));
       setIsLoading(false);
       void loadItems(true);
-      return;
+      return invalidatePendingLoads;
     }
     void loadItems(false);
-  }, [loadItems]);
+    return invalidatePendingLoads;
+  }, [loadItems, invalidatePendingLoads]);
 
   useEffect(() => onTravelModeStateUpdated((nextState) => {
     setStoredState(nextState);
@@ -403,9 +365,6 @@ export default function TravelMode() {
   }, [draftHiddenIds, selectedPreset, travelItems]);
 
   const previewHiddenSet = useMemo(() => new Set(previewHiddenIds), [previewHiddenIds]);
-  const visibleCount = travelItems.length - previewHiddenIds.length;
-  const financeCount = travelItems.filter((item) => item.category === 'finance').length;
-  const workCount = travelItems.filter((item) => item.category === 'work').length;
 
   const hasPendingChanges = useMemo(() => (
     storedState.enabled && (
@@ -555,213 +514,15 @@ export default function TravelMode() {
     });
   };
 
-  return (
-    <div className="space-y-8 max-w-7xl mx-auto pb-10">
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 px-2">
-        <div>
-          <h1 className="text-[30px] font-black text-white tracking-tight">
-            Travel Mode
-          </h1>
-          <p className="text-slate-400 mt-2 text-[13px] max-w-2xl">
-            Hide sensitive vault entries while traveling. This page now uses live vault data instead of mock records.
-          </p>
-        </div>
-
-        <div className="flex items-center gap-4 rounded-2xl border border-white/10 bg-[#121826]/70 px-5 py-3">
-          <span className={`text-[11px] font-black uppercase tracking-widest ${storedState.enabled ? 'text-indigo-300' : 'text-slate-400'}`}>
-            {storedState.enabled ? 'Active' : 'Inactive'}
-          </span>
-          <Switch
-            checked={storedState.enabled}
-            onCheckedChange={(checked) => void toggleTravelMode(checked)}
-            disabled={isSaving || isLoading || travelItems.length === 0}
-            className="data-[state=checked]:bg-indigo-600"
-          />
-        </div>
-      </div>
-
-      {showNotice && (
-        <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 p-5 flex items-start gap-3">
-          <AlertTriangle className="w-5 h-5 text-amber-300 mt-0.5" />
-          <div className="flex-1">
-            <p className="text-amber-200 font-semibold text-sm">Travel Mode summary</p>
-            <p className="text-amber-100/80 text-[13px] mt-1">
-              Enable this mode before travel to reduce on-screen exposure of sensitive credentials.
-              Hidden entries are not deleted; they are just filtered out from normal vault view.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowNotice(false)}
-            className="text-[10px] font-bold uppercase tracking-widest text-amber-200 border border-amber-400/30 rounded-lg px-3 py-1.5 hover:bg-amber-500/20"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
-
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-2xl border border-white/10 bg-[#121826]/70 p-4 group hover:-translate-y-1 hover:shadow-lg hover:border-white/20 transition-all duration-300">
-          <p className="text-[10px] uppercase tracking-widest text-slate-500 font-bold">Vault Items</p>
-          <p className="text-2xl text-white font-black mt-1">{travelItems.length}</p>
-        </div>
-        <div className="rounded-2xl border border-indigo-500/20 bg-indigo-500/10 p-4 group hover:-translate-y-1 hover:shadow-lg hover:border-indigo-500/40 transition-all duration-300">
-          <p className="text-[10px] uppercase tracking-widest text-indigo-200/80 font-bold">Hidden (Preview)</p>
-          <p className="text-2xl text-indigo-200 font-black mt-1">{previewHiddenIds.length}</p>
-        </div>
-        <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-4 group hover:-translate-y-1 hover:shadow-lg hover:border-emerald-500/40 transition-all duration-300">
-          <p className="text-[10px] uppercase tracking-widest text-emerald-200/80 font-bold">Visible (Preview)</p>
-          <p className="text-2xl text-emerald-200 font-black mt-1">{visibleCount}</p>
-        </div>
-        <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/10 p-4 group hover:-translate-y-1 hover:shadow-lg hover:border-cyan-500/40 transition-all duration-300">
-          <p className="text-[10px] uppercase tracking-widest text-cyan-200/80 font-bold">Current Preset</p>
-          <p className="text-sm text-cyan-100 font-bold mt-2 uppercase">{selectedPreset || 'none'}</p>
-        </div>
-      </div>
-
-      <div className="rounded-3xl border border-white/10 bg-[#101726]/70 p-6 space-y-4 group hover:-translate-y-1 hover:shadow-xl hover:border-white/20 transition-all duration-500">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-black uppercase tracking-[0.2em] text-slate-300 flex items-center gap-2">
-            <Shield className="w-4 h-4 text-indigo-300" />
-            Presets
-          </h2>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => void handleRefresh()}
-              disabled={isLoading}
-              className="border-white/15 bg-black/20 hover:bg-white/10"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 mr-1.5 ${isLoading ? 'animate-spin' : ''}`} />
-              Refresh
-            </Button>
-            {storedState.enabled && hasPendingChanges && (
-              <Button
-                size="sm"
-                onClick={() => void toggleTravelMode(true)}
-                disabled={isSaving}
-                className="bg-indigo-600 hover:bg-indigo-500 text-white"
-              >
-                Apply Active Changes
-              </Button>
-            )}
-          </div>
-        </div>
-
-        <div className="grid md:grid-cols-4 gap-3">
-          {PRESETS.map((preset) => (
-            <button
-              key={preset.id}
-              type="button"
-              onClick={() => handlePresetSelect(preset.id)}
-              className={`rounded-2xl border p-4 text-left transition-all ${selectedPreset === preset.id
-                  ? 'border-indigo-500/35 bg-indigo-500/10'
-                  : 'border-white/10 bg-white/[0.02] hover:bg-white/[0.05]'
-                }`}
-            >
-              <p className="text-sm font-bold text-white">{preset.name}</p>
-              <p className="text-xs text-slate-400 mt-1 leading-relaxed">{preset.description}</p>
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-400">
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-1">
-            <Briefcase className="w-3.5 h-3.5 text-cyan-300" /> Work: {workCount}
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-1">
-            <Wallet className="w-3.5 h-3.5 text-rose-300" /> Finance: {financeCount}
-          </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-1">
-            <Globe className="w-3.5 h-3.5 text-emerald-300" /> Personal: {travelItems.length - workCount - financeCount}
-          </span>
-        </div>
-      </div>
-
-      <div className="rounded-3xl border border-white/10 bg-[#0f1624]/70 overflow-hidden group hover:-translate-y-1 hover:shadow-xl hover:border-white/20 transition-all duration-500">
-        <div className="px-6 py-4 border-b border-white/10 flex items-center justify-between">
-          <h2 className="text-sm font-black uppercase tracking-[0.2em] text-slate-300 flex items-center gap-2">
-            <EyeOff className="w-4 h-4 text-indigo-300" />
-            Vault Visibility Matrix
-          </h2>
-          {selectedPreset !== 'custom' && (
-            <span className="text-[10px] uppercase tracking-widest text-slate-500">
-              Select `Custom` to manually toggle
-            </span>
-          )}
-        </div>
-
-        {isLoading ? (
-          <div className="p-8 text-center text-slate-400 text-sm">
-            <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2" />
-            Loading vault entries...
-          </div>
-        ) : travelItems.length === 0 ? (
-          <div className="p-8 text-center text-slate-400 text-sm">
-            No vault items found. Add entries in Vault to configure Travel Mode.
-          </div>
-        ) : (
-          <div className="grid md:grid-cols-2 gap-3 p-4">
-            {travelItems.map((item) => {
-              const hidden = previewHiddenSet.has(item.id);
-              return (
-                <div
-                  key={item.id}
-                  className={`rounded-2xl border p-4 flex items-center justify-between gap-3 ${hidden
-                      ? 'border-rose-500/25 bg-rose-500/10'
-                      : 'border-emerald-500/20 bg-emerald-500/10'
-                    }`}
-                >
-                  <div className="min-w-0">
-                    <p className="text-sm font-semibold text-white truncate">{item.title}</p>
-                    <p className="text-xs text-slate-400 truncate">{item.username || 'No username'}</p>
-                    <p className="text-[10px] uppercase tracking-widest mt-1 text-slate-500">
-                      {item.category} · {item.itemType}
-                    </p>
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <span className={`text-[10px] font-bold uppercase tracking-wider ${hidden ? 'text-rose-300' : 'text-emerald-300'}`}>
-                      {hidden ? 'Hidden' : 'Visible'}
-                    </span>
-                    <Switch
-                      checked={!hidden}
-                      onCheckedChange={() => toggleCustomItem(item.id)}
-                      disabled={selectedPreset !== 'custom'}
-                      className="data-[state=checked]:bg-emerald-500"
-                    />
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      <div className="rounded-2xl border border-cyan-500/20 bg-cyan-500/10 p-4 text-cyan-100 text-sm">
-        <p className="font-semibold mb-1 flex items-center gap-2">
-          <SlidersHorizontal className="w-4 h-4" />
-          Active state
-        </p>
-        <p>
-          {storedState.enabled
-            ? `Travel Mode is active with preset "${storedState.preset || 'unknown'}". Hidden entries in effect: ${storedState.hiddenItemIds.length}.`
-            : 'Travel Mode is currently disabled.'}
-        </p>
-      </div>
-
-      <AboutSection
-        title="About Travel Mode"
-        description="Hide selected credentials temporarily while traveling."
-        bullets={[
-          'Uses live decrypted vault inventory from your account.',
-          'Supports preset-based or custom hidden item selection.',
-          'Hidden items are restored instantly when mode is disabled.',
-        ]}
-      />
-    </div>
-  );
+  return <TravelWorkspace
+    isUnlocked={isUnlocked} isLoading={isLoading} isSaving={isSaving}
+    hasLoaded={hasLoaded} loadError={loadError} items={travelItems}
+    selectedPreset={selectedPreset} hiddenIds={previewHiddenIds}
+    storedState={storedState} hasPendingChanges={hasPendingChanges}
+    onPreset={handlePresetSelect} onToggleItem={toggleCustomItem}
+    onToggle={enabled => { void toggleTravelMode(enabled); }}
+    onRefresh={() => { void handleRefresh(); }}
+  />;
 }
 
 

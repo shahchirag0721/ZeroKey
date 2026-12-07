@@ -1,0 +1,26 @@
+[package]
+name = "zerokey-sdk-uniffi"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94.1"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[features]
+bindgen = ["uniffi/cli"]
+organization = ["dep:zerokey-crypto-core", "dep:zerokey-sdk-native"]
+
+[[bin]]
+name = "zerokey-bindgen"
+path = "src/bindgen.rs"
+required-features = ["bindgen"]
+
+[dependencies]
+uniffi = "=0.32.2"
+zerokey-sdk-platform = { path = ".." }
+zerokey-crypto-core = { path = "../../core", optional = true }
+zerokey-sdk-native = { path = "../../native", features = ["organization"], optional = true }

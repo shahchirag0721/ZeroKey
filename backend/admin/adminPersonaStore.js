@@ -1,3 +1,6 @@
+const { usesPostgresql, queryStore, executeStore } = require('../prisma/storeSql');
+const crypto = require('node:crypto');
+
 const ADMIN_DELEGATED_PERSONAS = new Set([
     'security_admin',
     'identity_admin',
@@ -20,6 +23,7 @@ function toObjectOrEmpty(value) {
 }
 
 function normalizeIsoDateOrEmpty(value) {
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString();
     const safe = String(value || '').trim();
     if (!safe) return '';
     const date = new Date(safe);
@@ -67,11 +71,11 @@ function normalizeDelegatedPersonaList(value) {
 }
 
 function createPersonaAssignmentId() {
-    return `adpa_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    return `adpa_${Date.now().toString(36)}_${crypto.randomBytes(8).toString('hex')}`;
 }
 
 function createPersonaTemplateRowId() {
-    return `adpt_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+    return `adpt_${Date.now().toString(36)}_${crypto.randomBytes(8).toString('hex')}`;
 }
 
 function normalizeDelegatedPersonaAssignmentRecord(value, options = {}) {
@@ -152,6 +156,7 @@ function isExpired(expiresAt, nowMs = Date.now()) {
 }
 
 async function ensureAdminPersonaTables(tx) {
+    if (usesPostgresql()) return;
     await tx.$executeRawUnsafe(`
 CREATE TABLE IF NOT EXISTS "${ADMIN_PERSONA_ASSIGNMENT_TABLE_NAME}" (
   "id" TEXT PRIMARY KEY,
@@ -195,7 +200,7 @@ async function listDelegatedPersonaAssignmentsFromStore(tx, organizationId, opti
     if (!orgId) return [];
     await ensureAdminPersonaTables(tx);
     const limit = Math.max(1, Math.min(10000, Number.parseInt(String(options.limit), 10) || 1000));
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await queryStore(tx,
         `SELECT * FROM "${ADMIN_PERSONA_ASSIGNMENT_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "assignedAt" DESC, "id" DESC LIMIT ?`,
         orgId,
         limit
@@ -213,7 +218,7 @@ async function getDelegatedPersonaAssignmentByMemberFromStore(tx, organizationId
     const safeMemberId = sanitizeText(memberId, 120);
     if (!orgId || !safeMemberId) return null;
     await ensureAdminPersonaTables(tx);
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await queryStore(tx,
         `SELECT * FROM "${ADMIN_PERSONA_ASSIGNMENT_TABLE_NAME}" WHERE "organizationId" = ? AND "memberId" = ? LIMIT 1`,
         orgId,
         safeMemberId
@@ -232,7 +237,7 @@ async function upsertDelegatedPersonaAssignmentInStore(tx, options = {}) {
     if (!record) return null;
     await ensureAdminPersonaTables(tx);
     const nowIso = normalizeIsoDateOrEmpty(options.nowIso) || new Date().toISOString();
-    await tx.$executeRawUnsafe(
+    await executeStore(tx,
         `INSERT INTO "${ADMIN_PERSONA_ASSIGNMENT_TABLE_NAME}" (
             "id", "organizationId", "memberId", "personasJson", "reason",
             "assignedAt", "assignedByMemberId", "expiresAt", "createdAt", "updatedAt"
@@ -265,7 +270,7 @@ async function deleteDelegatedPersonaAssignmentInStore(tx, organizationId, membe
     const safeMemberId = sanitizeText(memberId, 120);
     if (!orgId || !safeMemberId) return false;
     await ensureAdminPersonaTables(tx);
-    await tx.$executeRawUnsafe(
+    await executeStore(tx,
         `DELETE FROM "${ADMIN_PERSONA_ASSIGNMENT_TABLE_NAME}" WHERE "organizationId" = ? AND "memberId" = ?`,
         orgId,
         safeMemberId
@@ -278,7 +283,7 @@ async function listDelegatedPersonaTemplatesFromStore(tx, organizationId, option
     if (!orgId) return [];
     await ensureAdminPersonaTables(tx);
     const limit = Math.max(1, Math.min(200, Number.parseInt(String(options.limit), 10) || 40));
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await queryStore(tx,
         `SELECT * FROM "${ADMIN_PERSONA_TEMPLATE_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "updatedAt" DESC, "id" DESC LIMIT ?`,
         orgId,
         limit
@@ -293,7 +298,7 @@ async function getDelegatedPersonaTemplateByIdFromStore(tx, organizationId, temp
     const safeTemplateId = sanitizeText(templateId, 120);
     if (!orgId || !safeTemplateId) return null;
     await ensureAdminPersonaTables(tx);
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await queryStore(tx,
         `SELECT * FROM "${ADMIN_PERSONA_TEMPLATE_TABLE_NAME}" WHERE "organizationId" = ? AND "templateId" = ? LIMIT 1`,
         orgId,
         safeTemplateId
@@ -309,7 +314,7 @@ async function upsertDelegatedPersonaTemplateInStore(tx, options = {}) {
     if (!record) return null;
     await ensureAdminPersonaTables(tx);
     const nowIso = normalizeIsoDateOrEmpty(options.nowIso) || new Date().toISOString();
-    await tx.$executeRawUnsafe(
+    await executeStore(tx,
         `INSERT INTO "${ADMIN_PERSONA_TEMPLATE_TABLE_NAME}" (
             "id", "organizationId", "templateId", "name", "description", "personasJson", "createdAt", "updatedAt"
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
@@ -335,7 +340,7 @@ async function deleteDelegatedPersonaTemplateInStore(tx, organizationId, templat
     const safeTemplateId = sanitizeText(templateId, 120);
     if (!orgId || !safeTemplateId) return false;
     await ensureAdminPersonaTables(tx);
-    await tx.$executeRawUnsafe(
+    await executeStore(tx,
         `DELETE FROM "${ADMIN_PERSONA_TEMPLATE_TABLE_NAME}" WHERE "organizationId" = ? AND "templateId" = ?`,
         orgId,
         safeTemplateId

@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { grantFixtureActions } = require('./fixtures/scopedStepUp');
 const crypto = require('node:crypto');
 const http = require('node:http');
 
@@ -282,6 +283,7 @@ async function run() {
         await createItem(organization.id, vaultId, ownerMembership.id, owner.headers, context, 'item-2');
         await createItem(organization.id, vaultId, ownerMembership.id, owner.headers, context, 'item-3');
 
+        await grantFixtureActions(prisma, owner, 'org_vault_key_rotate');
         const rotateStart = await request(`/api/orgs/${organization.id}/vaults/${vaultId}/keys/rotate-start`, {
             method: 'POST',
             headers: owner.headers,

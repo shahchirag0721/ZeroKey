@@ -1,5 +1,8 @@
+import WorkspaceContextBadge from '@/components/workspace/WorkspaceContextBadge';
+import VaultEmptyState from '@/components/vault/VaultEmptyState';
 ﻿import React, { useEffect, useLayoutEffect, useState, useRef, useCallback, useMemo } from 'react';
 import { createPortal } from 'react-dom';
+import LoadingState, { WorkspaceLoadError } from '@/components/LoadingState';
 import axios from 'axios';
 import { useLocation } from 'react-router-dom';
 import {
@@ -21,12 +24,17 @@ import {
     Folder,
     ChevronDown,
     ChevronRight,
+    Layers3,
     Star,
     Copy as CopyIcon,
     RotateCcw,
-    ShieldCheck,
 } from 'lucide-react';
 import { toast } from 'sonner';
+import '@/styles/vault-workspace.css';
+import VaultCollectionOverview from '@/components/vault/VaultCollectionOverview';
+import VaultEditorShell from '@/components/vault/VaultEditorShell';
+import VaultItemDetails from '@/components/vault/VaultItemDetails';
+import VaultTrashSummary from '@/components/vault/VaultTrashSummary';
 import { useVaultKey } from '@/contexts/VaultKeyContext';
 import { clearAuthToken } from '@/lib/authToken';
 import { apiUrl } from '@/lib/apiBase';
@@ -35,6 +43,11 @@ import { checkPasswordWithPwned, checkPasswordsBatch } from '@/lib/pwnedPassword
 import { appendLocalPasswordHistoryEvent } from '@/lib/passwordHistoryLocal';
 import { appendLocalActivityEvent } from '@/lib/activityLocal';
 import { copyTextToClipboardSecure } from '@/lib/clipboardSecurity';
+import { onSecurityPreferencesUpdated, readSecurityPreferences, writeSecurityPreferences } from '@/lib/securityPreferences';
+import { decodeVaultWebsites, encodeVaultWebsites, getVaultWebsiteUrl, MAX_VAULT_WEBSITES } from '@/lib/vaultWebsites';
+import { getVaultAuthenticatorCode, parseVaultAuthenticator } from '@/lib/vaultAuthenticator';
+import VaultWebsiteIcon from '@/components/vault/VaultWebsiteIcon';
+import { securePick, secureShuffle } from '@/lib/cryptoRandom';
 import {
     getTravelModeHiddenIdSet,
     onTravelModeStateUpdated,
@@ -308,6 +321,7 @@ const emptyLoginForm = {
     password: '',
     authenticatorKey: '',
     url: '',
+    additionalUrls: [],
     folder: '',
     notes: '',
 };
@@ -364,7 +378,6 @@ const emptySshForm = {
     publicKey: '',
     fingerprint: '',
     notes: '',
-    favorite: false,
 };
 
 const cardBrandOptions = ['Visa', 'Mastercard', 'RuPay', 'American Express', 'Discover', 'Other'];
@@ -387,90 +400,6 @@ const extractDomain = (rawUrl = '') => {
     }
 };
 
-const AUTHENTICATOR_BASE32_PATTERN = /^[A-Z2-7]+=*$/;
-const AUTHENTICATOR_TOTP_STEP_SECONDS = 30;
-const AUTHENTICATOR_TOTP_DIGITS = 6;
-
-const normalizeAuthenticatorSecret = (input = '') => {
-    const raw = String(input || '').trim();
-    if (!raw) return '';
-    if (/^otpauth:\/\//i.test(raw)) {
-        try {
-            const parsed = new URL(raw);
-            const uriSecret = parsed.searchParams.get('secret') || '';
-            return normalizeAuthenticatorSecret(uriSecret);
-        } catch {
-            return raw;
-        }
-    }
-    return raw.toUpperCase().replace(/[\s-]+/g, '');
-};
-
-const isLikelyAuthenticatorSecret = (value = '') => {
-    const normalized = normalizeAuthenticatorSecret(value).replace(/=+$/g, '');
-    return normalized.length >= 16 && AUTHENTICATOR_BASE32_PATTERN.test(normalized);
-};
-
-const base32ToBytes = (input = '') => {
-    const cleaned = String(input || '').toUpperCase().replace(/=+$/g, '');
-    let bits = 0;
-    let value = 0;
-    const output = [];
-
-    for (const char of cleaned) {
-        const index = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'.indexOf(char);
-        if (index < 0) {
-            throw new Error('Invalid base32 secret');
-        }
-        value = (value << 5) | index;
-        bits += 5;
-        if (bits >= 8) {
-            output.push((value >>> (bits - 8)) & 255);
-            bits -= 8;
-        }
-    }
-
-    return new Uint8Array(output);
-};
-
-const createCounterBuffer = (counter) => {
-    const buffer = new ArrayBuffer(8);
-    const view = new DataView(buffer);
-    const high = Math.floor(counter / 0x100000000);
-    const low = counter >>> 0;
-    view.setUint32(0, high, false);
-    view.setUint32(4, low, false);
-    return buffer;
-};
-
-const generateAuthenticatorTotpCode = async (secretInput, timestampMs = Date.now()) => {
-    const normalized = normalizeAuthenticatorSecret(secretInput);
-    if (!isLikelyAuthenticatorSecret(normalized)) {
-        throw new Error('Invalid authenticator secret');
-    }
-
-    const secretBytes = base32ToBytes(normalized);
-    const cryptoKey = await crypto.subtle.importKey(
-        'raw',
-        secretBytes,
-        { name: 'HMAC', hash: 'SHA-1' },
-        false,
-        ['sign']
-    );
-
-    const counter = Math.floor(timestampMs / 1000 / AUTHENTICATOR_TOTP_STEP_SECONDS);
-    const signature = await crypto.subtle.sign('HMAC', cryptoKey, createCounterBuffer(counter));
-    const digest = new Uint8Array(signature);
-    const offset = digest[digest.length - 1] & 0x0f;
-    const binary = (
-        ((digest[offset] & 0x7f) << 24)
-        | ((digest[offset + 1] & 0xff) << 16)
-        | ((digest[offset + 2] & 0xff) << 8)
-        | (digest[offset + 3] & 0xff)
-    );
-    const modulo = 10 ** AUTHENTICATOR_TOTP_DIGITS;
-    return String(binary % modulo).padStart(AUTHENTICATOR_TOTP_DIGITS, '0');
-};
 
 const resolveItemFolder = (item) => {
     if (!item) return '';
@@ -660,18 +589,28 @@ const Vault = () => {
     const location = useLocation();
     const { isUnlocked, encryptSecret, getItemEncryptor, decryptItemSecret } = useVaultKey();
     const [items, setItems] = useState([]);
-    const [search, setSearch] = useState('');
+    const [remoteWebsiteIcons, setRemoteWebsiteIcons] = useState(() => readSecurityPreferences().remoteWebsiteIcons);
+    useEffect(() => onSecurityPreferencesUpdated(prefs => setRemoteWebsiteIcons(prefs.remoteWebsiteIcons)), []);
+    const [search, setSearch] = useState(() => new URLSearchParams(location.search).get('search') || '');
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
+    const [loadFailure, setLoadFailure] = useState(null);
     const [showForm, setShowForm] = useState(false);
+    const [detailItemId, setDetailItemId] = useState(null);
     const [formMode, setFormMode] = useState('login');
     const [editingId, setEditingId] = useState(null);
+    const [draftFavorite, setDraftFavorite] = useState(false);
+    const [pendingFavorites, setPendingFavorites] = useState(() => new Set());
+    const favoriteWrites = useRef(new Set());
     const [editingOriginalLoginPassword, setEditingOriginalLoginPassword] = useState('');
     const [showNewMenu, setShowNewMenu] = useState(false);
     const [activeFilter, setActiveFilter] = useState('all');
     const newMenuRef = useRef(null);
+    const creationRequestRef = useRef(null);
 
     const [formData, setFormData] = useState(emptyLoginForm);
+    const addedWebsiteRef = useRef(null);
+    const shouldFocusAddedWebsite = useRef(false);
     const [cardFormData, setCardFormData] = useState(emptyCardForm);
     const [identityFormData, setIdentityFormData] = useState(emptyIdentityForm);
     const [noteFormData, setNoteFormData] = useState(emptyNoteForm);
@@ -695,11 +634,7 @@ const Vault = () => {
         count: 0,
         unavailable: false,
     });
-    const [authenticatorPreview, setAuthenticatorPreview] = useState({
-        status: 'idle',
-        code: '',
-        secondsRemaining: AUTHENTICATOR_TOTP_STEP_SECONDS,
-    });
+    const [authenticatorPreview, setAuthenticatorPreview] = useState(null);
     const [travelModeState, setTravelModeState] = useState(() => readTravelModeState());
     const [pwnedStatusById, setPwnedStatusById] = useState({});
     const [sshGenerating, setSshGenerating] = useState(false);
@@ -721,7 +656,6 @@ const Vault = () => {
     const pendingStepUpReplayRef = useRef(null);
     const passwordRevealTimestampsRef = useRef([]);
     const [sectionOpen, setSectionOpen] = useState({
-        vaults: true,
         items: true,
         folders: true,
     });
@@ -738,16 +672,28 @@ const Vault = () => {
 
     useEffect(() => {
         const params = new URLSearchParams(location.search);
+        setSearch(params.get('search') || '');
         const type = (params.get('type') || '').toLowerCase();
         const security = (params.get('security') || '').toLowerCase();
         if (type === 'all' || type === 'login' || type === 'card' || type === 'identity' || type === 'note' || type === 'sshkey') {
             setActiveFilter(type);
+            if (type !== 'all' && params.get('create') === '1' && creationRequestRef.current !== location.key) {
+                creationRequestRef.current = location.key;
+                setFormMode(type);
+                setFormData(emptyLoginForm);
+                setCardFormData(emptyCardForm);
+                setIdentityFormData(emptyIdentityForm);
+                setNoteFormData(emptyNoteForm);
+                setSshFormData(emptySshForm);
+                setEditingId(null);
+                setShowForm(true);
+            }
             return;
         }
         if (security === 'weak' || security === 'reused' || security === 'pwned') {
             setActiveFilter(security);
         }
-    }, [location.search]);
+    }, [location.search, location.key]);
 
     useEffect(() => onTravelModeStateUpdated((nextState) => {
         setTravelModeState(nextState);
@@ -805,6 +751,7 @@ const Vault = () => {
         wrappedItemKey: encryptor.wrappedItemKey,
         itemKeyWrapNonce: encryptor.itemKeyWrapNonce,
         itemEncVersion: encryptor.itemEncVersion,
+        rootGeneration: encryptor.rootGeneration,
     });
 
     const normalizeItemEncVersion = (value) => (
@@ -998,13 +945,15 @@ const Vault = () => {
                                 decryptError: false,
                             };
                         }
+                        const websites = decodeVaultWebsites(url);
                         return {
                             ...item,
                             title,
                             username,
                             password,
-                            authenticatorKey: normalizeAuthenticatorSecret(authenticatorKey || ''),
-                            url,
+                            authenticatorKey: authenticatorKey || '',
+                            url: websites[0] || '',
+                            websites,
                             notes,
                             itemType: 'login',
                             folder: normalizedFolder || '',
@@ -1027,7 +976,9 @@ const Vault = () => {
             );
             setItems(decryptedItems);
             setError(null);
+            setLoadFailure(null);
         } catch (err) {
+            setLoadFailure(err);
             if (err?.response?.status === 401 || err?.response?.status === 400) {
                 clearAuthToken();
                 setError('Session expired. Please log in again.');
@@ -1065,6 +1016,7 @@ const Vault = () => {
             setError(null);
             setSearch('');
             setShowForm(false);
+            setDetailItemId(null);
             setShowNewMenu(false);
             setEditingId(null);
             setEditingMeta(null);
@@ -1084,11 +1036,8 @@ const Vault = () => {
             setShowIdentitySecretMap({ ssn: false, passportNumber: false });
             setShowSshPrivate(false);
             setPasswordPwnedCheck({ status: 'idle', count: 0, unavailable: false });
-            setAuthenticatorPreview({
-                status: 'idle',
-                code: '',
-                secondsRemaining: AUTHENTICATOR_TOTP_STEP_SECONDS,
-            });
+            setAuthenticatorPreview(null);
+            setDraftFavorite(false);
             setPwnedStatusById({});
             setFolders([]);
             setSearchIndexById({});
@@ -1172,67 +1121,31 @@ const Vault = () => {
     }, [formData.password, formMode, showForm]);
 
     useEffect(() => {
-        if (formMode !== 'login' || !showForm) {
-            setAuthenticatorPreview({
-                status: 'idle',
-                code: '',
-                secondsRemaining: AUTHENTICATOR_TOTP_STEP_SECONDS,
-            });
-            return;
-        }
-
-        const secret = normalizeAuthenticatorSecret(formData.authenticatorKey || '');
-        if (!secret) {
-            setAuthenticatorPreview({
-                status: 'idle',
-                code: '',
-                secondsRemaining: AUTHENTICATOR_TOTP_STEP_SECONDS,
-            });
-            return;
-        }
-
-        if (!isLikelyAuthenticatorSecret(secret)) {
-            setAuthenticatorPreview({
-                status: 'invalid',
-                code: '',
-                secondsRemaining: AUTHENTICATOR_TOTP_STEP_SECONDS,
-            });
-            return;
-        }
-
+        const input = formData.authenticatorKey;
+        const authenticator = isUnlocked && showForm && formMode === 'login' && parseVaultAuthenticator(input);
+        setAuthenticatorPreview(null);
+        if (!authenticator) return;
         let active = true;
-        const updateTotpPreview = async () => {
+        let running = false;
+        const update = async () => {
+            if (running) return;
+            running = true;
             try {
-                const now = Date.now();
-                const code = await generateAuthenticatorTotpCode(secret, now);
-                if (!active) return;
-                const stepPosition = Math.floor(now / 1000) % AUTHENTICATOR_TOTP_STEP_SECONDS;
-                const secondsRemaining = AUTHENTICATOR_TOTP_STEP_SECONDS - stepPosition;
-                setAuthenticatorPreview({
-                    status: 'ready',
-                    code,
-                    secondsRemaining: secondsRemaining || AUTHENTICATOR_TOTP_STEP_SECONDS,
-                });
+                const result = await getVaultAuthenticatorCode(authenticator);
+                if (active) setAuthenticatorPreview({ ...result, input });
             } catch {
-                if (!active) return;
-                setAuthenticatorPreview({
-                    status: 'invalid',
-                    code: '',
-                    secondsRemaining: AUTHENTICATOR_TOTP_STEP_SECONDS,
-                });
+                if (active) setAuthenticatorPreview({ input, error: true });
+            } finally {
+                running = false;
             }
         };
-
-        void updateTotpPreview();
-        const intervalId = window.setInterval(() => {
-            void updateTotpPreview();
-        }, 1000);
-
+        void update();
+        const timer = window.setInterval(update, 1000);
         return () => {
             active = false;
-            window.clearInterval(intervalId);
+            window.clearInterval(timer);
         };
-    }, [formData.authenticatorKey, formMode, showForm]);
+    }, [formData.authenticatorKey, formMode, showForm, isUnlocked]);
 
     useEffect(() => {
         let active = true;
@@ -1323,7 +1236,16 @@ const Vault = () => {
         generateSshKeyPair();
     }, [formMode, editingId, sshFormData.privateKey, sshFormData.publicKey]);
 
-    const handleInputChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
+    const handleInputChange = (e) => {
+        const { name, value } = e.target;
+        setFormData(prev => ({ ...prev, [name]: value }));
+    };
+
+    useLayoutEffect(() => {
+        if (!shouldFocusAddedWebsite.current) return;
+        shouldFocusAddedWebsite.current = false;
+        addedWebsiteRef.current?.focus();
+    }, [formData.additionalUrls.length]);
     const handleCardInputChange = (e) => {
         const { name, type, checked, value } = e.target;
         setCardFormData((prev) => ({ ...prev, [name]: type === 'checkbox' ? checked : value }));
@@ -1429,11 +1351,11 @@ const Vault = () => {
         return true;
     }, [launchStepUpFlow]);
 
-    const handleVerifyStepUpCode = useCallback(async () => {
+    const handleVerifyStepUpCode = useCallback(async (credentials) => {
         if (!stepUpChallenge) return;
         const code = stepUpCode.trim();
         const recoveryCode = stepUpRecoveryCode.trim().toUpperCase();
-        if (!code && !recoveryCode) {
+        if (!credentials && !code && !recoveryCode) {
             toast.error('Enter TOTP code or recovery code.');
             return;
         }
@@ -1442,6 +1364,7 @@ const Vault = () => {
             setStepUpBusy(true);
             await verifyStepUpChallenge({
                 challengeId: stepUpChallenge.challengeId,
+                password: credentials ? { challenge: stepUpChallenge, credentials } : undefined,
                 code: code || undefined,
                 recoveryCode: recoveryCode || undefined,
             });
@@ -1620,7 +1543,14 @@ const Vault = () => {
     };
 
     const [formError, setFormError] = useState(null);
+    const [invalidWebsiteId, setInvalidWebsiteId] = useState(null);
     const [saving, setSaving] = useState(false);
+
+    const clearWebsiteError = () => {
+        if (!invalidWebsiteId) return;
+        setInvalidWebsiteId(null);
+        setFormError(null);
+    };
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -1643,45 +1573,69 @@ const Vault = () => {
         setFormError(null);
         if (!isUnlocked) { setFormError('Vault is locked. Please unlock your vault first from the vault page.'); return; }
         if (formData.password === 'Unable to decrypt') { setFormError('Please enter a valid password before saving.'); return; }
-        const normalizedPassword = String(formData.password || '').trim();
-        if (!normalizedPassword) { setFormError('Password is required.'); return; }
-        const normalizedAuthenticatorSecret = normalizeAuthenticatorSecret(formData.authenticatorKey || '');
-        if (normalizedAuthenticatorSecret && !isLikelyAuthenticatorSecret(normalizedAuthenticatorSecret)) {
-            setFormError('Authenticator key should be a valid base32 secret or an otpauth:// URI.');
+        const normalizedPassword = formData.password.trim();
+        const passwordChanged = !editingId || formData.password !== editingOriginalLoginPassword;
+        if (!normalizedPassword && (loginPasswordRequired || passwordChanged)) {
+            setFormError('Password is required.');
             return;
         }
+        setInvalidWebsiteId(null);
+        const authenticator = parseVaultAuthenticator(formData.authenticatorKey);
+        if (formData.authenticatorKey.trim() && !authenticator) {
+            setFormError('Enter a valid Base32 key or a supported TOTP setup URI.');
+            document.getElementById('vault-login-form-authenticatorKey')?.focus();
+            return;
+        }
+        const savedWebsites = editorItem?.websites ?? [];
+        const websites = [];
+        for (const [index, value] of [formData.url, ...formData.additionalUrls].entries()) {
+            if (!value.trim()) continue;
+            const website = getVaultWebsiteUrl(value);
+            if (!website && !savedWebsites.includes(value)) {
+                const inputId = index === 0 ? 'vault-login-website' : 'vault-login-website-' + (index + 1);
+                setInvalidWebsiteId(inputId);
+                setFormError(`Website ${index + 1} must be a valid HTTP or HTTPS address.`);
+                document.getElementById(inputId)?.focus();
+                return;
+            }
+            websites.push(website || value);
+        }
+        const serializedWebsites = encodeVaultWebsites([...new Set(websites)]);
         setSaving(true);
         try {
             let securityRisk = null;
             let securityRiskCount = 0;
-            setPasswordPwnedCheck((prev) => ({ ...prev, status: 'checking', unavailable: false }));
-            const pwnedResult = await checkPasswordWithPwned(normalizedPassword);
-            if (pwnedResult.unavailable) {
-                setPasswordPwnedCheck({ status: 'unavailable', count: 0, unavailable: true });
-                toast.warning('Compromised password check is unavailable right now. Saved with local validation only.');
-            } else if (pwnedResult.pwned) {
-                setPasswordPwnedCheck({ status: 'pwned', count: pwnedResult.count, unavailable: false });
-                securityRisk = 'pwned_password';
-                securityRiskCount = Number(pwnedResult.count) || 0;
-                toast.warning(`Password breached (${pwnedResult.count.toLocaleString()} matches). Saving with risk flag.`);
-            } else {
-                setPasswordPwnedCheck({ status: 'safe', count: 0, unavailable: false });
+            if (passwordChanged) {
+                setPasswordPwnedCheck((prev) => ({ ...prev, status: 'checking', unavailable: false }));
+                const pwnedResult = await checkPasswordWithPwned(normalizedPassword);
+                if (pwnedResult.unavailable) {
+                    setPasswordPwnedCheck({ status: 'unavailable', count: 0, unavailable: true });
+                    toast.warning('Compromised password check is unavailable right now. Saved with local validation only.');
+                } else if (pwnedResult.pwned) {
+                    setPasswordPwnedCheck({ status: 'pwned', count: pwnedResult.count, unavailable: false });
+                    securityRisk = 'pwned_password';
+                    securityRiskCount = Number(pwnedResult.count) || 0;
+                    toast.warning(`Password breached (${pwnedResult.count.toLocaleString()} matches). Saving with risk flag.`);
+                } else {
+                    setPasswordPwnedCheck({ status: 'safe', count: 0, unavailable: false });
+                }
             }
 
             const folderValue = sanitizeFolderValue(formData.folder);
-            const encryptor = await getItemEncryptor(resolveEncryptorSeed(editingId));
+            const existingEnvelope = resolveEncryptorSeed(editingId);
+            const encryptor = await getItemEncryptor(existingEnvelope);
             const targetItemId = editingId || generateVaultItemId();
             const encryptField = createFieldEncryptor(encryptor, targetItemId, 'login');
             const [sitePayload, usernamePayload, passwordPayload] = await Promise.all([
                 encryptField('siteEncrypted', formData.title),
                 encryptField('usernameEncrypted', formData.username || ''),
-                encryptField('passwordEncrypted', formData.password),
+                passwordChanged || !existingEnvelope ? encryptField('passwordEncrypted', formData.password) : null,
             ]);
-            const totpPayload = normalizedAuthenticatorSecret
-                ? await encryptField('totpSecretEncrypted', normalizedAuthenticatorSecret)
+            const totpPayload = authenticator
+                ? await encryptField('totpSecretEncrypted', authenticator.storedValue)
                 : null;
-            const urlPayload = formData.url && formData.url.trim().length > 0
-                ? await encryptField('urlEncrypted', formData.url.trim())
+            const urlPayload = serializedWebsites
+                ? await encryptField('urlEncrypted', serializedWebsites)
                 : null;
             const notesPayload = formData.notes && formData.notes.trim().length > 0
                 ? await encryptField('notesEncrypted', formData.notes.trim())
@@ -1690,12 +1644,13 @@ const Vault = () => {
             const payload = withEnvelopePayload({
                 siteEncrypted: sitePayload.ciphertext, siteNonce: sitePayload.nonce,
                 usernameEncrypted: usernamePayload.ciphertext, usernameNonce: usernamePayload.nonce,
-                passwordEncrypted: passwordPayload.ciphertext, passwordNonce: passwordPayload.nonce,
+                ...(passwordPayload ? { passwordEncrypted: passwordPayload.ciphertext, passwordNonce: passwordPayload.nonce } : {}),
                 totpSecretEncrypted: totpPayload ? totpPayload.ciphertext : null, totpSecretNonce: totpPayload ? totpPayload.nonce : null,
                 urlEncrypted: urlPayload ? urlPayload.ciphertext : null, urlNonce: urlPayload ? urlPayload.nonce : null,
                 notesEncrypted: notesPayload ? notesPayload.ciphertext : null, notesNonce: notesPayload ? notesPayload.nonce : null,
                 itemType: 'login',
                 folder: encryptedFolder,
+                ...(!editingId ? { favorite: draftFavorite } : {}),
                 securityRisk,
                 securityRiskCount,
             }, encryptor);
@@ -1711,7 +1666,7 @@ const Vault = () => {
                 savedItem = response?.data || null;
             }
 
-            const shouldPersistAuthenticator = Boolean(normalizedAuthenticatorSecret);
+            const shouldPersistAuthenticator = Boolean(authenticator);
             const authenticatorPersisted = Boolean(
                 savedItem
                 && typeof savedItem.totpSecretEncrypted === 'string'
@@ -1727,7 +1682,7 @@ const Vault = () => {
             }
             toast.success(securityRisk ? (editingId ? 'Login updated with risk flag' : 'Login saved with risk flag') : (editingId ? 'Login updated' : 'Login saved'));
             appendVaultActivity({
-                action: editingId ? 'vault_password_changed' : 'vault_item_created',
+                action: editingId ? (passwordChanged ? 'vault_password_changed' : 'vault_item_updated') : 'vault_item_created',
                 status: securityRisk ? 'warning' : 'success',
                 itemType: 'login',
                 itemId: savedItem?.id || editingId || null,
@@ -1737,7 +1692,7 @@ const Vault = () => {
                     securityRiskCount,
                 },
             });
-            if (editingId) {
+            if (editingId && passwordChanged) {
                 appendLocalPasswordHistoryEvent({
                     action: 'vault_password_changed',
                     status: securityRisk ? 'warning' : 'success',
@@ -1753,14 +1708,8 @@ const Vault = () => {
                             : null,
                         newPasswordLength: normalizedPassword.length,
                     },
-                    localPair: {
-                        before: typeof editingOriginalLoginPassword === 'string'
-                            ? editingOriginalLoginPassword
-                            : null,
-                        after: normalizedPassword,
-                    },
                 });
-            } else {
+            } else if (!editingId) {
                 appendLocalPasswordHistoryEvent({
                     action: 'vault_item_created',
                     status: securityRisk ? 'warning' : 'success',
@@ -1772,13 +1721,10 @@ const Vault = () => {
                         securityRiskCount,
                         newPasswordLength: normalizedPassword.length,
                     },
-                    localPair: {
-                        before: null,
-                        after: normalizedPassword,
-                    },
                 });
             }
-            await fetchItems(); resetForm();
+            resetForm();
+            void fetchItems();
         } catch (err) {
             setFormError(err?.response?.data?.error || 'Failed to save item.');
         } finally { setSaving(false); }
@@ -1814,6 +1760,7 @@ const Vault = () => {
                 notesEncrypted: notesPayload ? notesPayload.ciphertext : null, notesNonce: notesPayload ? notesPayload.nonce : null,
                 itemType: 'card',
                 folder: encryptedFolder,
+                ...(!editingId ? { favorite: draftFavorite } : {}),
             }, encryptor);
             if (!editingId) {
                 payload.clientItemId = targetItemId;
@@ -1877,6 +1824,7 @@ const Vault = () => {
                 notesEncrypted: notesPayload ? notesPayload.ciphertext : null, notesNonce: notesPayload ? notesPayload.nonce : null,
                 itemType: 'identity',
                 folder: encryptedFolder,
+                ...(!editingId ? { favorite: draftFavorite } : {}),
             }, encryptor);
             if (!editingId) {
                 payload.clientItemId = targetItemId;
@@ -1936,6 +1884,7 @@ const Vault = () => {
                 notesEncrypted: notesPayload ? notesPayload.ciphertext : null, notesNonce: notesPayload ? notesPayload.nonce : null,
                 itemType: 'note',
                 folder: encryptedFolder,
+                ...(!editingId ? { favorite: draftFavorite } : {}),
             }, encryptor);
             if (!editingId) {
                 payload.clientItemId = targetItemId;
@@ -1975,7 +1924,7 @@ const Vault = () => {
         setSaving(true);
         try {
             const folderValue = sanitizeFolderValue(sshFormData.folder);
-            const sshMetaRaw = buildSshMeta({ ...sshFormData, folder: folderValue });
+            const sshMetaRaw = buildSshMeta({ ...sshFormData, folder: folderValue, favorite: editorFavorite });
             const encryptor = await getItemEncryptor(resolveEncryptorSeed(editingId));
             const targetItemId = editingId || generateVaultItemId();
             const encryptField = createFieldEncryptor(encryptor, targetItemId, 'sshkey');
@@ -1999,7 +1948,7 @@ const Vault = () => {
                 // Fingerprint lives inside encrypted SSH metadata (urlEncrypted/urlNonce).
                 // Keep plaintext DB fingerprint column empty for zero-knowledge consistency.
                 fingerprint: null,
-                favorite: Boolean(sshFormData.favorite),
+                ...(!editingId ? { favorite: draftFavorite } : {}),
                 folder: encryptedFolder,
             }, encryptor);
             if (!editingId) {
@@ -2080,6 +2029,9 @@ const Vault = () => {
     };
 
     const editItem = (item) => {
+        setFormError(null);
+        setShowGeneratorPanel(false);
+        setShowPasswordMap(prev => ({ ...prev, preview: false, authenticator: false }));
         if (item.itemType === 'card') {
             setFormMode('card');
             setCardFormData({
@@ -2149,7 +2101,6 @@ const Vault = () => {
                 publicKey: item.sshPublicKey || item.username || '',
                 fingerprint: item.sshFingerprint || '',
                 notes: item.notes || '',
-                favorite: Boolean(item.sshFavorite),
             });
             setShowSshPrivate(false);
             setEditingMeta({ createdAt: item.createdAt, updatedAt: item.updatedAt });
@@ -2158,13 +2109,15 @@ const Vault = () => {
             return;
         }
         setFormMode('login');
+        setInvalidWebsiteId(null);
         setEditingOriginalLoginPassword(item.decryptError ? '' : (item.password || ''));
         setFormData({
             title: item.title,
             username: item.username || '',
             password: item.decryptError ? '' : item.password || '',
-            authenticatorKey: item.decryptError ? '' : normalizeAuthenticatorSecret(item.authenticatorKey || ''),
+            authenticatorKey: item.decryptError ? '' : (item.authenticatorKey || ''),
             url: item.url || '',
+            additionalUrls: item.websites?.slice(1) || [],
             folder: item.folder || '',
             notes: item.notes || '',
         });
@@ -2172,6 +2125,10 @@ const Vault = () => {
     };
 
     const resetForm = () => {
+        setInvalidWebsiteId(null);
+        setDraftFavorite(false);
+        setShowGeneratorPanel(false);
+        setShowPasswordMap(prev => ({ ...prev, preview: false, authenticator: false }));
         setFormMode('login');
         setFormData(emptyLoginForm);
         setCardFormData(emptyCardForm);
@@ -2235,14 +2192,14 @@ const Vault = () => {
         if (genInclude.special) pool += symbols;
         if (!pool) pool = lowercase + numbers;
 
-        let password = '';
+        const passwordChars = [];
         // Keep at least one number/special when corresponding include toggle is enabled.
-        if (genInclude.numbers) password += numbers[Math.floor(Math.random() * numbers.length)];
-        if (genInclude.special) password += symbols[Math.floor(Math.random() * symbols.length)];
+        if (genInclude.numbers) passwordChars.push(securePick(numbers));
+        if (genInclude.special) passwordChars.push(securePick(symbols));
         // Fill the rest
-        while (password.length < genLength) password += pool[Math.floor(Math.random() * pool.length)];
+        while (passwordChars.length < genLength) passwordChars.push(securePick(pool));
         // Shuffle
-        password = password.split('').sort(() => Math.random() - 0.5).join('').substring(0, genLength);
+        const password = secureShuffle(passwordChars).join('').substring(0, genLength);
         setFormData(prev => ({ ...prev, password }));
         setShowPasswordMap(prev => ({ ...prev, preview: true }));
     };
@@ -2261,6 +2218,7 @@ const Vault = () => {
             ...prev,
             [id]: false,
             preview: false,
+            authenticator: false,
             form_password: false,
             form_authenticator_key: false,
             form_authenticator_otp: false,
@@ -2273,6 +2231,7 @@ const Vault = () => {
             toast.error('Unable to copy value.');
             return;
         }
+        toast.success(isPasswordCopy ? 'Password copied to clipboard.' : 'Copied to clipboard.');
         if (isPasswordCopy) {
             appendVaultActivity({
                 action: 'vault_password_copied',
@@ -2477,6 +2436,7 @@ const Vault = () => {
         if (encryptor) {
             payload.wrappedItemKey = encryptor.wrappedItemKey;
             payload.itemKeyWrapNonce = encryptor.itemKeyWrapNonce;
+            payload.rootGeneration = encryptor.rootGeneration;
             payload.itemEncVersion = encryptor.itemEncVersion;
         }
         if (safeFolderValue) {
@@ -2666,6 +2626,9 @@ const Vault = () => {
     };
 
     const handleToggleFavorite = async (item) => {
+        if (favoriteWrites.current.has(item.id)) return;
+        favoriteWrites.current.add(item.id);
+        setPendingFavorites(new Set(favoriteWrites.current));
         const current = Boolean(item.favorite) || (item.itemType === 'sshkey' && Boolean(item.sshFavorite));
         const nextValue = !current;
         setItems((prev) => prev.map((entry) => (
@@ -2693,6 +2656,9 @@ const Vault = () => {
                     : entry
             )));
             toast.error('Failed to update favorite');
+        } finally {
+            favoriteWrites.current.delete(item.id);
+            setPendingFavorites(new Set(favoriteWrites.current));
         }
     };
 
@@ -2835,12 +2801,12 @@ const Vault = () => {
                 encryptField('usernameEncrypted', item.username || ''),
                 encryptField('passwordEncrypted', item.password || ''),
             ]);
-            const normalizedCloneAuthenticatorSecret = normalizeAuthenticatorSecret(item.authenticatorKey || '');
-            const totpPayload = normalizedCloneAuthenticatorSecret
-                ? await encryptField('totpSecretEncrypted', normalizedCloneAuthenticatorSecret)
+            const totpPayload = item.authenticatorKey
+                ? await encryptField('totpSecretEncrypted', item.authenticatorKey)
                 : null;
-            const urlPayload = item.url && item.url.trim().length > 0
-                ? await encryptField('urlEncrypted', item.url.trim())
+            const serializedWebsites = encodeVaultWebsites(item.websites || (item.url ? [item.url] : []));
+            const urlPayload = serializedWebsites
+                ? await encryptField('urlEncrypted', serializedWebsites)
                 : null;
             const notesPayload = item.notes && item.notes.trim().length > 0
                 ? await encryptField('notesEncrypted', item.notes.trim())
@@ -3007,34 +2973,27 @@ const Vault = () => {
     };
 
     const folderSectionItems = [
-        { id: 'nofolder', label: 'No folder', icon: Folder, color: '#22d3ee' },
+        { id: 'nofolder', label: 'No folder', icon: Folder, tone: 'folder' },
         ...sortedFolders.map((folderName) => ({
             id: `folder:${folderName}`,
             label: folderName,
             icon: Folder,
-            color: '#67e8f9',
+            tone: 'folder',
         })),
     ];
 
     const sidebarSections = [
         {
-            id: 'vaults',
-            title: 'All vaults',
-            items: [
-                { id: 'all', label: 'My vault', icon: User, color: '#94a3b8' },
-            ]
-        },
-        {
             id: 'items',
-            title: 'All items',
+            title: 'Item types',
             items: [
-                { id: 'favorites', label: 'Favorites', icon: Star, color: '#fbbf24' },
-                { id: 'login', label: 'Login', icon: Globe, color: '#60a5fa' },
-                { id: 'card', label: 'Card', icon: CreditCard, color: '#f472b6' },
-                { id: 'identity', label: 'Identity', icon: User, color: '#c084fc' },
-                { id: 'note', label: 'Note', icon: FileText, color: '#fbbf24' },
-                { id: 'sshkey', label: 'SSH key', icon: Key, color: '#34d399' },
-            ]
+                { id: 'favorites', label: 'Favorites', icon: Star, tone: 'amber' },
+                { id: 'login', label: 'Login', icon: Globe, tone: 'blue' },
+                { id: 'card', label: 'Card', icon: CreditCard, tone: 'rose' },
+                { id: 'identity', label: 'Identity', icon: User, tone: 'violet' },
+                { id: 'note', label: 'Note', icon: FileText, tone: 'amber' },
+                { id: 'sshkey', label: 'SSH key', icon: Key, tone: 'green' },
+            ],
         },
         {
             id: 'folders',
@@ -3042,37 +3001,68 @@ const Vault = () => {
             items: folderSectionItems,
         },
     ];
+    const renderVaultFilter = ({ id, label, icon: Icon, tone }) => (
+        <button key={id} type="button" className="zk-vault-filter-item"
+            aria-pressed={activeFilter === id} onClick={() => setActiveFilter(id)}>
+            <span className="zk-vault-filter-icon" data-tone={tone}><Icon size={20} aria-hidden="true" /></span>
+            <span className="zk-vault-filter-label">{label}</span>
+            <ChevronRight className="zk-vault-filter-current" size={14} aria-hidden="true" />
+        </button>
+    );
 
-    const formUrlDomain = extractDomain(formData.url);
+    const hasAuthenticatorInput = Boolean(formData.authenticatorKey.trim());
+    const authenticatorInputInvalid = hasAuthenticatorInput && !parseVaultAuthenticator(formData.authenticatorKey);
+    const currentAuthenticator = authenticatorPreview?.input === formData.authenticatorKey ? authenticatorPreview : null;
+    const editorItem = editingId ? items.find(item => item.id === editingId) : null;
+    const loginPasswordRequired = !editorItem || editorItem.decryptError || Boolean(editingOriginalLoginPassword.trim());
+    const editorFavorite = editorItem
+        ? Boolean(editorItem.favorite) || (editorItem.itemType === 'sshkey' && Boolean(editorItem.sshFavorite))
+        : draftFavorite;
+    const favoriteLabel = editorFavorite ? 'Remove from Favorites' : 'Add to Favorites';
+    const editorFavoriteButton = (
+        <button type="button" className="zk-editor-favorite" aria-label={favoriteLabel} title={favoriteLabel}
+            aria-pressed={editorFavorite} disabled={saving || Boolean(editingId && (!editorItem || pendingFavorites.has(editingId)))}
+            onClick={() => editorItem ? void handleToggleFavorite(editorItem) : setDraftFavorite(value => !value)}>
+            <Star size={16} aria-hidden="true" />
+            <span>Favorite</span>
+        </button>
+    );
+    const detailItem = isUnlocked && visibleItems.find(item => item.id === detailItemId);
 
     return (
-        <div className="max-w-full mx-auto pt-2 pb-6">
+        <div className="zk-vault max-w-full mx-auto pb-6">
+            {detailItem && <VaultItemDetails
+                item={detailItem}
+                onClose={() => setDetailItemId(null)}
+                onEdit={activeFilter !== 'trash' ? () => { setDetailItemId(null); editItem(detailItem); } : undefined}
+                onCopyPassword={detailItem.itemType === 'login' && detailItem.password && !detailItem.decryptError
+                    ? () => copyToClipboard(detailItem.password, `pass_${detailItem.id}`)
+                    : undefined}
+            />}
             {/* Header */}
-            <div className="flex flex-col md:flex-row justify-between items-start md:items-center mb-8 gap-4 px-2">
+            <div className="zk-vault-heading">
                 <div>
-                    <h1 className="text-[28px] font-bold text-white flex items-center tracking-tight">
-                        <span className="bg-gradient-to-r from-white via-white to-white group-hover:from-indigo-400 group-hover:to-blue-400 transition-all duration-500 bg-clip-text">
-                            My Vault
-                        </span>
-                    </h1>
-                    <p className="text-slate-400 mt-2 text-[12px] font-semibold tracking-wide uppercase opacity-90">
-                        Securely manage your passwords and credentials
-                    </p>
+                    <p className="zk-vault-eyebrow">PERSONAL WORKSPACE</p>
+                    <h1>Your vault</h1>
+                    <p className="zk-vault-description">Find and organize your saved items.</p>
                 </div>
                 <div className="w-full md:w-auto flex flex-wrap items-center justify-start md:justify-end gap-2">
+                    <WorkspaceContextBadge kind="vault" label={isUnlocked ? 'Vault unlocked' : 'Vault locked'} ready={isUnlocked}/>
                     <div className="relative" ref={newMenuRef}>
                         <button
                             onClick={() => setShowNewMenu(!showNewMenu)}
-                            className="bg-indigo-600 hover:bg-indigo-500 text-white pl-6 pr-5 py-3 rounded-2xl font-bold flex items-center gap-3 transition-all shadow-[0_10px_30px_rgba(79,70,229,0.3)] hover:shadow-[0_15px_40px_rgba(79,70,229,0.4)] hover:-translate-y-0.5 text-[13px]"
+                            className="zk-vault-primary zk-heading-action" data-primary="true"
+                            aria-expanded={showNewMenu}
+                            aria-controls="vault-new-item-menu"
                         >
-                            <Plus className="w-4 h-4" /> New
+                            <Plus className="w-4 h-4" /> New item
                             <ChevronDown className={`w-3.5 h-3.5 transition-transform duration-300 ${showNewMenu ? 'rotate-180' : ''}`} />
                         </button>
                         {showNewMenu && (
-                            <div className="absolute right-0 mt-2 w-52 bg-[#161b22] border border-gray-700/60 rounded-xl shadow-2xl shadow-black/50 z-50 py-2">
+                            <div id="vault-new-item-menu" className="zk-vault-menu absolute right-0 mt-2 w-52 z-50 py-2">
                                 {newMenuItems.map((menuItem) => (
                                     <React.Fragment key={menuItem.label}>
-                                        {menuItem.separator && <div className="h-px bg-gray-700/50 my-1.5 mx-3" />}
+                                        {menuItem.separator && <div className="h-px bg-muted my-1.5 mx-3" />}
                                         <button
                                             onClick={() => {
                                                 setShowNewMenu(false);
@@ -3128,7 +3118,7 @@ const Vault = () => {
                                                     setShowFolderModal(true);
                                                 }
                                             }}
-                                            className="w-full flex items-center gap-3.5 px-4 py-2.5 text-[13px] text-gray-300 hover:bg-gray-800/80 hover:text-white transition-colors"
+                                            className="w-full flex items-center gap-3.5 px-4 py-2.5 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                                         >
                                             <menuItem.icon className="w-[18px] h-[18px]" style={{ color: menuItem.color }} />
                                             {menuItem.label}
@@ -3141,42 +3131,20 @@ const Vault = () => {
                 </div>
             </div>
 
-            {error && (
-                <div className="bg-rose-500/10 border border-rose-500/50 text-rose-400 p-4 rounded-xl mb-6 flex items-center gap-3 mx-2">
+            {activeFilter !== 'trash' && <VaultCollectionOverview items={visibleItems} folders={sortedFolders.length} available={isUnlocked && !loading && !error} onFilterChange={setActiveFilter} />}
+
+            {error && items.length > 0 && (
+                <div className="bg-rose-500/10 border border-rose-500/50 text-rose-700 p-4 rounded-xl mb-6 flex items-center gap-3 mx-2">
                     <AlertCircle className="w-5 h-5" /> {error}
                 </div>
             )}
 
             {/* Add/Edit Form Modal */}
             {showForm && (
-                <div className="fixed inset-0 bg-black/60 backdrop-blur-md z-50 flex items-center justify-center p-4 transition-all duration-500 overflow-y-auto pt-10 pb-10">
-                    <div className="bg-[#0d1117] border border-white/[0.06] rounded-2xl w-full max-w-xl shadow-[0_25px_70px_rgba(0,0,0,0.8)] overflow-hidden mt-auto mb-auto">
-                        {/* Header */}
-                        <div className="px-6 py-4 border-b border-white/[0.06] flex justify-between items-center">
-                            <h3 className="text-lg font-bold text-white tracking-tight flex items-center gap-2.5">
-                                {formMode === 'card' ? (
-                                    <CreditCard className="w-5 h-5 text-pink-400" />
-                                ) : formMode === 'identity' ? (
-                                    <User className="w-5 h-5 text-violet-300" />
-                                ) : formMode === 'note' ? (
-                                    <FileText className="w-5 h-5 text-amber-300" />
-                                ) : formMode === 'sshkey' ? (
-                                    <Key className="w-5 h-5 text-emerald-300" />
-                                ) : (
-                                    <Globe className="w-5 h-5 text-indigo-400" />
-                                )}
-                                {editingId ? (
-                                    formMode === 'card' ? 'Edit Card' : formMode === 'identity' ? 'Edit Identity' : formMode === 'note' ? 'Edit Note' : formMode === 'sshkey' ? 'Edit SSH Key' : 'Edit Login'
-                                ) : (
-                                    formMode === 'card' ? 'New Card' : formMode === 'identity' ? 'New Identity' : formMode === 'note' ? 'New Note' : formMode === 'sshkey' ? 'New SSH Key' : 'New Login'
-                                )}
-                            </h3>
-                            <button onClick={() => { resetForm(); setFormError(null); }} className="w-8 h-8 rounded-lg flex items-center justify-center hover:bg-white/5 text-gray-500 hover:text-white transition-all text-lg">&times;</button>
-                        </div>
-
+                <VaultEditorShell mode={formMode} editing={Boolean(editingId)} saving={saving} onClose={() => { resetForm(); setFormError(null); }}>
                         {/* Error banner inside modal */}
                         {formError && (
-                            <div className="mx-6 mt-4 px-4 py-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-400 text-[13px] font-medium flex items-center gap-2">
+                            <div className="mx-6 mt-4 px-4 py-3 rounded-lg bg-rose-500/10 border border-rose-500/20 text-rose-700 text-[13px] font-medium flex items-center gap-2">
                                 <AlertCircle className="w-4 h-4 shrink-0" /> {formError}
                             </div>
                         )}
@@ -3186,31 +3154,31 @@ const Vault = () => {
 
                                 {/* Item details */}
                                 <div className="space-y-1">
-                                    <h4 className="text-[13px] font-semibold text-gray-400 mb-3 flex items-center gap-2">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-3 flex items-center gap-2">
                                         Item details
-                                        <Star className="w-3.5 h-3.5 ml-auto text-gray-600 hover:text-amber-400 cursor-pointer transition-colors" />
+                                        {editorFavoriteButton}
                                     </h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-indigo-400/80 uppercase tracking-wider z-10">Item name (required)</label>
-                                            <input required type="text" name="title" value={formData.title} onChange={handleInputChange}
+                                            <label htmlFor="vault-login-form-title" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-indigo-700 uppercase tracking-wider z-10">Item name (required)</label>
+                                            <input id="vault-login-form-title" required type="text" name="title" value={formData.title} onChange={handleInputChange}
                                                 autoComplete="off"
-                                                className="w-full bg-transparent border border-white/[0.08] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-indigo-500/50 focus:outline-none transition-all placeholder:text-gray-600"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-indigo-500/50 focus:outline-none transition-all placeholder:text-gray-600"
                                                 placeholder="e.g. Netflix, Google"
                                             />
                                         </div>
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Folder</label>
-                                            <select
+                                            <label htmlFor="vault-login-form-folder" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Folder</label>
+                                            <select id="vault-login-form-folder"
                                                 name="folder"
                                                 value={formData.folder}
                                                 onChange={handleInputChange}
-                                                className="w-full bg-transparent border border-white/[0.08] rounded-lg px-4 py-3 text-gray-300 text-sm focus:border-indigo-500/50 focus:outline-none transition-all appearance-none cursor-pointer"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-muted-foreground text-sm focus:border-indigo-500/50 focus:outline-none transition-all appearance-none cursor-pointer"
                                             >
-                                                <option value="" className="bg-[#161b22] text-white">-- Select --</option>
-                                                <option value="nofolder" className="bg-[#161b22] text-white">No folder</option>
+                                                <option value="" className="bg-card text-foreground">-- Select --</option>
+                                                <option value="nofolder" className="bg-card text-foreground">No folder</option>
                                                 {sortedFolders.map((folderName) => (
-                                                    <option key={folderName} value={folderName} className="bg-[#161b22] text-white">
+                                                    <option key={folderName} value={folderName} className="bg-card text-foreground">
                                                         {folderName}
                                                     </option>
                                                 ))}
@@ -3220,25 +3188,24 @@ const Vault = () => {
                                     </div>
                                 </div>
 
-                                <div className="h-px bg-white/[0.04]" />
+                                <div className="h-px bg-muted" />
 
                                 {/* Login credentials */}
                                 <div className="space-y-1">
-                                    <h4 className="text-[13px] font-semibold text-gray-400 mb-3">Login credentials</h4>
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-3">Login credentials</h4>
                                     <div className="space-y-4">
                                         {/* Username field */}
                                         <div>
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-indigo-400/80 uppercase tracking-wider z-10">Username</label>
-                                                <input type="text" name="username" value={formData.username} onChange={handleInputChange}
+                                                <label htmlFor="vault-login-form-username" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-indigo-700 uppercase tracking-wider z-10">Username</label>
+                                                <input id="vault-login-form-username" type="text" name="username" value={formData.username} onChange={handleInputChange}
                                                     autoComplete="off"
-                                                    className="w-full bg-transparent border border-white/[0.08] rounded-lg px-4 py-3 pr-12 text-gray-100 text-sm focus:border-indigo-500/50 focus:outline-none transition-all" />
-                                                <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2">
-                                                    <button type="button" onClick={() => { void copyToClipboard(formData.username, 'form_username'); }} className="text-gray-600 hover:text-indigo-400 transition-colors">
-                                                        <div className="relative w-4 h-4">
-                                                            <CopyIcon className={`absolute inset-0 transition-all duration-300 transform ${copiedMap['form_username'] ? 'opacity-0 scale-50 rotate-90' : 'opacity-100 scale-100 rotate-0'}`} />
-                                                            <CopyCheck className={`absolute inset-0 text-emerald-500 transition-all duration-300 transform ${copiedMap['form_username'] ? 'opacity-100 scale-100 rotate-0' : 'opacity-0 scale-150 -rotate-90'}`} />
-                                                        </div>
+                                                    className="w-full bg-transparent border border-border rounded-lg px-4 py-3 pr-12 text-foreground text-sm focus:border-indigo-500/50 focus:outline-none transition-all" />
+                                                <div className="absolute zk-editor-secret-actions">
+                                                    <button type="button" aria-label="Copy username" title="Copy username"
+                                                        disabled={!formData.username.trim()}
+                                                        onClick={() => { void copyToClipboard(formData.username, 'form_username'); }}>
+                                                        {copiedMap.form_username ? <CopyCheck /> : <CopyIcon />}
                                                     </button>
                                                 </div>
                                             </div>
@@ -3247,27 +3214,29 @@ const Vault = () => {
                                         {/* Password field + generator toggle */}
                                         <div>
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-indigo-400/80 uppercase tracking-wider z-10">Password</label>
-                                                <input required type={showPasswordMap['preview'] ? 'text' : 'password'} name="password" value={formData.password} onChange={handleInputChange}
+                                                <label htmlFor="vault-login-form-password" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-indigo-700 uppercase tracking-wider z-10">Password</label>
+                                                <input id="vault-login-form-password" required={loginPasswordRequired} type={showPasswordMap['preview'] ? 'text' : 'password'} name="password" value={formData.password} onChange={handleInputChange}
                                                     autoComplete="new-password"
-                                                    className="w-full bg-transparent border border-white/[0.08] rounded-lg px-4 py-3 pr-20 text-gray-100 text-sm focus:border-indigo-500/50 focus:outline-none font-mono transition-all tracking-wider" />
-                                                <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2.5">
-                                                    <button type="button" onClick={() => { void togglePasswordVisibility('preview'); }} className="text-gray-600 hover:text-indigo-400 transition-colors">
-                                                        {showPasswordMap['preview'] ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                                                    className="w-full bg-transparent border border-border rounded-lg px-4 py-3 pr-20 text-foreground text-sm focus:border-indigo-500/50 focus:outline-none font-mono transition-all tracking-wider" />
+                                                <div className="absolute zk-editor-secret-actions">
+                                                    <button type="button" aria-label={showPasswordMap.preview ? 'Hide password' : 'Show password'}
+                                                        onClick={() => { void togglePasswordVisibility('preview'); }}>
+                                                        {showPasswordMap.preview ? <EyeOff /> : <Eye />}
                                                     </button>
-                                                    <button type="button" onClick={() => { generateStrongPassword(); setShowGeneratorPanel(true); }} className={`transition-colors ${showGeneratorPanel ? 'text-indigo-400' : 'text-gray-600 hover:text-indigo-400'}`} title="Password generator">
-                                                        <KeyRound className="w-4 h-4" />
+                                                    <button type="button" aria-label="Password options" title="Password options" aria-expanded={showGeneratorPanel}
+                                                        aria-controls="vault-password-options" onClick={() => setShowGeneratorPanel(open => !open)}>
+                                                        <KeyRound />
                                                     </button>
                                                 </div>
                                             </div>
                                             {formData.password.trim() && formData.password !== 'Unable to decrypt' && passwordPwnedCheck.status !== 'idle' && (
                                                 <div className={`mt-2 px-3 py-2 rounded-lg border text-[12px] font-medium ${passwordPwnedCheck.status === 'pwned'
-                                                    ? 'bg-rose-500/10 border-rose-400/30 text-rose-300'
+                                                    ? 'bg-rose-500/10 border-rose-400/30 text-rose-700'
                                                     : passwordPwnedCheck.status === 'safe'
-                                                        ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
+                                                        ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-700'
                                                         : passwordPwnedCheck.status === 'unavailable'
-                                                            ? 'bg-amber-500/10 border-amber-400/30 text-amber-300'
-                                                            : 'bg-slate-500/10 border-slate-400/20 text-slate-300'
+                                                            ? 'bg-amber-500/10 border-amber-400/30 text-amber-700'
+                                                            : 'bg-slate-500/10 border-slate-400/20 text-muted-foreground'
                                                     }`}>
                                                     {passwordPwnedCheck.status === 'checking' && 'Checking against breached-password dataset...'}
                                                     {passwordPwnedCheck.status === 'safe' && 'No breach match found for this password.'}
@@ -3276,200 +3245,175 @@ const Vault = () => {
                                                 </div>
                                             )}
 
-                                            {/* Inline Password Generator Options */}
                                             {showGeneratorPanel && (
-                                                <div className="mt-2 p-4 rounded-lg border border-white/[0.06] bg-[#0a0e13] space-y-4">
-                                                    <div className="flex items-center gap-2 mb-1">
-                                                        <span className="text-[11px] font-bold text-indigo-400/70 uppercase tracking-widest">Password Options</span>
-                                                        <div className="flex-1 h-px bg-white/5" />
-                                                        <button type="button" onClick={generateStrongPassword} className="text-[11px] text-indigo-400 hover:text-indigo-300 font-semibold flex items-center gap-1">
-                                                            <svg className="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><path d="M23 4v6h-6M1 20v-6h6" /><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" /></svg>
-                                                            Regenerate
+                                                <fieldset id="vault-password-options" className="zk-editor-password-options">
+                                                    <legend>Password options</legend>
+                                                    <div className="zk-editor-length-row">
+                                                        <label htmlFor="vault-password-length">Length</label>
+                                                        <input id="vault-password-length" type="range" min={8} max={64} value={genLength}
+                                                            style={{ '--zk-length-progress': `${((genLength - 8) / 56) * 100}%` }}
+                                                            onChange={event => setGenLength(Number(event.target.value))} />
+                                                        <output htmlFor="vault-password-length">{genLength}</output>
+                                                        <button type="button" className="zk-editor-generate" onClick={generateStrongPassword}
+                                                            disabled={!Object.values(genInclude).some(Boolean)}>
+                                                            <RotateCcw size={14} /> Generate
                                                         </button>
                                                     </div>
-
-                                                    {/* Length slider */}
-                                                    <div className="space-y-1.5">
-                                                        <div className="flex justify-between text-[11px] text-gray-500">
-                                                            <span>Length</span>
-                                                            <span className="text-white font-bold">{genLength}</span>
-                                                        </div>
-                                                        <input type="range" min={8} max={64} value={genLength} onChange={e => setGenLength(Number(e.target.value))}
-                                                            className="w-full h-1 rounded-full appearance-none cursor-pointer bg-white/10 accent-indigo-500" />
+                                                    <div className="zk-editor-character-options">
+                                                        {[
+                                                            ['upper', 'A–Z', 'Uppercase'],
+                                                            ['lower', 'a–z', 'Lowercase'],
+                                                            ['numbers', '0–9', 'Numbers'],
+                                                            ['special', 'Symbols', 'Symbols'],
+                                                        ].map(([key, label, name]) => (
+                                                            <label key={key}>
+                                                                <input type="checkbox" aria-label={name} checked={genInclude[key]}
+                                                                    onChange={event => {
+                                                                        const { checked } = event.target;
+                                                                        setGenInclude(prev => ({ ...prev, [key]: checked }));
+                                                                    }} />
+                                                                {label}
+                                                            </label>
+                                                        ))}
+                                                        <label>
+                                                            <input type="checkbox" checked={genAvoidAmbiguous}
+                                                                onChange={event => setGenAvoidAmbiguous(event.target.checked)} />
+                                                            Avoid ambiguous characters
+                                                        </label>
                                                     </div>
-
-                                                    {/* Include checkboxes */}
-                                                    <div>
-                                                        <p className="text-[11px] text-gray-500 font-semibold mb-2 uppercase tracking-wider">Include</p>
-                                                        <div className="flex items-center gap-4 flex-wrap">
-                                                            {[['upper', 'A-Z'], ['lower', 'a-z'], ['numbers', '0-9'], ['special', '!@#$%^&*']].map(([key, label]) => (
-                                                                <label key={key} className="flex items-center gap-1.5 cursor-pointer group">
-                                                                    <input type="checkbox" checked={genInclude[key]} onChange={e => setGenInclude(prev => ({ ...prev, [key]: e.target.checked }))}
-                                                                        className="appearance-none w-3.5 h-3.5 rounded border border-white/25 bg-transparent checked:bg-indigo-500 checked:border-indigo-500 transition-all cursor-pointer flex-shrink-0" />
-                                                                    <span className="text-[12px] text-gray-400 group-hover:text-white transition-colors font-mono">{label}</span>
-                                                                </label>
-                                                            ))}
-                                                        </div>
-                                                    </div>
-
-                                                    {/* Avoid ambiguous */}
-                                                    <label className="flex items-center gap-2.5 cursor-pointer group">
-                                                        <input type="checkbox" checked={genAvoidAmbiguous} onChange={e => setGenAvoidAmbiguous(e.target.checked)}
-                                                            className="appearance-none w-4 h-4 rounded border border-white/20 bg-transparent checked:bg-indigo-500 checked:border-indigo-500 transition-all cursor-pointer" />
-                                                        <span className="text-[13px] text-gray-400 group-hover:text-gray-300">Avoid ambiguous characters</span>
-                                                    </label>
-                                                </div>
+                                                </fieldset>
                                             )}
-                                            <div className="mt-7">
+                                            <div className="zk-editor-otp-field">
                                                 <div className="relative">
-                                                    <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-indigo-400/80 uppercase tracking-wider z-10">Authenticator key</label>
-                                                    <input
+                                                    <label htmlFor="vault-login-form-authenticatorKey" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-indigo-700 uppercase tracking-wider z-10">Authenticator key</label>
+                                                    <input id="vault-login-form-authenticatorKey"
                                                         type={showPasswordMap.authenticator ? 'text' : 'password'}
                                                         name="authenticatorKey"
                                                         value={formData.authenticatorKey}
                                                         onChange={handleInputChange}
-                                                        onBlur={(e) => {
-                                                            const normalized = normalizeAuthenticatorSecret(e.target.value);
-                                                            if (normalized === formData.authenticatorKey) return;
-                                                            setFormData((prev) => ({ ...prev, authenticatorKey: normalized }));
-                                                        }}
+                                                        aria-invalid={authenticatorInputInvalid || undefined}
+                                                        aria-describedby="vault-authenticator-help"
+                                                        autoCapitalize="off"
+                                                        spellCheck={false}
                                                         autoComplete="off"
                                                         placeholder="Base32 secret or otpauth:// URI"
-                                                        className="w-full bg-transparent border border-white/[0.08] rounded-lg px-4 py-3 pr-20 text-gray-100 text-sm focus:border-indigo-500/50 focus:outline-none transition-all placeholder:text-gray-600"
+                                                        className="w-full bg-transparent border border-border rounded-lg px-4 py-3 pr-20 text-foreground text-sm focus:border-indigo-500/50 focus:outline-none transition-all placeholder:text-gray-600"
                                                     />
-                                                    <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-2.5">
-                                                        <button type="button" onClick={() => { void togglePasswordVisibility('authenticator'); }} className="text-gray-600 hover:text-indigo-400 transition-colors">
+                                                    <div className="absolute right-3 top-1/2 -translate-y-1/2 zk-editor-secret-actions">
+                                                        <button type="button" aria-label={showPasswordMap.authenticator ? 'Hide authenticator key' : 'Show authenticator key'} onClick={() => { void togglePasswordVisibility('authenticator'); }}>
                                                             {showPasswordMap.authenticator ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                                                         </button>
-                                                        <button type="button" onClick={() => { void copyToClipboard(formData.authenticatorKey, 'form_authenticator_key'); }} className="text-gray-600 hover:text-indigo-400 transition-colors">
-                                                            <div className="relative w-4 h-4">
-                                                                <CopyIcon className={`absolute inset-0 transition-all duration-300 transform ${copiedMap['form_authenticator_key'] ? 'opacity-0 scale-50 rotate-90' : 'opacity-100 scale-100 rotate-0'}`} />
-                                                                <CopyCheck className={`absolute inset-0 text-emerald-500 transition-all duration-300 transform ${copiedMap['form_authenticator_key'] ? 'opacity-100 scale-100 rotate-0' : 'opacity-0 scale-150 -rotate-90'}`} />
-                                                            </div>
+                                                        <button type="button" aria-label="Copy authenticator key" disabled={!formData.authenticatorKey.trim()} onClick={() => { void copyToClipboard(formData.authenticatorKey, 'form_authenticator_key'); }}>
+                                                            {copiedMap.form_authenticator_key ? <CopyCheck /> : <CopyIcon />}
                                                         </button>
                                                     </div>
                                                 </div>
-                                                <p className="mt-2 text-[11px] text-slate-500">
-                                                    Save your authenticator app secret. Base32 key and otpauth URI are supported.
+                                                <p id="vault-authenticator-help" className="zk-editor-field-help">
+                                                    {authenticatorInputInvalid ? 'Enter a valid Base32 key or TOTP setup URI.' : 'Supports Base32 keys and otpauth://totp links.'}
                                                 </p>
-                                                {formData.authenticatorKey.trim() && (
-                                                    <div className={`mt-2 rounded-lg border px-3 py-2 text-[12px] font-medium ${authenticatorPreview.status === 'ready'
-                                                        ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-200'
-                                                        : 'bg-amber-500/10 border-amber-400/30 text-amber-200'
-                                                        }`}>
-                                                        {authenticatorPreview.status === 'ready' ? (
-                                                            <div className="flex items-center justify-between gap-3">
-                                                                <div>
-                                                                    <p className="text-[11px] uppercase tracking-wider text-emerald-300/90">Current OTP</p>
-                                                                    <p className="font-mono text-[18px] tracking-[0.2em] text-emerald-200">
-                                                                        {`${authenticatorPreview.code.slice(0, 3)} ${authenticatorPreview.code.slice(3)}`}
-                                                                    </p>
-                                                                </div>
-                                                                <div className="flex items-center gap-2 shrink-0">
-                                                                    <span className="text-[11px] text-emerald-300/80 tabular-nums">{authenticatorPreview.secondsRemaining}s</span>
-                                                                    <button
-                                                                        type="button"
-                                                                        onClick={() => { void copyToClipboard(authenticatorPreview.code, 'form_authenticator_otp'); }}
-                                                                        className="inline-flex items-center gap-1 rounded-md border border-emerald-400/30 px-2 py-1 text-[11px] text-emerald-200 hover:bg-emerald-500/10 transition-colors"
-                                                                    >
-                                                                        <div className="relative w-3 h-3">
-                                                                            <CopyIcon className={`absolute inset-0 transition-all duration-300 transform ${copiedMap['form_authenticator_otp'] ? 'opacity-0 scale-50 rotate-90' : 'opacity-100 scale-100 rotate-0'}`} />
-                                                                            <CopyCheck className={`absolute inset-0 text-emerald-300 transition-all duration-300 transform ${copiedMap['form_authenticator_otp'] ? 'opacity-100 scale-100 rotate-0' : 'opacity-0 scale-150 -rotate-90'}`} />
-                                                                        </div>
-                                                                        Copy code
-                                                                    </button>
-                                                                </div>
-                                                            </div>
-                                                        ) : (
-                                                            <p>Invalid authenticator key. Enter a valid Base32 secret or otpauth URI.</p>
-                                                        )}
+                                                {currentAuthenticator?.code && (
+                                                    <div className="zk-editor-otp">
+                                                        <span>One-time code</span>
+                                                        <strong className="zk-editor-otp-code">{currentAuthenticator.code.slice(0, currentAuthenticator.code.length / 2) + ' ' + currentAuthenticator.code.slice(currentAuthenticator.code.length / 2)}</strong>
+                                                        <span className="zk-editor-otp-time">{currentAuthenticator.secondsRemaining}s</span>
+                                                        <button type="button" className="zk-editor-icon-action" aria-label="Copy one-time code"
+                                                            onClick={() => { void copyToClipboard(currentAuthenticator.code, 'form_authenticator_otp'); }}>
+                                                            {copiedMap.form_authenticator_otp ? <CopyCheck /> : <CopyIcon />}
+                                                        </button>
                                                     </div>
                                                 )}
+                                                {currentAuthenticator?.error && <p role="status" className="zk-editor-field-help">One-time code unavailable on this device.</p>}
                                             </div>
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="h-px bg-white/[0.04]" />
+                                <div className="h-px bg-muted" />
 
-                                {/* Autofill options */}
-                                <div className="space-y-1">
-                                    <h4 className="text-[13px] font-semibold text-gray-400 mb-3">Autofill options</h4>
-                                    <div className="space-y-3">
-                                        <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Website (URI)</label>
-                                            <div className="relative flex items-center">
-                                                {formUrlDomain && (
-                                                    <div className="absolute left-3 w-5 h-5 rounded flex items-center justify-center overflow-hidden flex-shrink-0">
-                                                        <img
-                                                            src={`https://www.google.com/s2/favicons?domain=${formUrlDomain}&sz=64`}
-                                                            alt=""
-                                                            className="w-4 h-4 object-contain"
-                                                            onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                                                        />
-                                                    </div>
-                                                )}
-                                                <input type="url" name="url" value={formData.url} onChange={handleInputChange}
-                                                    onBlur={() => {
-                                                        if (!formData.url.trim()) return;
-                                                        setFormData((prev) => ({ ...prev, url: normalizeUrl(prev.url) }));
-                                                    }}
-                                                    autoComplete="off"
-                                                    className={`w-full bg-transparent border border-white/[0.08] rounded-lg ${formUrlDomain ? 'pl-10' : 'pl-4'} pr-4 py-3 text-gray-100 text-sm focus:border-indigo-500/50 focus:outline-none transition-all placeholder:text-gray-600`}
-                                                    placeholder="https://awesome-app.com" />
+                                <section className="zk-editor-websites" aria-labelledby="vault-websites-title">
+                                    <h4 id="vault-websites-title">Autofill websites</h4>
+                                    {[formData.url, ...formData.additionalUrls].map((website, index) => {
+                                        const primary = index === 0;
+                                        const inputId = primary ? 'vault-login-website' : `vault-login-website-${index + 1}`;
+                                        return <div className="zk-editor-extra-website" key={inputId}>
+                                            <label htmlFor={inputId}>{primary ? 'Primary website' : `Website ${index + 1}`}</label>
+                                            <div className="zk-editor-website-row">
+                                                <div className="zk-editor-website-field">
+                                                    <VaultWebsiteIcon website={website} allowRemote={false} />
+                                                    <input id={inputId} type="text" inputMode="url" autoComplete="off" spellCheck={false} value={website}
+                                                        ref={!primary && index === formData.additionalUrls.length ? addedWebsiteRef : undefined}
+                                                        placeholder="https://example.com"
+                                                        aria-invalid={invalidWebsiteId === inputId || undefined}
+                                                        onChange={event => {
+                                                            const value = event.target.value;
+                                                            if (invalidWebsiteId === inputId) clearWebsiteError();
+                                                            setFormData(prev => primary ? { ...prev, url: value } : {
+                                                                ...prev, additionalUrls: prev.additionalUrls.map((entry, i) => i === index - 1 ? value : entry),
+                                                            });
+                                                        }} />
+                                                </div>
+                                                {!primary && <>
+                                                    <button type="button" className="zk-editor-website-primary" disabled={!getVaultWebsiteUrl(website)}
+                                                        aria-label={`Make website ${index + 1} primary`}
+                                                        onClick={() => {
+                                                            clearWebsiteError();
+                                                            setFormData(prev => ({
+                                                                ...prev, url: prev.additionalUrls[index - 1],
+                                                                additionalUrls: [prev.url, ...prev.additionalUrls.filter((_, i) => i !== index - 1)].filter(Boolean),
+                                                            }));
+                                                        }}>Make primary</button>
+                                                    <button type="button" className="zk-editor-remove-website" aria-label={`Remove website ${index + 1}`}
+                                                        onClick={() => {
+                                                            clearWebsiteError();
+                                                            setFormData(prev => ({ ...prev, additionalUrls: prev.additionalUrls.filter((_, i) => i !== index - 1) }));
+                                                        }}>
+                                                        <Trash2 size={16} />
+                                                    </button>
+                                                </>}
                                             </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => setFormData((prev) => ({ ...prev, url: normalizeUrl(prev.url) }))}
-                                                className="text-indigo-400/80 text-[12px] font-semibold mt-2 flex items-center gap-1 hover:text-indigo-300 transition-colors pl-1"
-                                            >
-                                                <Plus className="w-3.5 h-3.5" /> Add website
-                                            </button>
-                                        </div>
-                                    </div>
-                                </div>
+                                        </div>;
+                                    })}
+                                    <button type="button" className="zk-editor-add-website" disabled={formData.additionalUrls.length + 1 >= MAX_VAULT_WEBSITES}
+                                        onClick={() => {
+                                            shouldFocusAddedWebsite.current = true;
+                                            setFormData(prev => ({ ...prev, additionalUrls: [...prev.additionalUrls, ''] }));
+                                        }}>
+                                        <Plus size={15} /> Add website
+                                    </button>
+                                    <p className="zk-editor-field-help">Websites are kept when you save the item. The first valid website sets the icon when available.</p>
+                                </section>
 
-                                <div className="h-px bg-white/[0.04]" />
+                                <div className="h-px bg-muted" />
 
                                 {/* Additional options */}
                                 <div className="space-y-1">
-                                    <h4 className="text-[13px] font-semibold text-gray-400 mb-3">Additional options</h4>
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-3">Additional options</h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Notes</label>
-                                            <textarea name="notes" value={formData.notes} onChange={handleInputChange} rows={3}
-                                                className="w-full bg-transparent border border-white/[0.08] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-indigo-500/50 focus:outline-none transition-all resize-y" />
+                                            <label htmlFor="vault-login-form-notes" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Notes</label>
+                                            <textarea id="vault-login-form-notes" name="notes" value={formData.notes} onChange={handleInputChange} rows={3}
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-indigo-500/50 focus:outline-none transition-all resize-y" />
                                         </div>
                                         <label className="flex items-center gap-2.5 cursor-pointer group">
-                                            <input type="checkbox" className="appearance-none w-4 h-4 rounded border border-white/20 bg-transparent checked:bg-indigo-500 checked:border-indigo-500 transition-all cursor-pointer" />
-                                            <span className="text-[13px] text-gray-400 group-hover:text-gray-300 transition-colors">Master password re-prompt</span>
+                                            <input type="checkbox" className="appearance-none w-4 h-4 rounded border border-border bg-transparent checked:bg-indigo-500 checked:border-indigo-500 transition-all cursor-pointer" />
+                                            <span className="text-[13px] text-muted-foreground group-hover:text-muted-foreground transition-colors">Master password re-prompt</span>
                                         </label>
                                     </div>
                                 </div>
                             </form>
                         ) : formMode === 'note' ? (
                             <form id="vault-note-form" onSubmit={handleSubmit} className="p-6 space-y-6 max-h-[70vh] overflow-y-auto scrollbar-hide">
-                                <div className="rounded-2xl border border-amber-400/20 bg-gradient-to-r from-amber-500/14 via-orange-500/8 to-yellow-500/12 p-4">
-                                    <div className="flex items-center justify-between gap-3">
-                                        <div>
-                                            <p className="text-[14px] font-semibold text-white">Secure notes vault</p>
-                                            <p className="text-[12px] text-slate-300 mt-1">Capture private thoughts, recovery info, and critical text safely.</p>
-                                        </div>
-                                        <div className="px-3 py-1 rounded-full border border-amber-400/30 bg-amber-500/10 text-[10px] font-semibold tracking-wider uppercase text-amber-200">
-                                            Note Vault
-                                        </div>
-                                    </div>
-                                </div>
 
-                                <div className="rounded-2xl border border-white/[0.05] bg-[#0d1117] p-4 md:p-5">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4 flex items-center gap-2">
+
+                                <div className="rounded-2xl border border-border bg-card p-4 md:p-5">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4 flex items-center gap-2">
                                         Item details
-                                        <Star className="w-3.5 h-3.5 ml-auto text-gray-600 hover:text-amber-400 cursor-pointer transition-colors" />
+                                        {editorFavoriteButton}
                                     </h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-amber-300/90 uppercase tracking-wider z-10">Item name (required)</label>
-                                            <input
+                                            <label htmlFor="vault-note-form-title" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-amber-700 uppercase tracking-wider z-10">Item name (required)</label>
+                                            <input id="vault-note-form-title"
                                                 required
                                                 type="text"
                                                 name="title"
@@ -3477,21 +3421,21 @@ const Vault = () => {
                                                 onChange={handleNoteInputChange}
                                                 autoComplete="off"
                                                 placeholder="e.g. Recovery notes, Secure memo"
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-amber-400/60 focus:outline-none transition-all placeholder:text-gray-600"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-amber-400/60 focus:outline-none transition-all placeholder:text-gray-600"
                                             />
                                         </div>
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Folder</label>
-                                            <select
+                                            <label htmlFor="vault-note-form-folder" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Folder</label>
+                                            <select id="vault-note-form-folder"
                                                 name="folder"
                                                 value={noteFormData.folder}
                                                 onChange={handleNoteInputChange}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-300 text-sm focus:border-amber-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-muted-foreground text-sm focus:border-amber-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
                                             >
-                                                <option value="" className="bg-[#161b22] text-white">-- Select --</option>
-                                                <option value="nofolder" className="bg-[#161b22] text-white">No folder</option>
+                                                <option value="" className="bg-card text-foreground">-- Select --</option>
+                                                <option value="nofolder" className="bg-card text-foreground">No folder</option>
                                                 {sortedFolders.map((folderName) => (
-                                                    <option key={folderName} value={folderName} className="bg-[#161b22] text-white">
+                                                    <option key={folderName} value={folderName} className="bg-card text-foreground">
                                                         {folderName}
                                                     </option>
                                                 ))}
@@ -3501,17 +3445,17 @@ const Vault = () => {
                                     </div>
                                 </div>
 
-                                <div className="rounded-2xl border border-white/[0.05] bg-[#0d1117] p-4 md:p-5">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4">Additional options</h4>
+                                <div className="rounded-2xl border border-border bg-card p-4 md:p-5">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4">Additional options</h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Notes</label>
-                                            <textarea
+                                            <label htmlFor="vault-note-form-notes" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Notes</label>
+                                            <textarea id="vault-note-form-notes"
                                                 name="notes"
                                                 value={noteFormData.notes}
                                                 onChange={handleNoteInputChange}
                                                 rows={8}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-amber-400/60 focus:outline-none transition-all resize-y"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-amber-400/60 focus:outline-none transition-all resize-y"
                                             />
                                         </div>
                                         <label className="flex items-center gap-2.5 cursor-pointer group">
@@ -3520,13 +3464,11 @@ const Vault = () => {
                                                 name="reprompt"
                                                 checked={noteFormData.reprompt}
                                                 onChange={handleNoteInputChange}
-                                                className="appearance-none w-4 h-4 rounded border border-white/25 bg-transparent checked:bg-amber-500 checked:border-amber-500 transition-all cursor-pointer"
+                                                className="appearance-none w-4 h-4 rounded border border-border bg-transparent checked:bg-amber-500 checked:border-amber-500 transition-all cursor-pointer"
                                             />
-                                            <span className="text-[13px] text-gray-400 group-hover:text-gray-300 transition-colors">Master password re-prompt</span>
+                                            <span className="text-[13px] text-muted-foreground group-hover:text-muted-foreground transition-colors">Master password re-prompt</span>
                                         </label>
-                                        <button type="button" className="text-amber-300/90 text-[12px] font-semibold flex items-center gap-1 hover:text-amber-200 transition-colors">
-                                            <Plus className="w-3.5 h-3.5" /> Add field
-                                        </button>
+
                                     </div>
                                 </div>
                             </form>
@@ -3535,24 +3477,24 @@ const Vault = () => {
                                 <div className="rounded-2xl border border-emerald-400/20 bg-gradient-to-r from-emerald-500/12 via-teal-500/8 to-cyan-500/12 p-4">
                                     <div className="flex items-center justify-between gap-3">
                                         <div>
-                                            <p className="text-[14px] font-semibold text-white">Secure SSH key vault</p>
-                                            <p className="text-[12px] text-slate-300 mt-1">Keys are generated automatically when you open this item.</p>
+                                            <p className="text-[14px] font-semibold text-foreground">Secure SSH key vault</p>
+                                            <p className="text-[12px] text-muted-foreground mt-1">Keys are generated automatically when you open this item.</p>
                                         </div>
-                                        <div className="px-3 py-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 text-[10px] font-semibold tracking-wider uppercase text-emerald-200">
+                                        <div className="px-3 py-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/10 text-[10px] font-semibold tracking-wider uppercase text-emerald-700">
                                             Auto-generated
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="rounded-2xl border border-white/[0.05] bg-[#0d1117] p-4 md:p-5">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4 flex items-center gap-2">
+                                <div className="rounded-2xl border border-border bg-card p-4 md:p-5">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4 flex items-center gap-2">
                                         Item details
-                                        <Star className="w-3.5 h-3.5 ml-auto text-gray-600 hover:text-emerald-300 cursor-pointer transition-colors" />
+                                        {editorFavoriteButton}
                                     </h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-emerald-300/90 uppercase tracking-wider z-10">Item name (required)</label>
-                                            <input
+                                            <label htmlFor="vault-ssh-form-title" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-emerald-700 uppercase tracking-wider z-10">Item name (required)</label>
+                                            <input id="vault-ssh-form-title"
                                                 required
                                                 type="text"
                                                 name="title"
@@ -3560,64 +3502,55 @@ const Vault = () => {
                                                 onChange={handleSshInputChange}
                                                 autoComplete="off"
                                                 placeholder="e.g. GitHub deploy key"
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-emerald-400/60 focus:outline-none transition-all placeholder:text-gray-600"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-emerald-400/60 focus:outline-none transition-all placeholder:text-gray-600"
                                             />
                                         </div>
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Folder</label>
-                                            <select
+                                            <label htmlFor="vault-ssh-form-folder" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Folder</label>
+                                            <select id="vault-ssh-form-folder"
                                                 name="folder"
                                                 value={sshFormData.folder}
                                                 onChange={handleSshInputChange}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-300 text-sm focus:border-emerald-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-muted-foreground text-sm focus:border-emerald-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
                                             >
-                                                <option value="" className="bg-[#161b22] text-white">-- Select --</option>
-                                                <option value="nofolder" className="bg-[#161b22] text-white">No folder</option>
+                                                <option value="" className="bg-card text-foreground">-- Select --</option>
+                                                <option value="nofolder" className="bg-card text-foreground">No folder</option>
                                                 {sortedFolders.map((folderName) => (
-                                                    <option key={folderName} value={folderName} className="bg-[#161b22] text-white">
+                                                    <option key={folderName} value={folderName} className="bg-card text-foreground">
                                                         {folderName}
                                                     </option>
                                                 ))}
                                             </select>
                                             <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-600 pointer-events-none" />
                                         </div>
-                                        <label className="flex items-center gap-2.5 cursor-pointer group">
-                                            <input
-                                                type="checkbox"
-                                                name="favorite"
-                                                checked={sshFormData.favorite}
-                                                onChange={handleSshInputChange}
-                                                className="appearance-none w-4 h-4 rounded border border-white/25 bg-transparent checked:bg-emerald-500 checked:border-emerald-500 transition-all cursor-pointer"
-                                            />
-                                            <span className="text-[13px] text-gray-400 group-hover:text-gray-300 transition-colors">Mark as favorite</span>
-                                        </label>
+
                                     </div>
                                 </div>
 
-                                <div className="rounded-2xl border border-white/[0.05] bg-[#0d1117] p-4 md:p-5">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4">Key material</h4>
+                                <div className="rounded-2xl border border-border bg-card p-4 md:p-5">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4">Key material</h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-emerald-300/90 uppercase tracking-wider z-10">Private key</label>
-                                            <textarea
+                                            <label htmlFor="vault-ssh-form-privateKey" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-emerald-700 uppercase tracking-wider z-10">Private key</label>
+                                            <textarea id="vault-ssh-form-privateKey"
                                                 name="privateKey"
                                                 value={showSshPrivate ? sshFormData.privateKey : (sshFormData.privateKey ? HIDDEN_SSH_KEY : '')}
                                                 readOnly
                                                 rows={5}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 pr-16 text-gray-100 text-sm focus:border-emerald-400/60 focus:outline-none transition-all resize-y cursor-not-allowed"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 pr-16 text-foreground text-sm focus:border-emerald-400/60 focus:outline-none transition-all resize-y cursor-not-allowed"
                                             />
                                             <div className="absolute right-3 top-3 flex items-center gap-2">
                                                 <button
                                                     type="button"
                                                     onClick={() => setShowSshPrivate((prev) => !prev)}
-                                                    className="text-gray-500 hover:text-emerald-300 transition-colors"
+                                                    className="text-muted-foreground hover:text-emerald-700 transition-colors"
                                                 >
                                                     {showSshPrivate ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                                                 </button>
                                                 <button
                                                     type="button"
                                                     onClick={() => copyToClipboard(sshFormData.privateKey, 'ssh_private')}
-                                                    className="text-gray-500 hover:text-emerald-300 transition-colors"
+                                                    className="text-muted-foreground hover:text-emerald-700 transition-colors"
                                                 >
                                                     {copiedMap.ssh_private ? <CopyCheck className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                                                 </button>
@@ -3625,36 +3558,36 @@ const Vault = () => {
                                         </div>
 
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Public key</label>
-                                            <textarea
+                                            <label htmlFor="vault-ssh-form-publicKey" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Public key</label>
+                                            <textarea id="vault-ssh-form-publicKey"
                                                 name="publicKey"
                                                 value={sshFormData.publicKey}
                                                 readOnly
                                                 rows={3}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 pr-12 text-gray-100 text-sm focus:border-emerald-400/60 focus:outline-none transition-all resize-y cursor-not-allowed"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 pr-12 text-foreground text-sm focus:border-emerald-400/60 focus:outline-none transition-all resize-y cursor-not-allowed"
                                             />
                                             <button
                                                 type="button"
                                                 onClick={() => copyToClipboard(sshFormData.publicKey, 'ssh_public')}
-                                                className="absolute right-3 top-3 text-gray-500 hover:text-emerald-300 transition-colors"
+                                                className="absolute right-3 top-3 text-muted-foreground hover:text-emerald-700 transition-colors"
                                             >
                                                 {copiedMap.ssh_public ? <CopyCheck className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                                             </button>
                                         </div>
 
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Fingerprint (SHA256)</label>
-                                            <input
+                                            <label htmlFor="vault-ssh-form-fingerprint" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Fingerprint (SHA256)</label>
+                                            <input id="vault-ssh-form-fingerprint"
                                                 type="text"
                                                 name="fingerprint"
                                                 value={sshFormData.fingerprint}
                                                 readOnly
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 pr-12 text-gray-100 text-sm focus:border-emerald-400/60 focus:outline-none transition-all cursor-not-allowed"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 pr-12 text-foreground text-sm focus:border-emerald-400/60 focus:outline-none transition-all cursor-not-allowed"
                                             />
                                             <button
                                                 type="button"
                                                 onClick={() => copyToClipboard(sshFormData.fingerprint, 'ssh_fingerprint')}
-                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-emerald-300 transition-colors"
+                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-emerald-700 transition-colors"
                                             >
                                                 {copiedMap.ssh_fingerprint ? <CopyCheck className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
                                             </button>
@@ -3662,28 +3595,28 @@ const Vault = () => {
                                     </div>
                                 </div>
 
-                                <div className="rounded-3xl border border-white/[0.05] bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6 pb-20">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4">Additional options</h4>
+                                <div className="rounded-3xl border border-border bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6 pb-20">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4">Additional options</h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Notes</label>
-                                            <textarea
+                                            <label htmlFor="vault-ssh-form-notes" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Notes</label>
+                                            <textarea id="vault-ssh-form-notes"
                                                 name="notes"
                                                 value={sshFormData.notes}
                                                 onChange={handleSshInputChange}
                                                 rows={3}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-emerald-400/60 focus:outline-none transition-all resize-y"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-emerald-400/60 focus:outline-none transition-all resize-y"
                                             />
                                         </div>
                                         {editingMeta?.createdAt && (
-                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] text-gray-500">
-                                                <div className="rounded-lg border border-white/[0.08] px-3 py-2">
-                                                    <span className="uppercase tracking-wider text-gray-400">Created</span>
-                                                    <p className="text-gray-200 mt-1">{new Date(editingMeta.createdAt).toLocaleString()}</p>
+                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-[11px] text-muted-foreground">
+                                                <div className="rounded-lg border border-border px-3 py-2">
+                                                    <span className="uppercase tracking-wider text-muted-foreground">Created</span>
+                                                    <p className="text-foreground mt-1">{new Date(editingMeta.createdAt).toLocaleString()}</p>
                                                 </div>
-                                                <div className="rounded-lg border border-white/[0.08] px-3 py-2">
-                                                    <span className="uppercase tracking-wider text-gray-400">Updated</span>
-                                                    <p className="text-gray-200 mt-1">{new Date(editingMeta.updatedAt).toLocaleString()}</p>
+                                                <div className="rounded-lg border border-border px-3 py-2">
+                                                    <span className="uppercase tracking-wider text-muted-foreground">Updated</span>
+                                                    <p className="text-foreground mt-1">{new Date(editingMeta.updatedAt).toLocaleString()}</p>
                                                 </div>
                                             </div>
                                         )}
@@ -3692,27 +3625,17 @@ const Vault = () => {
                             </form>
                         ) : formMode === 'card' ? (
                             <form id="vault-card-form" onSubmit={handleSubmit} className="p-6 space-y-6 max-h-[70vh] overflow-y-auto scrollbar-hide">
-                                <div className="rounded-2xl border border-pink-400/20 bg-gradient-to-r from-pink-500/12 via-indigo-500/8 to-sky-500/12 p-4">
-                                    <div className="flex items-center justify-between gap-3">
-                                        <div>
-                                            <p className="text-[14px] font-semibold text-white">Fast checkout profile</p>
-                                            <p className="text-[12px] text-slate-300 mt-1">Store encrypted card details for secure autofill.</p>
-                                        </div>
-                                        <div className="px-3 py-1 rounded-full border border-pink-400/30 bg-pink-500/10 text-[10px] font-semibold tracking-wider uppercase text-pink-200">
-                                            Card Vault
-                                        </div>
-                                    </div>
-                                </div>
 
-                                <div className="rounded-3xl border border-white/[0.05] bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4 flex items-center gap-2">
+
+                                <div className="rounded-3xl border border-border bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4 flex items-center gap-2">
                                         Item details
-                                        <Star className="w-3.5 h-3.5 ml-auto text-gray-600 hover:text-amber-400 cursor-pointer transition-colors" />
+                                        {editorFavoriteButton}
                                     </h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-pink-300/90 uppercase tracking-wider z-10">Item name (required)</label>
-                                            <input
+                                            <label htmlFor="vault-card-form-title" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-pink-700 uppercase tracking-wider z-10">Item name (required)</label>
+                                            <input id="vault-card-form-title"
                                                 required
                                                 type="text"
                                                 name="title"
@@ -3720,21 +3643,21 @@ const Vault = () => {
                                                 onChange={handleCardInputChange}
                                                 autoComplete="off"
                                                 placeholder="e.g. Personal Visa, Office Card"
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-pink-400/60 focus:outline-none transition-all placeholder:text-gray-600"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-pink-400/60 focus:outline-none transition-all placeholder:text-gray-600"
                                             />
                                         </div>
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Folder</label>
-                                            <select
+                                            <label htmlFor="vault-card-form-folder" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Folder</label>
+                                            <select id="vault-card-form-folder"
                                                 name="folder"
                                                 value={cardFormData.folder}
                                                 onChange={handleCardInputChange}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-300 text-sm focus:border-pink-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-muted-foreground text-sm focus:border-pink-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
                                             >
-                                                <option value="" className="bg-background text-white">-- Select --</option>
-                                                <option value="nofolder" className="bg-background text-white">No folder</option>
+                                                <option value="" className="bg-background text-foreground">-- Select --</option>
+                                                <option value="nofolder" className="bg-background text-foreground">No folder</option>
                                                 {sortedFolders.map((folderName) => (
-                                                    <option key={folderName} value={folderName} className="bg-background text-white">
+                                                    <option key={folderName} value={folderName} className="bg-background text-foreground">
                                                         {folderName}
                                                     </option>
                                                 ))}
@@ -3744,24 +3667,24 @@ const Vault = () => {
                                     </div>
                                 </div>
 
-                                <div className="rounded-3xl border border-white/[0.05] bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4">Card details</h4>
+                                <div className="rounded-3xl border border-border bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4">Card details</h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-pink-300/90 uppercase tracking-wider z-10">Cardholder name</label>
-                                            <input
+                                            <label htmlFor="vault-card-form-cardholderName" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-pink-700 uppercase tracking-wider z-10">Cardholder name</label>
+                                            <input id="vault-card-form-cardholderName"
                                                 type="text"
                                                 name="cardholderName"
                                                 value={cardFormData.cardholderName}
                                                 onChange={handleCardInputChange}
                                                 autoComplete="off"
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-pink-400/60 focus:outline-none transition-all"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-pink-400/60 focus:outline-none transition-all"
                                             />
                                         </div>
 
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-pink-300/90 uppercase tracking-wider z-10">Card number (required)</label>
-                                            <input
+                                            <label htmlFor="vault-card-form-number" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-pink-700 uppercase tracking-wider z-10">Card number (required)</label>
+                                            <input id="vault-card-form-number"
                                                 required
                                                 type={showCardSecretMap.number ? 'text' : 'password'}
                                                 name="number"
@@ -3769,28 +3692,28 @@ const Vault = () => {
                                                 onChange={handleCardInputChange}
                                                 inputMode="numeric"
                                                 autoComplete="off"
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 pr-12 text-gray-100 text-sm focus:border-pink-400/60 focus:outline-none transition-all tracking-[0.18em]"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 pr-12 text-foreground text-sm focus:border-pink-400/60 focus:outline-none transition-all tracking-[0.18em]"
                                             />
                                             <button
                                                 type="button"
                                                 onClick={() => { void toggleCardSecretVisibility('number'); }}
-                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-pink-300 transition-colors"
+                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-pink-700 transition-colors"
                                             >
                                                 {showCardSecretMap.number ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                                             </button>
                                         </div>
 
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Brand</label>
-                                            <select
+                                            <label htmlFor="vault-card-form-brand" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Brand</label>
+                                            <select id="vault-card-form-brand"
                                                 name="brand"
                                                 value={cardFormData.brand}
                                                 onChange={handleCardInputChange}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-300 text-sm focus:border-pink-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-muted-foreground text-sm focus:border-pink-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
                                             >
-                                                <option value="" className="bg-background text-white">-- Select --</option>
+                                                <option value="" className="bg-background text-foreground">-- Select --</option>
                                                 {cardBrandOptions.map((brand) => (
-                                                    <option key={brand} value={brand} className="bg-background text-white">{brand}</option>
+                                                    <option key={brand} value={brand} className="bg-background text-foreground">{brand}</option>
                                                 ))}
                                             </select>
                                             <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-600 pointer-events-none" />
@@ -3798,32 +3721,32 @@ const Vault = () => {
 
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Expiration month</label>
-                                                <select
+                                                <label htmlFor="vault-card-form-expMonth" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Expiration month</label>
+                                                <select id="vault-card-form-expMonth"
                                                     name="expMonth"
                                                     value={cardFormData.expMonth}
                                                     onChange={handleCardInputChange}
-                                                    className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-300 text-sm focus:border-pink-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
+                                                    className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-muted-foreground text-sm focus:border-pink-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
                                                 >
-                                                    <option value="" className="bg-background text-white">-- Select --</option>
+                                                    <option value="" className="bg-background text-foreground">-- Select --</option>
                                                     {Array.from({ length: 12 }, (_, i) => String(i + 1).padStart(2, '0')).map((month) => (
-                                                        <option key={month} value={month} className="bg-background text-white">{month}</option>
+                                                        <option key={month} value={month} className="bg-background text-foreground">{month}</option>
                                                     ))}
                                                 </select>
                                                 <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-600 pointer-events-none" />
                                             </div>
 
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Expiration year</label>
-                                                <select
+                                                <label htmlFor="vault-card-form-expYear" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Expiration year</label>
+                                                <select id="vault-card-form-expYear"
                                                     name="expYear"
                                                     value={cardFormData.expYear}
                                                     onChange={handleCardInputChange}
-                                                    className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-300 text-sm focus:border-pink-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
+                                                    className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-muted-foreground text-sm focus:border-pink-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
                                                 >
-                                                    <option value="" className="bg-background text-white">-- Select --</option>
+                                                    <option value="" className="bg-background text-foreground">-- Select --</option>
                                                     {Array.from({ length: 15 }, (_, i) => String(new Date().getFullYear() + i)).map((year) => (
-                                                        <option key={year} value={year} className="bg-background text-white">{year}</option>
+                                                        <option key={year} value={year} className="bg-background text-foreground">{year}</option>
                                                     ))}
                                                 </select>
                                                 <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-600 pointer-events-none" />
@@ -3831,20 +3754,20 @@ const Vault = () => {
                                         </div>
 
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-pink-300/90 uppercase tracking-wider z-10">Security code (CVV)</label>
-                                            <input
+                                            <label htmlFor="vault-card-form-cvv" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-pink-700 uppercase tracking-wider z-10">Security code (CVV)</label>
+                                            <input id="vault-card-form-cvv"
                                                 type={showCardSecretMap.cvv ? 'text' : 'password'}
                                                 name="cvv"
                                                 value={cardFormData.cvv}
                                                 onChange={handleCardInputChange}
                                                 inputMode="numeric"
                                                 autoComplete="off"
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 pr-12 text-gray-100 text-sm focus:border-pink-400/60 focus:outline-none transition-all tracking-[0.18em]"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 pr-12 text-foreground text-sm focus:border-pink-400/60 focus:outline-none transition-all tracking-[0.18em]"
                                             />
                                             <button
                                                 type="button"
                                                 onClick={() => { void toggleCardSecretVisibility('cvv'); }}
-                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-pink-300 transition-colors"
+                                                className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-pink-700 transition-colors"
                                             >
                                                 {showCardSecretMap.cvv ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                                             </button>
@@ -3852,17 +3775,17 @@ const Vault = () => {
                                     </div>
                                 </div>
 
-                                <div className="rounded-3xl border border-white/[0.05] bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6 pb-20">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4">Additional options</h4>
+                                <div className="rounded-3xl border border-border bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6 pb-20">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4">Additional options</h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Notes</label>
-                                            <textarea
+                                            <label htmlFor="vault-card-form-notes" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Notes</label>
+                                            <textarea id="vault-card-form-notes"
                                                 name="notes"
                                                 value={cardFormData.notes}
                                                 onChange={handleCardInputChange}
                                                 rows={4}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-pink-400/60 focus:outline-none transition-all resize-y"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-pink-400/60 focus:outline-none transition-all resize-y"
                                             />
                                         </div>
                                         <label className="flex items-center gap-2.5 cursor-pointer group">
@@ -3871,39 +3794,27 @@ const Vault = () => {
                                                 name="reprompt"
                                                 checked={cardFormData.reprompt}
                                                 onChange={handleCardInputChange}
-                                                className="appearance-none w-4 h-4 rounded border border-white/25 bg-transparent checked:bg-pink-500 checked:border-pink-500 transition-all cursor-pointer"
+                                                className="appearance-none w-4 h-4 rounded border border-border bg-transparent checked:bg-pink-500 checked:border-pink-500 transition-all cursor-pointer"
                                             />
-                                            <span className="text-[13px] text-gray-400 group-hover:text-gray-300 transition-colors">Master password re-prompt</span>
+                                            <span className="text-[13px] text-muted-foreground group-hover:text-muted-foreground transition-colors">Master password re-prompt</span>
                                         </label>
-                                        <button type="button" className="text-pink-300/90 text-[12px] font-semibold flex items-center gap-1 hover:text-pink-200 transition-colors">
-                                            <Plus className="w-3.5 h-3.5" /> Add field
-                                        </button>
+
                                     </div>
                                 </div>
                             </form>
                         ) : (
                             <form id="vault-identity-form" onSubmit={handleSubmit} className="p-6 space-y-6 max-h-[70vh] overflow-y-auto scrollbar-hide">
-                                <div className="rounded-2xl border border-violet-400/20 bg-gradient-to-r from-violet-500/14 via-purple-500/8 to-indigo-500/12 p-4">
-                                    <div className="flex items-center justify-between gap-3">
-                                        <div>
-                                            <p className="text-[14px] font-semibold text-white">Profile autofill identity</p>
-                                            <p className="text-[12px] text-slate-300 mt-1">Keep registration and contact details encrypted and ready.</p>
-                                        </div>
-                                        <div className="px-3 py-1 rounded-full border border-violet-400/30 bg-violet-500/10 text-[10px] font-semibold tracking-wider uppercase text-violet-200">
-                                            Identity Vault
-                                        </div>
-                                    </div>
-                                </div>
 
-                                <div className="rounded-3xl border border-white/[0.05] bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4 flex items-center gap-2">
+
+                                <div className="rounded-3xl border border-border bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4 flex items-center gap-2">
                                         Item details
-                                        <Star className="w-3.5 h-3.5 ml-auto text-gray-600 hover:text-amber-400 cursor-pointer transition-colors" />
+                                        {editorFavoriteButton}
                                     </h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-violet-300/90 uppercase tracking-wider z-10">Item name (required)</label>
-                                            <input
+                                            <label htmlFor="vault-identity-form-titleItem" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-violet-700 uppercase tracking-wider z-10">Item name (required)</label>
+                                            <input id="vault-identity-form-titleItem"
                                                 required
                                                 type="text"
                                                 name="titleItem"
@@ -3911,21 +3822,21 @@ const Vault = () => {
                                                 onChange={handleIdentityInputChange}
                                                 autoComplete="off"
                                                 placeholder="e.g. Personal Identity, Work Profile"
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all placeholder:text-gray-600"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all placeholder:text-gray-600"
                                             />
                                         </div>
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Folder</label>
-                                            <select
+                                            <label htmlFor="vault-identity-form-folder" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Folder</label>
+                                            <select id="vault-identity-form-folder"
                                                 name="folder"
                                                 value={identityFormData.folder}
                                                 onChange={handleIdentityInputChange}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-300 text-sm focus:border-violet-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-muted-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
                                             >
-                                                <option value="" className="bg-background text-white">-- Select --</option>
-                                                <option value="nofolder" className="bg-background text-white">No folder</option>
+                                                <option value="" className="bg-background text-foreground">-- Select --</option>
+                                                <option value="nofolder" className="bg-background text-foreground">No folder</option>
                                                 {sortedFolders.map((folderName) => (
-                                                    <option key={folderName} value={folderName} className="bg-background text-white">
+                                                    <option key={folderName} value={folderName} className="bg-background text-foreground">
                                                         {folderName}
                                                     </option>
                                                 ))}
@@ -3935,150 +3846,150 @@ const Vault = () => {
                                     </div>
                                 </div>
 
-                                <div className="rounded-3xl border border-white/[0.05] bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4">Personal details</h4>
+                                <div className="rounded-3xl border border-border bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4">Personal details</h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Title</label>
-                                            <select
+                                            <label htmlFor="vault-identity-form-title" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Title</label>
+                                            <select id="vault-identity-form-title"
                                                 name="title"
                                                 value={identityFormData.title}
                                                 onChange={handleIdentityInputChange}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-300 text-sm focus:border-violet-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-muted-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all appearance-none cursor-pointer"
                                             >
-                                                <option value="" className="bg-background text-white">-- Select --</option>
+                                                <option value="" className="bg-background text-foreground">-- Select --</option>
                                                 {identityTitleOptions.map((opt) => (
-                                                    <option key={opt} value={opt} className="bg-background text-white">{opt}</option>
+                                                    <option key={opt} value={opt} className="bg-background text-foreground">{opt}</option>
                                                 ))}
                                             </select>
                                             <ChevronDown className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-600 pointer-events-none" />
                                         </div>
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-violet-300/90 uppercase tracking-wider z-10">First name</label>
-                                                <input type="text" name="firstName" value={identityFormData.firstName} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                                <label htmlFor="vault-identity-form-firstName" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-violet-700 uppercase tracking-wider z-10">First name</label>
+                                                <input id="vault-identity-form-firstName" type="text" name="firstName" value={identityFormData.firstName} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                             </div>
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Middle name</label>
-                                                <input type="text" name="middleName" value={identityFormData.middleName} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                                <label htmlFor="vault-identity-form-middleName" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Middle name</label>
+                                                <input id="vault-identity-form-middleName" type="text" name="middleName" value={identityFormData.middleName} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                             </div>
                                         </div>
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-violet-300/90 uppercase tracking-wider z-10">Last name</label>
-                                                <input type="text" name="lastName" value={identityFormData.lastName} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                                <label htmlFor="vault-identity-form-lastName" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-violet-700 uppercase tracking-wider z-10">Last name</label>
+                                                <input id="vault-identity-form-lastName" type="text" name="lastName" value={identityFormData.lastName} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                             </div>
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Username</label>
-                                                <input type="text" name="username" value={identityFormData.username} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                                <label htmlFor="vault-identity-form-username" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Username</label>
+                                                <input id="vault-identity-form-username" type="text" name="username" value={identityFormData.username} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                             </div>
                                         </div>
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Company</label>
-                                            <input type="text" name="company" value={identityFormData.company} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                            <label htmlFor="vault-identity-form-company" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Company</label>
+                                            <input id="vault-identity-form-company" type="text" name="company" value={identityFormData.company} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="rounded-3xl border border-white/[0.05] bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4">Identification</h4>
+                                <div className="rounded-3xl border border-border bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4">Identification</h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-violet-300/90 uppercase tracking-wider z-10">Social security number</label>
-                                            <input
+                                            <label htmlFor="vault-identity-form-ssn" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-violet-700 uppercase tracking-wider z-10">Social security number</label>
+                                            <input id="vault-identity-form-ssn"
                                                 type={showIdentitySecretMap.ssn ? 'text' : 'password'}
                                                 name="ssn"
                                                 value={identityFormData.ssn}
                                                 onChange={handleIdentityInputChange}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 pr-12 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 pr-12 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all"
                                             />
-                                            <button type="button" onClick={() => { void toggleIdentitySecretVisibility('ssn'); }} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-violet-300 transition-colors">
+                                            <button type="button" onClick={() => { void toggleIdentitySecretVisibility('ssn'); }} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-violet-700 transition-colors">
                                                 {showIdentitySecretMap.ssn ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                                             </button>
                                         </div>
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Passport number</label>
-                                            <input
+                                            <label htmlFor="vault-identity-form-passportNumber" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Passport number</label>
+                                            <input id="vault-identity-form-passportNumber"
                                                 type={showIdentitySecretMap.passportNumber ? 'text' : 'password'}
                                                 name="passportNumber"
                                                 value={identityFormData.passportNumber}
                                                 onChange={handleIdentityInputChange}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 pr-12 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 pr-12 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all"
                                             />
-                                            <button type="button" onClick={() => { void toggleIdentitySecretVisibility('passportNumber'); }} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-violet-300 transition-colors">
+                                            <button type="button" onClick={() => { void toggleIdentitySecretVisibility('passportNumber'); }} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-violet-700 transition-colors">
                                                 {showIdentitySecretMap.passportNumber ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                                             </button>
                                         </div>
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">License number</label>
-                                            <input type="text" name="licenseNumber" value={identityFormData.licenseNumber} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                            <label htmlFor="vault-identity-form-licenseNumber" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">License number</label>
+                                            <input id="vault-identity-form-licenseNumber" type="text" name="licenseNumber" value={identityFormData.licenseNumber} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="rounded-3xl border border-white/[0.05] bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4">Contact info</h4>
+                                <div className="rounded-3xl border border-border bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4">Contact info</h4>
                                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-violet-300/90 uppercase tracking-wider z-10">Email</label>
-                                            <input type="email" name="email" value={identityFormData.email} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                            <label htmlFor="vault-identity-form-email" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-violet-700 uppercase tracking-wider z-10">Email</label>
+                                            <input id="vault-identity-form-email" type="email" name="email" value={identityFormData.email} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                         </div>
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Phone</label>
-                                            <input type="text" name="phone" value={identityFormData.phone} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                            <label htmlFor="vault-identity-form-phone" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Phone</label>
+                                            <input id="vault-identity-form-phone" type="text" name="phone" value={identityFormData.phone} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="rounded-3xl border border-white/[0.05] bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4">Address</h4>
+                                <div className="rounded-3xl border border-border bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4">Address</h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-violet-300/90 uppercase tracking-wider z-10">Address 1</label>
-                                            <input type="text" name="address1" value={identityFormData.address1} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                            <label htmlFor="vault-identity-form-address1" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-violet-700 uppercase tracking-wider z-10">Address 1</label>
+                                            <input id="vault-identity-form-address1" type="text" name="address1" value={identityFormData.address1} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                         </div>
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Address 2</label>
-                                            <input type="text" name="address2" value={identityFormData.address2} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                            <label htmlFor="vault-identity-form-address2" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Address 2</label>
+                                            <input id="vault-identity-form-address2" type="text" name="address2" value={identityFormData.address2} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                         </div>
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Address 3</label>
-                                            <input type="text" name="address3" value={identityFormData.address3} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                            <label htmlFor="vault-identity-form-address3" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Address 3</label>
+                                            <input id="vault-identity-form-address3" type="text" name="address3" value={identityFormData.address3} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                         </div>
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">City / Town</label>
-                                                <input type="text" name="city" value={identityFormData.city} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                                <label htmlFor="vault-identity-form-city" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">City / Town</label>
+                                                <input id="vault-identity-form-city" type="text" name="city" value={identityFormData.city} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                             </div>
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">State / Province</label>
-                                                <input type="text" name="state" value={identityFormData.state} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                                <label htmlFor="vault-identity-form-state" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">State / Province</label>
+                                                <input id="vault-identity-form-state" type="text" name="state" value={identityFormData.state} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                             </div>
                                         </div>
                                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">ZIP / Postal code</label>
-                                                <input type="text" name="postalCode" value={identityFormData.postalCode} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                                <label htmlFor="vault-identity-form-postalCode" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">ZIP / Postal code</label>
+                                                <input id="vault-identity-form-postalCode" type="text" name="postalCode" value={identityFormData.postalCode} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                             </div>
                                             <div className="relative">
-                                                <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Country</label>
-                                                <input type="text" name="country" value={identityFormData.country} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
+                                                <label htmlFor="vault-identity-form-country" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Country</label>
+                                                <input id="vault-identity-form-country" type="text" name="country" value={identityFormData.country} onChange={handleIdentityInputChange} className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all" />
                                             </div>
                                         </div>
                                     </div>
                                 </div>
 
-                                <div className="rounded-3xl border border-white/[0.05] bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6 pb-20">
-                                    <h4 className="text-[13px] font-semibold text-gray-300 mb-4">Additional options</h4>
+                                <div className="rounded-3xl border border-border bg-background/40 backdrop-blur-3xl shadow-glass p-5 md:p-6 pb-20">
+                                    <h4 className="text-[13px] font-semibold text-muted-foreground mb-4">Additional options</h4>
                                     <div className="space-y-4">
                                         <div className="relative">
-                                            <label className="absolute -top-2 left-3 bg-[#0d1117] px-1.5 text-[10px] font-semibold text-gray-500 uppercase tracking-wider z-10">Notes</label>
-                                            <textarea
+                                            <label htmlFor="vault-identity-form-notes" className="absolute -top-2 left-3 bg-card px-1.5 text-[10px] font-semibold text-muted-foreground uppercase tracking-wider z-10">Notes</label>
+                                            <textarea id="vault-identity-form-notes"
                                                 name="notes"
                                                 value={identityFormData.notes}
                                                 onChange={handleIdentityInputChange}
                                                 rows={4}
-                                                className="w-full bg-transparent border border-white/[0.10] rounded-lg px-4 py-3 text-gray-100 text-sm focus:border-violet-400/60 focus:outline-none transition-all resize-y"
+                                                className="w-full bg-transparent border border-border rounded-lg px-4 py-3 text-foreground text-sm focus:border-violet-400/60 focus:outline-none transition-all resize-y"
                                             />
                                         </div>
                                         <label className="flex items-center gap-2.5 cursor-pointer group">
@@ -4087,34 +3998,31 @@ const Vault = () => {
                                                 name="reprompt"
                                                 checked={identityFormData.reprompt}
                                                 onChange={handleIdentityInputChange}
-                                                className="appearance-none w-4 h-4 rounded border border-white/25 bg-transparent checked:bg-violet-500 checked:border-violet-500 transition-all cursor-pointer"
+                                                className="appearance-none w-4 h-4 rounded border border-border bg-transparent checked:bg-violet-500 checked:border-violet-500 transition-all cursor-pointer"
                                             />
-                                            <span className="text-[13px] text-gray-400 group-hover:text-gray-300 transition-colors">Master password re-prompt</span>
+                                            <span className="text-[13px] text-muted-foreground group-hover:text-muted-foreground transition-colors">Master password re-prompt</span>
                                         </label>
-                                        <button type="button" className="text-violet-300/90 text-[12px] font-semibold flex items-center gap-1 hover:text-violet-200 transition-colors">
-                                            <Plus className="w-3.5 h-3.5" /> Add field
-                                        </button>
+
                                     </div>
                                 </div>
                             </form>
                         )}
 
                         {/* Footer actions - outside the scrollable form */}
-                        <div className="px-6 py-4 border-t border-white/[0.06] flex gap-3 bg-[#0a0e13]">
+                        <div className="zk-editor-footer">
                             <button
                                 type="submit"
                                 form={formMode === 'card' ? 'vault-card-form' : formMode === 'identity' ? 'vault-identity-form' : formMode === 'note' ? 'vault-note-form' : formMode === 'sshkey' ? 'vault-ssh-form' : 'vault-login-form'}
                                 disabled={saving}
-                                className={`px-5 py-2.5 disabled:opacity-50 text-white rounded-lg font-semibold transition-all text-[13px] ${formMode === 'card' ? 'bg-pink-600 hover:bg-pink-500' : formMode === 'identity' ? 'bg-violet-600 hover:bg-violet-500' : formMode === 'note' ? 'bg-amber-600 hover:bg-amber-500' : formMode === 'sshkey' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-indigo-600 hover:bg-indigo-500'}`}
+                                className={`px-5 py-2.5 disabled:opacity-50 text-foreground rounded-lg font-semibold transition-all text-[13px] ${formMode === 'card' ? 'bg-pink-600 hover:bg-pink-500' : formMode === 'identity' ? 'bg-violet-600 hover:bg-violet-500' : formMode === 'note' ? 'bg-amber-600 hover:bg-amber-500' : formMode === 'sshkey' ? 'bg-emerald-600 hover:bg-emerald-500' : 'bg-indigo-600 hover:bg-indigo-500'}`}
                             >
-                                {saving ? 'Saving...' : 'Save'}
+                                {saving ? 'Encrypting & saving…' : editingId ? 'Save changes' : 'Save item'}
                             </button>
-                            <button type="button" onClick={() => { resetForm(); setFormError(null); }} className="px-5 py-2.5 rounded-lg font-semibold text-gray-400 hover:text-white hover:bg-white/5 transition-all text-[13px]">
+                            <button type="button" onClick={() => { resetForm(); setFormError(null); }} className="px-5 py-2.5 rounded-lg font-semibold text-muted-foreground hover:text-foreground hover:bg-muted transition-all text-[13px]">
                                 Cancel
                             </button>
                         </div>
-                    </div>
-                </div>
+                </VaultEditorShell>
             )}
 
             {showFolderModal && (
@@ -4165,197 +4073,123 @@ const Vault = () => {
                 onRecoveryCodeChange={setStepUpRecoveryCode}
                 onToggleRecovery={() => setUseStepUpRecovery((prev) => !prev)}
                 onCancel={resetStepUpState}
-                onVerifyCode={() => { void handleVerifyStepUpCode(); }}
+                onVerifyCode={credentials => { void handleVerifyStepUpCode(credentials); }}
                 onVerifyPasskey={() => { void handleVerifyStepUpPasskey(); }}
                 formatDateTime={formatStepUpDateTime}
             />
 
             {/* Main Layout: Sidebar + Content */}
-            <div className="flex gap-0 overflow-hidden" style={{ height: 'calc(100vh - 160px)' }}>
+            <div className="zk-personal-vault-browser">
                 {/* â”€â”€â”€ Left Filter Sidebar â”€â”€â”€ */}
-                <div className="hidden w-64 shrink-0 lg:block border-r border-white/10 h-full overflow-y-auto custom-scrollbar">
-                    <div className="bg-background/40 backdrop-blur-3xl px-5 py-6 h-full">
-                        {/* Sidebar Search */}
-                        <div className="relative mb-7">
-                            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 text-gray-500 w-4 h-4" />
-                            <input
-                                type="text"
-                                placeholder="Search vault..."
-                                value={search}
-                                onChange={(e) => setSearch(e.target.value)}
-                                className="w-full bg-white/[0.03] border border-white/5 text-gray-300 rounded-xl pl-10 pr-4 py-2.5 text-[13px] focus:outline-none focus:border-indigo-500/50 transition-all placeholder:text-gray-600"
-                            />
-                        </div>
-
-                        {/* Sidebar Sections */}
-                        {sidebarSections.map((section) => {
-                            const isOpen = sectionOpen[section.id];
-                            const isFolderSection = section.id === 'folders';
-                            return (
-                                <div key={section.title} className="mb-7">
-                                    <button
-                                        type="button"
-                                        onClick={() => toggleSection(section.id)}
-                                        className="w-full flex items-center gap-2 mb-3 px-1 text-left"
-                                    >
-                                        <ChevronDown className={`w-3.5 h-3.5 text-gray-600 transition-transform ${isOpen ? '' : '-rotate-90'}`} />
-                                        <span className={`text-[11px] font-bold uppercase tracking-widest ${isFolderSection ? 'text-cyan-300/80' : 'text-indigo-400/80'}`}>
-                                            {section.title}
-                                        </span>
-                                    </button>
-                                    {isOpen && (
-                                        <div className="space-y-1">
-                                            {section.items.map((sItem) => {
-                                                const isActive = activeFilter === sItem.id;
-                                                const isFavoriteFilter = sItem.id === 'favorites';
-                                                const iconClassName = `w-[18px] h-[18px] shrink-0 transition-transform duration-300 group-hover/item:scale-110 ${isFavoriteFilter && isActive ? 'fill-current' : ''}`;
-                                                return (
-                                                    <button
-                                                        key={sItem.id}
-                                                        onClick={() => setActiveFilter(sItem.id)}
-                                                        className={`w-full flex items-center gap-4 px-4 py-3 rounded-xl text-[14px] transition-all duration-200 group/item ${isActive
-                                                            ? (isFolderSection
-                                                                ? 'bg-cyan-500/10 text-cyan-100 font-bold border border-cyan-400/25 shadow-[0_0_15px_rgba(34,211,238,0.15)]'
-                                                                : 'bg-indigo-500/10 text-white font-bold border border-indigo-500/20 shadow-[0_0_15px_rgba(99,102,241,0.1)]')
-                                                            : (isFolderSection
-                                                                ? 'text-slate-300 hover:bg-cyan-500/[0.06] hover:text-cyan-100 border border-transparent'
-                                                                : 'text-gray-400 hover:bg-white/[0.03] hover:text-gray-200 border border-transparent')
-                                                            }`}
-                                                    >
-                                                        <sItem.icon className={iconClassName} style={{ color: sItem.color }} />
-                                                        {sItem.label}
-                                                    </button>
-                                                );
-                                            })}
-                                        </div>
-                                    )}
+                <aside className="zk-personal-vault-filters" aria-labelledby="vault-filters-title">
+                    <h2 id="vault-filters-title" className="zk-vault-filter-heading">Browse vault</h2>
+                    <div className="zk-vault-filter-home">
+                        {renderVaultFilter({ id: 'all', label: 'My vault', icon: Layers3, tone: 'blue' })}
+                    </div>
+                    {sidebarSections.map(section => {
+                        const expanded = sectionOpen[section.id];
+                        const groupId = 'vault-filters-' + section.id;
+                        return (
+                            <div key={section.id} className="zk-vault-filter-group">
+                                <button type="button" className="zk-vault-filter-toggle" onClick={() => toggleSection(section.id)}
+                                    aria-expanded={expanded} aria-controls={groupId}>
+                                    <span>{section.title}</span>
+                                    <ChevronDown size={14} aria-hidden="true" />
+                                </button>
+                                <div id={groupId} className="zk-vault-filter-options" hidden={!expanded}>
+                                    {section.items.map(renderVaultFilter)}
                                 </div>
-                            );
-                        })}
-
-                        {/* Trash */}
-                        <div className="mt-2 pt-3 border-t border-white/5">
-                            <button
-                                onClick={() => setActiveFilter('trash')}
-                                className={`w-full flex items-center gap-3 px-3 py-2 rounded-xl text-[13px] transition-all ${activeFilter === 'trash'
-                                    ? 'bg-rose-500/15 text-rose-200 border border-rose-500/30 shadow-[0_0_14px_rgba(244,63,94,0.15)]'
-                                    : 'text-rose-300/80 hover:bg-rose-500/10 hover:text-rose-200 border border-transparent'
-                                    }`}
-                            >
-                                <Trash2 className="w-[16px] h-[16px]" />
-                                Trash
-                            </button>
-                        </div>
+                            </div>
+                        );
+                    })}
+                    <div className="zk-vault-filter-trash">
+                        {renderVaultFilter({ id: 'trash', label: 'Trash', icon: Trash2, tone: 'neutral' })}
                     </div>
-                </div>
+                </aside>
 
-                {/* â”€â”€â”€ Main Content Area â”€â”€â”€ */}
-                <div className="flex-1 min-w-0 h-full overflow-y-auto custom-scrollbar">
+                <div className="zk-vault-results">
                     {/* Mobile Search */}
-                    <div className="lg:hidden mb-4">
-                        <div className="relative">
-                            <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500 w-5 h-5" />
+                    <div className="zk-vault-toolbar">
+                        <label className="zk-personal-vault-search">
+                            <Search size={18} aria-hidden="true" />
                             <input
                                 type="text"
                                 placeholder="Search vault..."
+                                aria-label="Search vault items"
                                 value={search}
                                 onChange={(e) => setSearch(e.target.value)}
-                                className="w-full bg-[#0d1117] border border-gray-700/40 text-gray-200 rounded-xl pl-10 pr-4 py-3 focus:outline-none focus:ring-1 focus:ring-indigo-500 transition-colors"
+                                className="zk-personal-vault-search-input"
                             />
-                        </div>
+                        </label>
+                        <label className="zk-vault-mobile-filter">
+                            <span>Browse</span>
+                            <select aria-label="Filter vault items" value={activeFilter} onChange={event => setActiveFilter(event.target.value)}>
+                                <option value="all">My vault</option>
+                                {sidebarSections.map(section => (
+                                    <optgroup key={section.id} label={section.title}>
+                                        {section.items.map(filter => <option key={filter.id} value={filter.id}>{filter.label}</option>)}
+                                    </optgroup>
+                                ))}
+                                <optgroup label="Password health">
+                                    <option value="weak">Weak passwords</option>
+                                    <option value="reused">Reused passwords</option>
+                                    <option value="pwned">Breach matches</option>
+                                </optgroup>
+                                <option value="trash">Trash</option>
+                            </select>
+                        </label>
+                        <div className="zk-vault-result-count" aria-live="polite">{loading ? 'Loading…' : error && items.length === 0 ? 'Items unavailable' : `${filteredItems.length} items`}{selectedIds.length > 0 && <button type="button" onClick={() => setSelectedIds([])}>{selectedIds.length} selected · Clear</button>}</div>
                     </div>
-                    {activeFilter === 'trash' && (
-                        <div className="bg-amber-500/10 border border-amber-500/40 text-amber-200 p-4 rounded-xl mb-6 mx-2 text-[13px] flex items-center gap-3">
-                            <AlertCircle className="w-5 h-5" />
-                            Items that have been in Trash for more than 30 days will be permanently deleted.
-                        </div>
+                    {isUnlocked && (
+                        <label className="zk-vault-icon-preference">
+                            <input type="checkbox" checked={remoteWebsiteIcons} aria-describedby="vault-icon-privacy"
+                                onChange={event => writeSecurityPreferences({ remoteWebsiteIcons: event.target.checked })} />
+                            <span>Load external website icons</span>
+                            <small id="vault-icon-privacy">Shares saved website domains with Bitwarden.</small>
+                        </label>
                     )}
+                    {activeFilter === 'trash' && <VaultTrashSummary count={items.length} available={isUnlocked && !loading && !error} />}
+                    {selectedIds.length > 0 && isUnlocked && !loading && !error && <div className="zk-vault-selected-bar" role="group" aria-label="Selected item actions">
+                        <strong>{selectedIds.length} selected</strong>
+                        <button type="button" onClick={() => setSelectedIds([])}>Clear selection</button>
+                        {activeFilter !== 'trash' && <button type="button" onClick={openAddFolderModal}><Folder size={15}/>Add to folder</button>}
+                        {activeFilter === 'trash' && <button type="button" onClick={() => openConfirmDialog({title:`Restore ${selectedIds.length} selected items?`,description:'These items will be moved back to your vault.',confirmLabel:'Restore',variant:'primary',onConfirm:handleBulkRestore})}><RotateCcw size={15}/>Restore</button>}
+                        <button type="button" data-danger onClick={() => openConfirmDialog(activeFilter === 'trash'
+                            ? {title:`Permanently delete ${selectedIds.length} selected items?`,description:'This will permanently delete the selected items. This action cannot be undone.',confirmLabel:'Delete permanently',variant:'danger',onConfirm:handleBulkPermanentDelete}
+                            : {title:`Move ${selectedIds.length} selected items to Trash?`,description:'Items will be moved to Trash and automatically deleted after 30 days.',confirmLabel:'Move to Trash',variant:'danger',onConfirm:handleBulkDelete})}><Trash2 size={15}/>{activeFilter === 'trash'?'Delete permanently':'Move to Trash'}</button>
+                    </div>}
 
-                    {!loading && filteredItems.length === 0 && activeFilter === 'favorites' ? (
-                        <div className="flex flex-col items-center justify-center bg-background/40 backdrop-blur-3xl border border-white/10 shadow-glass rounded-[2rem] m-2 lg:m-0" style={{ minHeight: 'calc(100vh - 160px)' }}>
-                            <div className="w-20 h-20 rounded-full bg-amber-500/10 border border-amber-400/30 flex items-center justify-center mb-5">
-                                <Star className="w-9 h-9 text-amber-300" />
-                            </div>
-                            <h3 className="text-xl font-semibold text-gray-200">You haven&apos;t favorited any items</h3>
-                            <p className="text-gray-500 mt-2 max-w-sm text-center text-sm">
-                                Add frequently used items to Favorites for quick access.
-                            </p>
-                        </div>
-                    ) : !loading && filteredItems.length === 0 && activeFilter === 'trash' ? (
-                        <div className="flex flex-col items-center justify-center bg-background/40 backdrop-blur-3xl border border-white/10 shadow-glass rounded-[2rem] m-2 lg:m-0" style={{ minHeight: 'calc(100vh - 160px)' }}>
-                            <div className="w-20 h-20 rounded-full bg-rose-500/10 border border-rose-400/30 flex items-center justify-center mb-5">
-                                <Trash2 className="w-9 h-9 text-rose-300" />
-                            </div>
-                            <h3 className="text-xl font-semibold text-gray-200">Trash is empty</h3>
-                            <p className="text-gray-500 mt-2 max-w-sm text-center text-sm">
-                                Deleted items will appear here for 30 days before being permanently removed.
-                            </p>
-                        </div>
-                    ) : !loading && filteredItems.length === 0 && activeFilter === 'weak' ? (
-                        <div className="flex flex-col items-center justify-center bg-background/40 backdrop-blur-3xl border border-white/10 shadow-glass rounded-[2rem] m-2 lg:m-0" style={{ minHeight: 'calc(100vh - 160px)' }}>
-                            <div className="w-20 h-20 rounded-full bg-emerald-500/10 border border-emerald-400/30 flex items-center justify-center mb-5">
-                                <AlertCircle className="w-9 h-9 text-emerald-300" />
-                            </div>
-                            <h3 className="text-xl font-semibold text-gray-200">No weak passwords</h3>
-                            <p className="text-gray-500 mt-2 max-w-sm text-center text-sm">
-                                Great. No weak login passwords were detected in your vault.
-                            </p>
-                        </div>
-                    ) : !loading && filteredItems.length === 0 && activeFilter === 'reused' ? (
-                        <div className="flex flex-col items-center justify-center bg-background/40 backdrop-blur-3xl border border-white/10 shadow-glass rounded-[2rem] m-2 lg:m-0" style={{ minHeight: 'calc(100vh - 160px)' }}>
-                            <div className="w-20 h-20 rounded-full bg-emerald-500/10 border border-emerald-400/30 flex items-center justify-center mb-5">
-                                <Copy className="w-9 h-9 text-emerald-300" />
-                            </div>
-                            <h3 className="text-xl font-semibold text-gray-200">No reused passwords</h3>
-                            <p className="text-gray-500 mt-2 max-w-sm text-center text-sm">
-                                Great. No reused login passwords were detected in your vault.
-                            </p>
-                        </div>
-                    ) : !loading && filteredItems.length === 0 && activeFilter === 'pwned' ? (
-                        <div className="flex flex-col items-center justify-center bg-background/40 backdrop-blur-3xl border border-white/10 shadow-glass rounded-[2rem] m-2 lg:m-0" style={{ minHeight: 'calc(100vh - 160px)' }}>
-                            <div className="w-20 h-20 rounded-full bg-emerald-500/10 border border-emerald-400/30 flex items-center justify-center mb-5">
-                                <ShieldCheck className="w-9 h-9 text-emerald-300" />
-                            </div>
-                            <h3 className="text-xl font-semibold text-gray-200">No compromised passwords</h3>
-                            <p className="text-gray-500 mt-2 max-w-sm text-center text-sm">
-                                Great. No login passwords matched known breach datasets.
-                            </p>
-                        </div>
+                    {error && items.length === 0 ? (
+                        <WorkspaceLoadError title="Couldn’t load your vault" error={loadFailure} retrying={loading}
+                            onRetry={() => fetchItems({ trash: activeFilter === 'trash' })} />
+                    ) : loading && items.length === 0 ? (
+                        <LoadingState title="Loading your vault" description="Getting your saved items ready on this device." />
                     ) : !loading && filteredItems.length === 0 ? (
-                        <div className="flex flex-col items-center justify-center bg-background/40 backdrop-blur-3xl border border-white/10 shadow-glass rounded-[2rem] m-2 lg:m-0" style={{ minHeight: 'calc(100vh - 160px)' }}>
-                            <KeyRound className="w-16 h-16 text-gray-700 mb-5" />
-                            <h3 className="text-xl font-semibold text-gray-300">Your vault is empty</h3>
-                            <p className="text-gray-500 mt-2 mb-7 max-w-sm text-center text-sm">Store your first secure password or generate a new one to get started.</p>
-                            <button
-                                onClick={() => openNewItemForFilter(
-                                    ['trash', 'weak', 'reused', 'pwned'].includes(activeFilter)
-                                        ? 'login'
-                                        : activeFilter
-                                )}
-                                className="bg-indigo-600 hover:bg-indigo-500 text-white px-6 py-2.5 rounded-lg font-medium transition-colors text-sm"
-                            >
-                                Add First Item
-                            </button>
-                        </div>
+                        <VaultEmptyState filter={activeFilter} query={search} unlocked={isUnlocked} error={Boolean(error)}
+                            onAdd={openNewItemForFilter} onClearSearch={() => setSearch('')}
+                            onBrowse={() => { setSearch(''); setActiveFilter('all'); }} />
                     ) : (
-                        <div className="bg-background/40 backdrop-blur-3xl border border-white/10 rounded-[2rem] flex flex-col shadow-glass mx-2 lg:mx-0" style={{ minHeight: 'calc(100vh - 160px)' }}>
-                            <div className="flex items-center px-6 py-5 border-b border-white/10 text-[11px] text-slate-400 font-semibold uppercase tracking-[0.15em]">
-                                <div className="w-12 shrink-0 flex items-center justify-center">
+                        <div className="zk-vault-list" role="table" aria-label="Vault items">
+                            <div className="zk-vault-list-head" role="row">
+                                <div className="zk-vault-select-cell" role="columnheader">
                                     <input
                                         type="checkbox"
-                                        className="appearance-none w-4 h-4 rounded-md cursor-pointer border border-white/30 bg-transparent checked:bg-cyan-500/20 checked:border-cyan-400 transition-all flex items-center justify-center after:content-['âœ“'] after:text-white after:text-[10px] after:hidden checked:after:block"
+                                        className="zk-vault-select"
+                                        aria-label="Select all visible items"
                                         checked={filteredItems.length > 0 && selectedIds.length === filteredItems.length}
                                         onChange={toggleSelectAll}
                                     />
                                 </div>
-                                <div className="flex-1 pl-4">Name</div>
-                                <div className="flex-1 text-center hidden md:block">Security</div>
-                                <div className="flex-1 text-center hidden md:block">Owner</div>
-                                <div className="w-14 shrink-0 flex items-center justify-end">
+                                <div className="zk-vault-item-cell" role="columnheader">Item</div>
+                                <div className="zk-vault-type-cell" role="columnheader">Type</div>
+                                <div className="zk-vault-security-cell" role="columnheader">Password health</div>
+                                <div className="zk-vault-action-cell" role="columnheader">
                                     <button
                                         ref={headerMenuBtnRef}
+                                        aria-label="Selected item actions"
+                                        aria-expanded={headerMenuOpen}
                                         onClick={toggleHeaderMenu}
-                                        className="p-2 rounded-lg text-slate-500 hover:text-slate-300 hover:bg-white/5 transition-all"
+                                        className="p-2 rounded-lg text-muted-foreground hover:text-muted-foreground hover:bg-muted transition-all"
                                     >
                                         <MoreVertical className="w-5 h-5" />
                                     </button>
@@ -4366,12 +4200,12 @@ const Vault = () => {
                             {headerMenuOpen && createPortal(
                                 <div
                                     ref={headerMenuRef}
-                                    className="fixed w-[200px] bg-background/90 backdrop-blur-3xl border border-white/10 rounded-2xl shadow-glass py-2"
+                                    className="zk-vault-row-menu fixed w-[200px] py-2"
                                     style={{ top: headerMenuPos.top, left: headerMenuPos.left, zIndex: 9999 }}
                                 >
                                     {activeFilter !== 'trash' && (
                                         <button
-                                            className="w-full flex items-center gap-3 px-4 py-2.5 text-[13px] text-gray-300 hover:bg-gray-700/40 hover:text-white transition-colors"
+                                            className="w-full flex items-center gap-3 px-4 py-2.5 text-[13px] text-muted-foreground hover:bg-muted hover:text-foreground transition-colors"
                                             onClick={() => {
                                                 setHeaderMenuOpen(false);
                                                 openAddFolderModal();
@@ -4380,13 +4214,13 @@ const Vault = () => {
                                             <Folder className="w-4 h-4" /> Add to folder
                                         </button>
                                     )}
-                                    <div className="h-px bg-gray-700/40 my-2 mx-3" />
+                                    <div className="h-px bg-muted my-2 mx-3" />
                                     {activeFilter === 'trash' ? (
                                         <button
                                             disabled={selectedIds.length === 0}
                                             className={`w-full flex items-center gap-3 px-4 py-2.5 text-[13px] transition-colors ${selectedIds.length === 0
-                                                ? 'text-gray-500 cursor-not-allowed'
-                                                : 'text-emerald-300 hover:bg-gray-700/40 hover:text-emerald-200'
+                                                ? 'text-muted-foreground cursor-not-allowed'
+                                                : 'text-emerald-700 hover:bg-muted hover:text-emerald-700'
                                                 }`}
                                             onClick={() => {
                                                 if (selectedIds.length === 0) return;
@@ -4408,8 +4242,8 @@ const Vault = () => {
                                         <button
                                             disabled={selectedIds.length === 0}
                                             className={`w-full flex items-center gap-3 px-4 py-2.5 text-[13px] transition-colors ${selectedIds.length === 0
-                                                ? 'text-gray-500 cursor-not-allowed'
-                                                : 'text-rose-400 hover:bg-gray-700/40 hover:text-rose-300'
+                                                ? 'text-muted-foreground cursor-not-allowed'
+                                                : 'text-rose-700 hover:bg-muted hover:text-rose-700'
                                                 }`}
                                             onClick={() => {
                                                 if (selectedIds.length === 0) return;
@@ -4430,8 +4264,8 @@ const Vault = () => {
                                         <button
                                             disabled={selectedIds.length === 0}
                                             className={`w-full flex items-center gap-3 px-4 py-2.5 text-[13px] transition-colors ${selectedIds.length === 0
-                                                ? 'text-gray-500 cursor-not-allowed'
-                                                : 'text-rose-400 hover:bg-gray-700/40 hover:text-rose-300'
+                                                ? 'text-muted-foreground cursor-not-allowed'
+                                                : 'text-rose-700 hover:bg-muted hover:text-rose-700'
                                                 }`}
                                             onClick={() => {
                                                 if (selectedIds.length === 0) return;
@@ -4453,26 +4287,24 @@ const Vault = () => {
                             )}
 
                             {/* List Rows */}
-                            <React.Suspense fallback={<div className="flex-1 px-6 py-6 text-sm text-slate-400">Loading items...</div>}>
-                                <div className="flex-1">
-                                    {filteredItems.map((item, index) => (
+                            <React.Suspense fallback={<div className="flex-1 px-6 py-6 text-sm text-muted-foreground">Loading items...</div>}>
+                                <div role="rowgroup">
+                                    {filteredItems.map(item => (
                                         <VaultRow
                                             key={item.id}
                                             item={item}
+                                            allowRemoteIcons={remoteWebsiteIcons}
                                             securityStatus={securityStatusById[item.id] || 'na'}
                                             isSelected={selectedIds.includes(item.id)}
                                             onToggleSelection={() => toggleSelectItem(item.id)}
-                                            isLast={index === filteredItems.length - 1}
-                                            showPassword={showPasswordMap[item.id]}
-                                            onTogglePassword={() => { void togglePasswordVisibility(item.id); }}
                                             onCopyUsername={() => copyToClipboard(item.username, `user_${item.id}`)}
                                             onCopyPassword={() => copyToClipboard(item.password, `pass_${item.id}`)}
                                             onCopyValue={(value, id) => copyToClipboard(value, id)}
-                                            copiedUser={copiedMap[`user_${item.id}`]}
-                                            copiedPass={copiedMap[`pass_${item.id}`]}
                                             onEdit={() => editItem(item)}
+                                            onView={() => setDetailItemId(item.id)}
                                             onDelete={() => handleDelete(item.id)}
                                             onToggleFavorite={() => handleToggleFavorite(item)}
+                                            favoritePending={pendingFavorites.has(item.id)}
                                             onShowAttachments={() => handleShowAttachments(item)}
                                             onClone={() => handleClone(item)}
                                             onRotateItemKey={() => handleRotateItemKey(item)}
@@ -4496,10 +4328,6 @@ const Vault = () => {
                                 </div>
                             </React.Suspense>
 
-                            {/* Item count footer */}
-                            <div className="px-6 py-3 border-t border-white/10 text-[12px] text-slate-400 font-medium mt-auto">
-                                {filteredItems.length} item{filteredItems.length !== 1 ? 's' : ''}
-                            </div>
                         </div>
                     )
                     }

@@ -204,12 +204,12 @@ function buildAdminSiemSequenceEnvelope(input = {}) {
 function verifyAdminSiemSequenceEnvelope(input = {}) {
     const config = input.config || resolveAdminSiemSigningConfig();
     const envelope = toObjectOrEmpty(input.envelope);
-    const mode = normalizeSigningMode(envelope.mode || config.mode);
+    const mode = normalizeSigningMode(config.mode);
     const sequence = clampInt(envelope.sequence, 1, 2147483647, 1);
     const previousEventDigest = sanitizeText(envelope.previousEventDigest, 400);
     const payloadDigest = sanitizeText(envelope.payloadDigest, 400);
     const eventDigest = sanitizeText(envelope.eventDigest, 400);
-    const signatureApplied = Boolean(envelope.signatureApplied);
+    const signatureApplied = envelope.signatureApplied === true;
     const signatureAlgorithm = sanitizeText(envelope.signatureAlgorithm, 60).toLowerCase();
     const signatureKeyId = normalizeSigningKeyId(envelope.signatureKeyId || config.keyId);
     const signature = sanitizeText(envelope.signature, 4096).toLowerCase();
@@ -227,12 +227,13 @@ function verifyAdminSiemSequenceEnvelope(input = {}) {
     const computedPayloadDigest = sha256Base64Url(canonicalPayload);
     const computedEventDigest = sha256Base64Url(`${previousEventDigest || 'genesis'}:${computedPayloadDigest}`);
 
-    const verifySecrets = Array.isArray(input.verifySecrets)
-        ? input.verifySecrets.map((entry) => normalizeSigningSecret(entry)).filter(Boolean)
-        : config.verifySecrets;
+    const configuredSecrets = Array.isArray(input.verifySecrets) ? input.verifySecrets : config.verifySecrets;
+    const verifySecrets = Array.isArray(configuredSecrets)
+        ? configuredSecrets.map((entry) => normalizeSigningSecret(entry)).filter(Boolean)
+        : [];
 
     let signatureValid = false;
-    if (signatureApplied && signatureAlgorithm === ADMIN_SIEM_SIGNING_ALGORITHM && signature && verifySecrets.length > 0) {
+    if (signatureApplied && signatureAlgorithm === ADMIN_SIEM_SIGNING_ALGORITHM && /^[a-f0-9]{64}$/.test(signature)) {
         for (const secret of verifySecrets) {
             const expected = hmacSha256Hex(secret, canonicalPayload);
             if (safeCompareStrings(signature, expected)) {
@@ -245,14 +246,13 @@ function verifyAdminSiemSequenceEnvelope(input = {}) {
     const payloadDigestValid = safeCompareStrings(payloadDigest, computedPayloadDigest);
     const eventDigestValid = safeCompareStrings(eventDigest, computedEventDigest);
     const signatureExpected = mode === 'enforce' || signatureApplied;
-    const valid = signatureExpected
-        ? signatureValid && payloadDigestValid && eventDigestValid
-        : payloadDigestValid && eventDigestValid;
+    const valid = payloadDigestValid && eventDigestValid && (signatureExpected ? signatureValid : !signature);
 
     const reasons = [];
     if (!payloadDigestValid) reasons.push('payload_digest_mismatch');
     if (!eventDigestValid) reasons.push('event_digest_mismatch');
     if (signatureExpected && !signatureApplied) reasons.push('signature_missing');
+    if (!signatureApplied && signature) reasons.push('unexpected_signature');
     if (signatureApplied && signatureAlgorithm !== ADMIN_SIEM_SIGNING_ALGORITHM) reasons.push('unsupported_algorithm');
     if (signatureApplied && !signature) reasons.push('signature_missing');
     if (signatureApplied && !signatureValid) reasons.push('signature_mismatch');

@@ -1,0 +1,14 @@
+.zk-portal-art { position: relative; isolation: isolate; width: 100%; height: 320px; max-width: 480px; margin-inline: auto; }
+.zk-portal-arch { position: absolute; border-radius: 150px 150px 0 0; }
+.zk-portal-arch-outer { width: 244px; height: 284px; left: calc(50% - 122px); bottom: 12px; border: 24px solid var(--color-readable-blue-dark); border-bottom: 0; }
+.zk-portal-arch-inner { width: 180px; height: 248px; left: calc(50% - 90px); bottom: 12px; border: 16px solid var(--color-secure-blue); border-bottom: 0; }
+.zk-portal-disc { position: absolute; width: 52px; height: 52px; left: 2%; top: 38px; border-radius: 50%; background: var(--color-gradient-teal); }
+.zk-portal-square { position: absolute; width: 48px; height: 48px; right: 1%; bottom: 56px; border-radius: 8px; background: var(--color-gradient-warm); transform: rotate(18deg); }
+.zk-portal-sheet { position: absolute; top: 108px; left: 50%; width: min(300px, 86%); transform: translateX(-50%) rotate(-4deg); padding: 20px 24px; border: 1px solid #cad4e7; border-radius: 12px; color: var(--color-iron-ore-800); background: var(--color-pure-white); animation: zk-portal-enter .8s .1s ease both; }
+.zk-portal-sheet p { margin: 0 0 16px; color: var(--color-intrepid-blue); font: 400 14px/1.5 var(--font-brand); }
+.zk-portal-sheet > div { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid #e7e7e9; font: 300 14px/1.5 var(--font-brand); }
+.zk-portal-sheet svg { color: var(--color-secure-blue); }
+.zk-portal-sheet i { width: 24px; height: 4px; margin-left: auto; background: #d6e5fb; border-radius: 2px; }
+.zk-portal-baseline { position: absolute; inset: auto 0 12px; height: 1px; background: #85beff66; z-index: -1; }
+@keyframes zk-portal-enter { from { opacity: 0; translate: 0 20px; } to { opacity: 1; translate: 0 0; } }
+@media (prefers-reduced-motion: reduce) { .zk-portal-art * { animation: none !important; } }

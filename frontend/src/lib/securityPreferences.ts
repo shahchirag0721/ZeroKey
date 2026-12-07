@@ -9,6 +9,7 @@ export type SecurityPreferences = {
   pinUnlock: boolean;
   clipboardClear: boolean;
   clipboardClearSeconds: 10 | 30 | 60;
+  remoteWebsiteIcons: boolean;
 };
 
 export type SyncedSecurityPreferences = Pick<
@@ -20,7 +21,7 @@ const STORAGE_KEY = 'zerokey_security_preferences';
 const PREF_UPDATED_EVENT = 'zerokey-security-preferences-updated';
 
 const DEFAULT_SECURITY_PREFERENCES: SecurityPreferences = {
-  darkMode: true,
+  darkMode: false,
   autoLock: true,
   autoLockMinutes: 15,
   sessionExpiryEnabled: true,
@@ -28,6 +29,7 @@ const DEFAULT_SECURITY_PREFERENCES: SecurityPreferences = {
   pinUnlock: false,
   clipboardClear: true,
   clipboardClearSeconds: 30,
+  remoteWebsiteIcons: false,
 };
 
 function clampClipboardClearSeconds(value: unknown): 10 | 30 | 60 {
@@ -61,8 +63,8 @@ function parseStoredPreferences(raw: string | null): SecurityPreferences {
       ? Boolean(parsed.pinUnlock)
       : DEFAULT_SECURITY_PREFERENCES.pinUnlock;
     return {
-      // Dark-only mode.
-      darkMode: true,
+      // Light-only interface; preserve all other security preferences.
+      darkMode: false,
       autoLock: parsed.autoLock !== undefined
         ? Boolean(parsed.autoLock)
         : DEFAULT_SECURITY_PREFERENCES.autoLock,
@@ -76,6 +78,7 @@ function parseStoredPreferences(raw: string | null): SecurityPreferences {
         ? Boolean(parsed.clipboardClear)
         : DEFAULT_SECURITY_PREFERENCES.clipboardClear,
       clipboardClearSeconds: clampClipboardClearSeconds(parsed.clipboardClearSeconds),
+      remoteWebsiteIcons: parsed.remoteWebsiteIcons === true,
     };
   } catch {
     return { ...DEFAULT_SECURITY_PREFERENCES };
@@ -96,44 +99,17 @@ export function writeSecurityPreferences(
   next: Partial<SecurityPreferences> | SecurityPreferences,
 ): SecurityPreferences {
   const allowWebQuickUnlock = isWebQuickUnlockAllowed();
-  if (!isBrowser()) {
-    const merged: SecurityPreferences = {
-      ...DEFAULT_SECURITY_PREFERENCES,
-      ...next,
-      autoLockMinutes: clampAutoLockMinutes(
-        (next as Partial<SecurityPreferences>)?.autoLockMinutes,
-      ),
-      sessionExpiryMinutes: clampSessionExpiryMinutes(
-        (next as Partial<SecurityPreferences>)?.sessionExpiryMinutes,
-      ),
-      clipboardClearSeconds: clampClipboardClearSeconds(
-        (next as Partial<SecurityPreferences>)?.clipboardClearSeconds,
-      ),
-    };
-    merged.darkMode = true;
-    if (!allowWebQuickUnlock) {
-      merged.pinUnlock = false;
-    }
-    return merged;
-  }
-
+  const requested = { ...readSecurityPreferences(), ...next };
   const merged: SecurityPreferences = {
-    ...readSecurityPreferences(),
-    ...next,
-    autoLockMinutes: clampAutoLockMinutes(
-      (next as Partial<SecurityPreferences>)?.autoLockMinutes,
-    ),
-    sessionExpiryMinutes: clampSessionExpiryMinutes(
-      (next as Partial<SecurityPreferences>)?.sessionExpiryMinutes,
-    ),
-    clipboardClearSeconds: clampClipboardClearSeconds(
-      (next as Partial<SecurityPreferences>)?.clipboardClearSeconds,
-    ),
+    ...requested,
+    darkMode: false,
+    pinUnlock: allowWebQuickUnlock && requested.pinUnlock,
+    autoLockMinutes: clampAutoLockMinutes(requested.autoLockMinutes),
+    sessionExpiryMinutes: clampSessionExpiryMinutes(requested.sessionExpiryMinutes),
+    clipboardClearSeconds: clampClipboardClearSeconds(requested.clipboardClearSeconds),
+    remoteWebsiteIcons: requested.remoteWebsiteIcons === true,
   };
-  merged.darkMode = true;
-  if (!allowWebQuickUnlock) {
-    merged.pinUnlock = false;
-  }
+  if (!isBrowser()) return merged;
 
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(merged));
@@ -158,7 +134,7 @@ export function toSyncedSecurityPreferences(
     ...prefs,
   };
   return {
-    darkMode: true,
+    darkMode: false,
     autoLock: Boolean(safe.autoLock),
     autoLockMinutes: clampAutoLockMinutes(safe.autoLockMinutes),
     sessionExpiryEnabled: Boolean(safe.sessionExpiryEnabled),

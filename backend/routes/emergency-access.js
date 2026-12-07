@@ -1,17 +1,22 @@
+const { logFailure } = require('../lib/secretSecurity');
 const express = require('express');
 const prisma = require('../prisma/client');
 const auth = require('../middleware/auth');
 const { requireStepUp } = require('../middleware/stepUp');
+const { accountEmailLookups } = require('../lib/accountIdentity');
 const {
     normalizeEmail,
     hashEmailLookup,
     getEmailLookupHashCandidates,
     encryptEmail,
     decryptEmail,
+    inspectStoredEmail,
     isBase64,
+    getClientIp,
 } = require('../lib/security');
-const { logActivityEvent } = require('../lib/activityLogger');
+const { logActivityEvent, emitOutOfBandSecurityAlert } = require('../lib/activityLogger');
 const { createUserNotification } = require('../lib/notifications');
+const { AttemptLimiter, buildAttemptKey, toPositiveInt } = require('../lib/attemptLimiter');
 
 const router = express.Router();
 
@@ -23,6 +28,26 @@ const REQUEST_VALIDITY_DAYS = 30;
 const MAX_NOTE_LENGTH = 500;
 const MIN_PACKAGE_VERSION = 1;
 const MAX_PACKAGE_VERSION = 10;
+const EMERGENCY_REQUEST_MAX_ATTEMPTS = toPositiveInt(process.env.EMERGENCY_REQUEST_MAX_ATTEMPTS, 10);
+const EMERGENCY_REQUEST_BLOCK_WINDOW_MS = toPositiveInt(process.env.EMERGENCY_REQUEST_BLOCK_WINDOW_MS, 10 * 60 * 1000);
+const emergencyRequestLimiter = new AttemptLimiter({
+    maxAttempts: EMERGENCY_REQUEST_MAX_ATTEMPTS,
+    blockWindowMs: EMERGENCY_REQUEST_BLOCK_WINDOW_MS,
+    forgetAfterMs: 4 * EMERGENCY_REQUEST_BLOCK_WINDOW_MS,
+});
+
+function buildEmergencyRequestAttemptKey(req, userId) {
+    return buildAttemptKey('emergency_access_request', userId, getClientIp(req));
+}
+
+function sendRateLimited(res, retryAfterMs) {
+    const retryAfterSeconds = Math.max(1, Math.ceil(retryAfterMs / 1000));
+    res.setHeader('Retry-After', String(retryAfterSeconds));
+    return res.status(429).json({
+        error: `Too many emergency access requests. Try again in ${retryAfterSeconds} seconds.`,
+        retryAfterSeconds,
+    });
+}
 
 function clampWaitHours(value) {
     const parsed = Number.parseInt(String(value ?? ''), 10);
@@ -213,6 +238,30 @@ async function getCurrentUser(userId) {
     });
 }
 
+async function verifiedEmergencyEmailLookups(client, user) {
+    const lookups = accountEmailLookups(user);
+    if (!lookups.length) return [];
+    const owners = await client.user.count({ where: { emailLookupHash: { in: lookups } } });
+    return owners === 1 ? lookups : [];
+}
+
+function sameEmergencyEmail(user, request) {
+    const email = inspectStoredEmail(user.emailEncrypted, { allowLegacyPlaintext: true })?.email;
+    return Boolean(email && email === inspectStoredEmail(request.granteeEmailEncrypted, { allowLegacyPlaintext: true })?.email);
+}
+
+async function emergencyGranteeScope(client, user, requestId) {
+    const scopes = [{ granteeUserId: user.id }];
+    const lookups = await verifiedEmergencyEmailLookups(client, user);
+    if (!lookups.length) return scopes;
+    const candidate = await client.emergencyAccessRequest.findFirst({
+        where: { id: requestId, ownerUserId: { not: user.id }, granteeUserId: null, granteeEmailLookupHash: { in: lookups } },
+        select: { granteeEmailEncrypted: true, granteeEmailLookupHash: true },
+    });
+    if (candidate && sameEmergencyEmail(user, candidate)) scopes.push({ granteeUserId: null, ...candidate });
+    return scopes;
+}
+
 function summarizeRequests(outgoing, incoming) {
     const stats = {
         outgoingPending: 0,
@@ -263,15 +312,7 @@ router.get('/', auth, async (req, res) => {
             return res.status(404).json({ error: 'User not found.' });
         }
 
-        await prisma.emergencyAccessRequest.updateMany({
-            where: {
-                granteeUserId: null,
-                granteeEmailLookupHash: currentUser.emailLookupHash,
-            },
-            data: {
-                granteeUserId: userId,
-            },
-        });
+        const lookups = await verifiedEmergencyEmailLookups(prisma, currentUser);
 
         const [outgoingRows, incomingRows] = await Promise.all([
             prisma.emergencyAccessRequest.findMany({
@@ -286,7 +327,7 @@ router.get('/', auth, async (req, res) => {
                         { granteeUserId: userId },
                         {
                             granteeUserId: null,
-                            granteeEmailLookupHash: currentUser.emailLookupHash,
+                            granteeEmailLookupHash: { in: lookups },
                         },
                     ],
                 },
@@ -306,7 +347,8 @@ router.get('/', auth, async (req, res) => {
 
         const now = Date.now();
         const outgoing = outgoingRows.map((row) => serializeOutgoing(row, now));
-        const incoming = incomingRows.map((row) => serializeIncoming(row, now));
+        const incoming = incomingRows.filter(row => row.granteeUserId === userId || sameEmergencyEmail(currentUser, row))
+            .map(row => serializeIncoming(row, now));
 
         return res.json({
             outgoing,
@@ -315,7 +357,7 @@ router.get('/', auth, async (req, res) => {
             serverTime: new Date(now).toISOString(),
         });
     } catch (error) {
-        console.error(`[emergency-access] list failed: ${error.message}`);
+        logFailure('[emergency-access] list failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -323,6 +365,12 @@ router.get('/', auth, async (req, res) => {
 router.post('/request', auth, async (req, res) => {
     try {
         const userId = req.user.user.id;
+        const attemptKey = buildEmergencyRequestAttemptKey(req, userId);
+        const rateState = emergencyRequestLimiter.check(attemptKey);
+        if (rateState.blocked) {
+            return sendRateLimited(res, rateState.retryAfterMs);
+        }
+
         const currentUser = await getCurrentUser(userId);
         if (!currentUser) {
             return res.status(404).json({ error: 'User not found.' });
@@ -368,6 +416,7 @@ router.post('/request', auth, async (req, res) => {
         ]);
 
         if (existingRequest) {
+            emergencyRequestLimiter.fail(attemptKey);
             return res.status(409).json({ error: 'An active emergency access request already exists for this email.' });
         }
 
@@ -391,6 +440,8 @@ router.post('/request', auth, async (req, res) => {
                 expiresAt,
             },
         });
+
+        emergencyRequestLimiter.success(attemptKey);
 
         await logActivityEvent({
             userId,
@@ -450,7 +501,7 @@ router.post('/request', auth, async (req, res) => {
             request: serializeOutgoing(saved),
         });
     } catch (error) {
-        console.error(`[emergency-access] create failed: ${error.message}`);
+        logFailure('[emergency-access] create failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -484,7 +535,7 @@ router.post('/:id/package', auth, requireStepUp('emergency_approve'), async (req
         }
 
         const updated = await prisma.emergencyAccessRequest.update({
-            where: { id: requestId },
+            where: { id: requestId, ownerUserId: userId, updatedAt: existing.updatedAt },
             data: {
                 packageVersion: packageInput.data.packageVersion,
                 emergencyPackageCiphertext: packageInput.data.emergencyPackageCiphertext,
@@ -492,6 +543,13 @@ router.post('/:id/package', auth, requireStepUp('emergency_approve'), async (req
                 ownerEphemeralPublicKey: packageInput.data.ownerEphemeralPublicKey,
                 granteePublicKey: packageInput.data.granteePublicKey,
                 emergencyPackagePreparedAt: packageInput.data.emergencyPackagePreparedAt || new Date(),
+                ...(existing.packageVersion !== packageInput.data.packageVersion
+                    || existing.emergencyPackageCiphertext !== packageInput.data.emergencyPackageCiphertext
+                    || existing.emergencyPackageNonce !== packageInput.data.emergencyPackageNonce
+                    || existing.ownerEphemeralPublicKey !== packageInput.data.ownerEphemeralPublicKey
+                    || existing.granteePublicKey !== packageInput.data.granteePublicKey
+                    ? { emergencyPackageReleasedAt: null }
+                    : {}),
             },
         });
 
@@ -513,7 +571,10 @@ router.post('/:id/package', auth, requireStepUp('emergency_approve'), async (req
             request: serializeOutgoing(updated),
         });
     } catch (error) {
-        console.error(`[emergency-access] package update failed: ${error.message}`);
+        if (error?.code === 'P2025') {
+            return res.status(409).json({ error: 'Emergency request changed. Refresh and retry.' });
+        }
+        logFailure('[emergency-access] package update failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -526,35 +587,78 @@ router.get('/:id/package', auth, requireStepUp('emergency_approve'), async (req,
             return res.status(400).json({ error: 'Invalid request id.' });
         }
 
-        const request = await prisma.emergencyAccessRequest.findUnique({
-            where: { id: requestId },
-        });
-        if (!request) {
-            return res.status(404).json({ error: 'Emergency request not found.' });
-        }
+        const release = await prisma.$transaction(async (tx) => {
+            const request = await tx.emergencyAccessRequest.findUnique({ where: { id: requestId } });
+            const isOwner = request?.ownerUserId === userId;
+            let isGrantee = request?.granteeUserId === userId;
+            if (!isOwner && request?.granteeUserId === null) {
+                const account = await tx.user.findUnique({ where: { id: userId }, select: { id: true, emailLookupHash: true, emailEncrypted: true } });
+                if (account) {
+                    const lookups = await verifiedEmergencyEmailLookups(tx, account);
+                    isGrantee = lookups.includes(request.granteeEmailLookupHash) && sameEmergencyEmail(account, request);
+                }
+            }
+            if (!isOwner && !isGrantee) return { status: 404, error: 'Emergency request not found.' };
+            if (!hasEmergencyPackage(request)) return { status: 404, error: 'Emergency package not prepared yet.' };
+            if (isOwner) return { request, isOwner };
 
-        const isOwner = request.ownerUserId === userId;
-        const isGrantee = request.granteeUserId === userId;
-        if (!isOwner && !isGrantee) {
-            return res.status(404).json({ error: 'Emergency request not found.' });
-        }
+            const now = new Date();
+            if (!canFetchEmergencyPackageNow(request, now.getTime())) {
+                return { status: 409, error: 'Emergency package is locked until approval and wait window completion.' };
+            }
+            if (request.emergencyPackageReleasedAt) return { request, isOwner };
 
-        if (!hasEmergencyPackage(request)) {
-            return res.status(404).json({ error: 'Emergency package not prepared yet.' });
-        }
-
-        if (isGrantee && !canFetchEmergencyPackageNow(request)) {
-            return res.status(409).json({ error: 'Emergency package is locked until approval and wait window completion.' });
-        }
-
-        if (isGrantee) {
-            await prisma.emergencyAccessRequest.update({
-                where: { id: request.id },
-                data: {
-                    emergencyPackageReleasedAt: new Date(),
+            const recorded = await tx.emergencyAccessRequest.updateMany({
+                where: {
+                    id: requestId, granteeUserId: request.granteeUserId, granteeEmailEncrypted: request.granteeEmailEncrypted,
+                    granteeEmailLookupHash: request.granteeEmailLookupHash, updatedAt: request.updatedAt,
+                    emergencyPackageReleasedAt: null,
                 },
-            }).catch(() => null);
-        }
+                data: { granteeUserId: userId, emergencyPackageReleasedAt: now },
+            });
+            if (!recorded.count) return { status: 409, error: 'Emergency request changed. Refresh and retry.' };
+
+            const metadata = { packageVersion: request.packageVersion };
+            await tx.activityEvent.create({
+                data: {
+                    userId: request.ownerUserId,
+                    category: 'security',
+                    action: 'emergency_package_released',
+                    status: 'critical',
+                    targetType: 'emergency_access',
+                    targetId: requestId,
+                    targetLabel: 'Emergency access package',
+                    metadataJson: JSON.stringify(metadata),
+                },
+            });
+            const notification = await createUserNotification({
+                prismaClient: tx,
+                userId: request.ownerUserId,
+                category: 'emergency',
+                type: 'emergency_package_released',
+                title: 'Emergency access package released',
+                message: 'Your trusted contact retrieved the encrypted emergency access package.',
+                severity: 'critical',
+                entityType: 'emergency_access',
+                entityId: requestId,
+                payload: { route: '/dashboard/emergency-access', requestId },
+                force: true,
+            });
+            if (!notification) throw new Error('Could not record the emergency release notification.');
+            return {
+                request: { ...request, emergencyPackageReleasedAt: now },
+                isOwner,
+                alert: { category: 'security', action: 'emergency_package_released', status: 'critical',
+                    userId: request.ownerUserId, targetType: 'emergency_access', targetId: requestId, metadata },
+            };
+        });
+        if (release.error) return res.status(release.status).json({ error: release.error });
+        const { request, isOwner, alert } = release;
+        if (alert) void emitOutOfBandSecurityAlert({
+            source: 'zerokey_activity',
+            occurredAt: request.emergencyPackageReleasedAt.toISOString(),
+            ...alert,
+        });
 
         await logActivityEvent({
             userId,
@@ -584,7 +688,7 @@ router.get('/:id/package', auth, requireStepUp('emergency_approve'), async (req,
             },
         });
     } catch (error) {
-        console.error(`[emergency-access] package fetch failed: ${error.message}`);
+        logFailure('[emergency-access] package fetch failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -603,20 +707,16 @@ router.post('/:id/approve', auth, requireStepUp('emergency_approve'), async (req
         }
 
         const now = new Date();
+        const granteeScope = await emergencyGranteeScope(prisma, currentUser, requestId);
         const updatedBatch = await prisma.emergencyAccessRequest.updateMany({
             where: {
                 id: requestId,
+                ownerUserId: { not: userId },
                 status: 'pending',
                 revokedAt: null,
                 declinedAt: null,
                 expiresAt: { gt: now },
-                OR: [
-                    { granteeUserId: userId },
-                    {
-                        granteeUserId: null,
-                        granteeEmailLookupHash: currentUser.emailLookupHash,
-                    },
-                ],
+                OR: granteeScope,
             },
             data: {
                 status: 'approved',
@@ -627,8 +727,8 @@ router.post('/:id/approve', auth, requireStepUp('emergency_approve'), async (req
         });
 
         if (updatedBatch.count === 0) {
-            const existing = await prisma.emergencyAccessRequest.findUnique({
-                where: { id: requestId },
+            const existing = await prisma.emergencyAccessRequest.findFirst({
+                where: { id: requestId, ownerUserId: { not: userId }, OR: granteeScope },
                 select: { id: true, status: true, expiresAt: true, revokedAt: true },
             });
             if (!existing) {
@@ -700,7 +800,7 @@ router.post('/:id/approve', auth, requireStepUp('emergency_approve'), async (req
             request: serializeIncoming(updated),
         });
     } catch (error) {
-        console.error(`[emergency-access] approve failed: ${error.message}`);
+        logFailure('[emergency-access] approve failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -719,20 +819,16 @@ router.post('/:id/decline', auth, async (req, res) => {
         }
 
         const now = new Date();
+        const granteeScope = await emergencyGranteeScope(prisma, currentUser, requestId);
         const updatedBatch = await prisma.emergencyAccessRequest.updateMany({
             where: {
                 id: requestId,
+                ownerUserId: { not: userId },
                 status: 'pending',
                 revokedAt: null,
                 declinedAt: null,
                 expiresAt: { gt: now },
-                OR: [
-                    { granteeUserId: userId },
-                    {
-                        granteeUserId: null,
-                        granteeEmailLookupHash: currentUser.emailLookupHash,
-                    },
-                ],
+                OR: granteeScope,
             },
             data: {
                 status: 'declined',
@@ -743,8 +839,8 @@ router.post('/:id/decline', auth, async (req, res) => {
         });
 
         if (updatedBatch.count === 0) {
-            const existing = await prisma.emergencyAccessRequest.findUnique({
-                where: { id: requestId },
+            const existing = await prisma.emergencyAccessRequest.findFirst({
+                where: { id: requestId, ownerUserId: { not: userId }, OR: granteeScope },
                 select: { id: true },
             });
             if (!existing) {
@@ -815,7 +911,7 @@ router.post('/:id/decline', auth, async (req, res) => {
             request: serializeIncoming(updated),
         });
     } catch (error) {
-        console.error(`[emergency-access] decline failed: ${error.message}`);
+        logFailure('[emergency-access] decline failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -921,7 +1017,7 @@ router.post('/:id/revoke', auth, async (req, res) => {
             request: serializeOutgoing(updated),
         });
     } catch (error) {
-        console.error(`[emergency-access] revoke failed: ${error.message}`);
+        logFailure('[emergency-access] revoke failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });

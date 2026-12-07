@@ -38,6 +38,7 @@ export type QuickUnlockPayloadV2 = {
   wrappedRootKeyByQuick: string;
   boundDeviceId: string;
   sessionBinding: string;
+  rootGeneration?: number;
   createdAt: number;
 };
 
@@ -183,6 +184,7 @@ function isValidQuickUnlockPayload(value: unknown): value is QuickUnlockPayload 
     payload.boundDeviceId.trim().length > 0 &&
     typeof payload.sessionBinding === 'string' &&
     payload.sessionBinding.trim().length > 0 &&
+    (payload.rootGeneration === undefined || (Number.isSafeInteger(payload.rootGeneration) && Number(payload.rootGeneration) > 0)) &&
     Number.isFinite(createdAt)
   );
 }
@@ -278,7 +280,8 @@ async function importAesKey(rawBytes: Uint8Array, usage: KeyUsage[]): Promise<Cr
 
 export async function createQuickUnlockPayload(
   pin: string,
-  vaultKeyRaw: Uint8Array
+  vaultKeyRaw: Uint8Array,
+  rootGeneration?: number,
 ): Promise<QuickUnlockPayload> {
   const safePin = normalizeQuickUnlockPin(pin);
   if (!isValidQuickUnlockPin(safePin)) {
@@ -303,7 +306,10 @@ export async function createQuickUnlockPayload(
     toArrayBuffer(quickUnlockWrapKeyBytes)
   );
   const wrappedRootKeyByQuick = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv: toArrayBuffer(rootWrapNonce) },
+    {
+      name: 'AES-GCM', iv: toArrayBuffer(rootWrapNonce),
+      ...quickUnlockRootBinding(rootGeneration),
+    },
     quickUnlockWrapKey,
     toArrayBuffer(vaultKeyRaw)
   );
@@ -319,8 +325,14 @@ export async function createQuickUnlockPayload(
     wrappedRootKeyByQuick: toBase64(new Uint8Array(wrappedRootKeyByQuick)),
     boundDeviceId,
     sessionBinding,
+    ...(rootGeneration === undefined ? {} : { rootGeneration }),
     createdAt: Date.now(),
   };
+}
+
+function quickUnlockRootBinding(rootGeneration?: number): Pick<AesGcmParams, 'additionalData'> {
+  if (rootGeneration === undefined) return {};
+  return { additionalData: new TextEncoder().encode(`zerokey:quick-unlock-root:v2:${rootGeneration}`) };
 }
 
 export async function unwrapVaultKeyBytesWithQuickPin(
@@ -369,7 +381,10 @@ export async function unwrapVaultKeyBytesWithQuickPin(
   const quickKeyBytes = new Uint8Array(quickKeyRaw);
   const quickKey = await importAesKey(quickKeyBytes, ['decrypt']);
   const rootKeyRaw = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv: toArrayBuffer(fromBase64(payload.rootWrapNonce)) },
+    {
+      name: 'AES-GCM', iv: toArrayBuffer(fromBase64(payload.rootWrapNonce)),
+      ...quickUnlockRootBinding(payload.rootGeneration),
+    },
     quickKey,
     toArrayBuffer(fromBase64(payload.wrappedRootKeyByQuick))
   );

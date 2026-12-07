@@ -13,7 +13,7 @@ const TARGETS = [
   },
   {
     type: 'vercel',
-    path: path.join(ROOT, 'deploy', 'security-headers', 'vercel', 'vercel.json'),
+    path: path.join(ROOT, 'vercel.json'),
   },
   {
     type: 'cloudflare',
@@ -137,15 +137,28 @@ function assertCsp(csp, filePath, failures) {
     "base-uri 'none'",
     "object-src 'none'",
     "frame-ancestors 'none'",
-    "script-src 'self'",
-    "connect-src",
-    "trusted-types zerokey default",
     "require-trusted-types-for 'script'",
   ];
   for (const token of requiredTokens) {
     if (!csp.includes(token)) {
       failures.push(`${filePath}: CSP missing required token "${token}".`);
     }
+  }
+
+  const directives = csp.split(';').map((directive) => directive.trim().replace(/\s+/g, ' '));
+  const scriptPolicies = directives.filter((directive) => /^script-src(?: |$)/.test(directive));
+  if (scriptPolicies.length !== 1 || scriptPolicies[0] !== "script-src 'self'") {
+    failures.push(`${filePath}: document CSP must allow only same-origin scripts.`);
+  }
+  const trustedTypes = directives.filter((directive) => /^trusted-types(?: |$)/.test(directive));
+  const allowedPolicies = trustedTypes[0]?.split(' ').slice(1) ?? [];
+  if (trustedTypes.length !== 1 || !allowedPolicies.includes('default') || !allowedPolicies.includes('dompurify')
+      || allowedPolicies.some((name) => !['default', 'dompurify', 'zerokey'].includes(name))) {
+    failures.push(`${filePath}: Trusted Types must allow only the frontend, sanitizer and retained policy names.`);
+  }
+  const connectionPolicies = directives.filter((directive) => /^connect-src(?: |$)/.test(directive));
+  if (connectionPolicies.length !== 1 || connectionPolicies[0] !== "connect-src 'self'") {
+    failures.push(`${filePath}: default CSP must allow connections only to the frontend origin.`);
   }
 
   const forbiddenTokens = ["'unsafe-inline'", "'unsafe-eval'"];

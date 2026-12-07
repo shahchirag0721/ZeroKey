@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
-const path = require('node:path');
-
-require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+if (process.env.NODE_ENV !== 'test' || !process.env.DATABASE_URL) {
+    throw new Error('Set NODE_ENV=test and DATABASE_URL to a disposable database before running the log redaction check.');
+}
 
 const prisma = require('../prisma/client');
 const { logActivityEvent } = require('../lib/activityLogger');

@@ -1,5 +1,6 @@
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
 import { useMemo, useState, type Dispatch, type SetStateAction } from 'react';
-import { AlertTriangle, CheckCircle2, RefreshCw, ShieldCheck } from 'lucide-react';
+import { AlertTriangle, CheckCircle2, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -73,39 +74,39 @@ export function AdminConsoleApprovalsPanel({
 
   return (
     <section className="space-y-4">
-      <div className="rounded-2xl border border-indigo-500/25 bg-gradient-to-br from-indigo-500/10 via-cyan-500/10 to-slate-950/70 p-5 shadow-glass">
+      <div className="rounded-2xl border border-indigo-500/25 bg-gradient-to-br from-indigo-500/10 via-cyan-500/10 to-card p-5 shadow-glass">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="max-w-2xl">
-            <div className="inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-indigo-100">
+            <div className="inline-flex items-center gap-2 rounded-full border border-indigo-400/30 bg-indigo-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-indigo-700">
               <ShieldCheck className="h-3.5 w-3.5" />
               Approvals & Exceptions
             </div>
-            <p className="mt-3 text-2xl font-bold text-white">High-Risk Access Decision Pipeline</p>
-            <p className="mt-1 text-sm text-slate-200">
+            <p className="mt-3 text-2xl font-bold text-foreground">High-Risk Access Decision Pipeline</p>
+            <p className="mt-1 text-sm text-foreground">
               Queue - decision - exception handling - audit trail. Admin control-plane se risk approvals manage karo.
             </p>
-            <p className="mt-3 inline-flex items-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-100">
+            <p className="mt-3 inline-flex items-center rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-700">
               {decisionModeText}
             </p>
           </div>
-          <div className="w-full max-w-sm rounded-xl border border-white/15 bg-black/25 p-3">
-            <p className="text-xs uppercase tracking-[0.12em] text-slate-400">Queue Controls</p>
-            <p className="mt-1 text-sm text-slate-200">{matrixModeText}</p>
+          <div className="w-full max-w-sm rounded-xl border border-border bg-black/25 p-3">
+            <p className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Queue Controls</p>
+            <p className="mt-1 text-sm text-foreground">{matrixModeText}</p>
             <div className="mt-3 flex flex-wrap gap-2">
               <Button
                 type="button"
                 variant="outline"
-                className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
+                className="border-border bg-card text-foreground hover:bg-card"
                 onClick={onRefreshApprovalQueue}
                 disabled={!selectedOrganizationId || isApprovalQueueLoading}
               >
-                {isApprovalQueueLoading ? <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+                {isApprovalQueueLoading ? <ZeroKeyMark  className="mr-1 h-3.5 w-3.5" /> : null}
                 Refresh Queue
               </Button>
               <Button
                 type="button"
                 variant="outline"
-                className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
+                className="border-border bg-card text-foreground hover:bg-card"
                 onClick={onRefreshApprovalConfig}
                 disabled={!selectedOrganizationId || isApprovalQueueLoading}
               >
@@ -117,7 +118,7 @@ export function AdminConsoleApprovalsPanel({
                 onClick={onSaveApprovalConfig}
                 disabled={!selectedOrganizationId || isApprovalConfigSaving || approvalMatrixDraft.length === 0 || !canEditApprovalMatrix}
               >
-                {isApprovalConfigSaving ? <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+                {isApprovalConfigSaving ? <ZeroKeyMark  className="mr-1 h-3.5 w-3.5" /> : null}
                 Save Matrix
               </Button>
             </div>
@@ -128,59 +129,59 @@ export function AdminConsoleApprovalsPanel({
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] uppercase tracking-[0.12em] text-amber-100">Pending Review</p>
-            <AlertTriangle className="h-4 w-4 text-amber-100" />
+            <p className="text-[11px] uppercase tracking-[0.12em] text-amber-700">Pending Review</p>
+            <AlertTriangle className="h-4 w-4 text-amber-700" />
           </div>
-          <p className="mt-2 text-2xl font-bold text-white">{pendingReviewCount}</p>
-          <p className="text-xs text-amber-100/90">Pending + escalated + owner-gated</p>
+          <p className="mt-2 text-2xl font-bold text-foreground">{pendingReviewCount}</p>
+          <p className="text-xs text-amber-700">Pending + escalated + owner-gated</p>
         </div>
         <div className="rounded-xl border border-cyan-500/25 bg-cyan-500/10 p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] uppercase tracking-[0.12em] text-cyan-100">Pending</p>
-            <AlertTriangle className="h-4 w-4 text-cyan-100" />
+            <p className="text-[11px] uppercase tracking-[0.12em] text-cyan-700">Pending</p>
+            <AlertTriangle className="h-4 w-4 text-cyan-700" />
           </div>
-          <p className="mt-2 text-2xl font-bold text-white">{approvalQueueStats.pending}</p>
-          <p className="text-xs text-cyan-100/90">Standard pending decisions</p>
+          <p className="mt-2 text-2xl font-bold text-foreground">{approvalQueueStats.pending}</p>
+          <p className="text-xs text-cyan-700">Standard pending decisions</p>
         </div>
         <div className="rounded-xl border border-indigo-500/25 bg-indigo-500/10 p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] uppercase tracking-[0.12em] text-indigo-100">Escalated</p>
-            <AlertTriangle className="h-4 w-4 text-indigo-100" />
+            <p className="text-[11px] uppercase tracking-[0.12em] text-indigo-700">Escalated</p>
+            <AlertTriangle className="h-4 w-4 text-indigo-700" />
           </div>
-          <p className="mt-2 text-2xl font-bold text-white">{approvalQueueStats.escalated}</p>
-          <p className="text-xs text-indigo-100/90">SLA breach or delayed approvals</p>
+          <p className="mt-2 text-2xl font-bold text-foreground">{approvalQueueStats.escalated}</p>
+          <p className="text-xs text-indigo-700">SLA breach or delayed approvals</p>
         </div>
         <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] uppercase tracking-[0.12em] text-emerald-100">Ready</p>
-            <CheckCircle2 className="h-4 w-4 text-emerald-100" />
+            <p className="text-[11px] uppercase tracking-[0.12em] text-emerald-700">Ready</p>
+            <CheckCircle2 className="h-4 w-4 text-emerald-700" />
           </div>
-          <p className="mt-2 text-2xl font-bold text-white">{approvalQueueStats.ready}</p>
-          <p className="text-xs text-emerald-100/90">Threshold reached</p>
+          <p className="mt-2 text-2xl font-bold text-foreground">{approvalQueueStats.ready}</p>
+          <p className="text-xs text-emerald-700">Threshold reached</p>
         </div>
         <div className="rounded-xl border border-rose-500/25 bg-rose-500/10 p-4">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[11px] uppercase tracking-[0.12em] text-rose-100">Denied</p>
-            <AlertTriangle className="h-4 w-4 text-rose-100" />
+            <p className="text-[11px] uppercase tracking-[0.12em] text-rose-700">Denied</p>
+            <AlertTriangle className="h-4 w-4 text-rose-700" />
           </div>
-          <p className="mt-2 text-2xl font-bold text-white">{approvalQueueStats.denied}</p>
-          <p className="text-xs text-rose-100/90">Rejected exception requests</p>
+          <p className="mt-2 text-2xl font-bold text-foreground">{approvalQueueStats.denied}</p>
+          <p className="text-xs text-rose-700">Rejected exception requests</p>
         </div>
       </div>
 
-      <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
-        <p className="text-xs uppercase tracking-[0.14em] text-slate-400">Risk Matrix</p>
+      <div className="rounded-xl border border-border bg-card p-3">
+        <p className="text-xs uppercase tracking-[0.14em] text-muted-foreground">Risk Matrix</p>
         <div className="mt-2 grid gap-2">
           {approvalMatrixDraft.length === 0 ? (
-            <p className="text-xs text-slate-400">No matrix rows loaded yet.</p>
+            <p className="text-xs text-muted-foreground">No matrix rows loaded yet.</p>
           ) : approvalMatrixDraft.map((row) => (
-            <div key={row.id || row.riskLevel} className="grid gap-2 rounded-lg border border-white/10 bg-black/20 p-2 md:grid-cols-6">
+            <div key={row.id || row.riskLevel} className="grid gap-2 rounded-lg border border-border bg-black/20 p-2 md:grid-cols-6">
               <div className="md:col-span-1">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Risk</p>
-                <p className="mt-1 text-xs font-semibold text-white">{row.riskLevel}</p>
+                <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Risk</p>
+                <p className="mt-1 text-xs font-semibold text-foreground">{row.riskLevel}</p>
               </div>
               <label className="md:col-span-1">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Required</p>
+                <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Required</p>
                 <Input
                   value={String(row.requiredApprovals)}
                   onChange={(event) => {
@@ -189,12 +190,12 @@ export function AdminConsoleApprovalsPanel({
                       entry.id === row.id ? { ...entry, requiredApprovals: next } : entry
                     )));
                   }}
-                  className="mt-1 h-8 border-white/10 bg-slate-950/70 text-xs"
+                  className="mt-1 h-8 border-border bg-card text-xs"
                   disabled={!canEditApprovalMatrix}
                 />
               </label>
               <label className="md:col-span-2">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Allowed Roles (comma)</p>
+                <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Allowed Roles (comma)</p>
                 <Input
                   value={row.allowedRoles.join(', ')}
                   onChange={(event) => {
@@ -208,12 +209,12 @@ export function AdminConsoleApprovalsPanel({
                       entry.id === row.id ? { ...entry, allowedRoles: Array.from(new Set(allowed)) } : entry
                     )));
                   }}
-                  className="mt-1 h-8 border-white/10 bg-slate-950/70 text-xs"
+                  className="mt-1 h-8 border-border bg-card text-xs"
                   disabled={!canEditApprovalMatrix}
                 />
               </label>
               <label className="md:col-span-1">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Escalate (min)</p>
+                <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Escalate (min)</p>
                 <Input
                   value={String(row.escalateAfterMinutes)}
                   onChange={(event) => {
@@ -222,11 +223,11 @@ export function AdminConsoleApprovalsPanel({
                       entry.id === row.id ? { ...entry, escalateAfterMinutes: next } : entry
                     )));
                   }}
-                  className="mt-1 h-8 border-white/10 bg-slate-950/70 text-xs"
+                  className="mt-1 h-8 border-border bg-card text-xs"
                   disabled={!canEditApprovalMatrix}
                 />
               </label>
-              <label className="inline-flex items-center justify-between rounded-md border border-white/10 bg-slate-950/70 px-2 py-1 text-xs text-slate-200 md:col-span-1">
+              <label className="inline-flex items-center justify-between rounded-md border border-border bg-card px-2 py-1 text-xs text-foreground md:col-span-1">
                 Require owner
                 <Switch
                   checked={row.requireOwner}
@@ -242,19 +243,19 @@ export function AdminConsoleApprovalsPanel({
           ))}
         </div>
         <div className="mt-3 grid gap-2 md:grid-cols-2">
-          <label className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-            <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Auto Deny After Minutes</p>
+          <label className="rounded-lg border border-border bg-black/20 px-3 py-2">
+            <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Auto Deny After Minutes</p>
             <Input
               value={String(approvalConfig.autoDenyAfterMinutes || 1440)}
               onChange={(event) => {
                 const next = Math.max(10, Math.min(43200, Number.parseInt(event.target.value || '1440', 10) || 1440));
                 onApprovalConfigChange((current) => ({ ...current, autoDenyAfterMinutes: next }));
               }}
-              className="mt-1 h-8 border-white/10 bg-slate-950/70 text-xs"
+              className="mt-1 h-8 border-border bg-card text-xs"
               disabled={!canEditApprovalMatrix}
             />
           </label>
-          <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs text-slate-300">
+          <div className="rounded-lg border border-border bg-black/20 px-3 py-2 text-xs text-muted-foreground">
             <p>Updated: {formatDateTime(approvalConfig.updatedAt || '')}</p>
             <p className="mt-1">Rows: {approvalMatrixDraft.length}</p>
           </div>
@@ -262,13 +263,13 @@ export function AdminConsoleApprovalsPanel({
       </div>
 
       {isApprovalQueueLoading ? (
-        <div className="rounded-2xl border border-dashed border-white/15 bg-slate-950/35 p-5">
-          <p className="text-sm text-slate-300">Loading approval queue...</p>
+        <div className="rounded-2xl border border-dashed border-border bg-card p-5">
+          <p className="text-sm text-muted-foreground">Loading approval queue...</p>
         </div>
       ) : approvalQueue.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-white/15 bg-slate-950/35 p-5">
-          <p className="text-sm font-semibold text-white">No pending approval requests right now.</p>
-          <p className="mt-1 text-xs text-slate-400">High-risk exception queue clear hai.</p>
+        <div className="rounded-2xl border border-dashed border-border bg-card p-5">
+          <p className="text-sm font-semibold text-foreground">No pending approval requests right now.</p>
+          <p className="mt-1 text-xs text-muted-foreground">High-risk exception queue clear hai.</p>
         </div>
       ) : (
         <div className="space-y-2">
@@ -278,40 +279,40 @@ export function AdminConsoleApprovalsPanel({
             const isApproveBusy = approvalDecisionKey === `approve:${queueKey}`;
             const isDenyBusy = approvalDecisionKey === `deny:${queueKey}`;
             return (
-              <div key={entry.requestKey || queueKey} className="rounded-lg border border-white/10 bg-slate-950/50 p-3">
+              <div key={entry.requestKey || queueKey} className="rounded-lg border border-border bg-card p-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-white">{entry.memberEmail || entry.memberId} {'->'} {entry.vaultName || entry.vaultId}</p>
+                  <p className="text-sm font-semibold text-foreground">{entry.memberEmail || entry.memberId} {'->'} {entry.vaultName || entry.vaultId}</p>
                   <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] ${
                     entry.status === 'ready'
-                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-700'
                       : entry.status === 'denied'
-                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
+                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-700'
                         : entry.status === 'escalated'
-                          ? 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200'
+                          ? 'border-indigo-500/40 bg-indigo-500/10 text-indigo-700'
                           : entry.status === 'pending_owner'
-                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                            : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
+                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-700'
+                            : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-700'
                   }`}>
                     {entry.status.replace('_', ' ')}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-muted-foreground">
                   Risk: {entry.riskLevel} | approvals: {entry.approvedCount}/{entry.requiredApprovals} | denied: {entry.deniedCount}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-muted-foreground">
                   Governance: {entry.vaultGovernance.sensitivity} sensitivity | {entry.vaultGovernance.accessApprovalMode.replace(/_/g, ' ')} | floor {entry.vaultGovernance.effectiveApprovalRisk}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="mt-1 text-xs text-muted-foreground">
                   Escalate at: {formatDateTime(entry.escalateAt || '')} | allowed roles: {entry.allowedRoles.join(', ') || 'n/a'}
                 </p>
-                <p className="mt-1 text-xs text-slate-500">Reason: {entry.reason || 'n/a'}</p>
+                <p className="mt-1 text-xs text-muted-foreground">Reason: {entry.reason || 'n/a'}</p>
                 {entry.approvals.length > 0 ? (
-                  <p className="mt-1 text-xs text-slate-500">
+                  <p className="mt-1 text-xs text-muted-foreground">
                     Latest decision: {entry.approvals[entry.approvals.length - 1].decision} by {entry.approvals[entry.approvals.length - 1].actorRole}
                   </p>
                 ) : null}
                 <label className="mt-2 block">
-                  <p className="text-[10px] uppercase tracking-[0.12em] text-slate-500">Decision Reason (optional)</p>
+                  <p className="text-[10px] uppercase tracking-[0.12em] text-muted-foreground">Decision Reason (optional)</p>
                   <Input
                     value={decisionReason}
                     onChange={(event) => {
@@ -322,7 +323,7 @@ export function AdminConsoleApprovalsPanel({
                       }));
                     }}
                     placeholder="manual review reason"
-                    className="mt-1 h-8 border-white/10 bg-slate-950/70 text-xs"
+                    className="mt-1 h-8 border-border bg-card text-xs"
                     disabled={!canDecideApprovals}
                   />
                 </label>
@@ -334,18 +335,18 @@ export function AdminConsoleApprovalsPanel({
                     onClick={() => onApprovalDecision(entry, 'approve', decisionReason)}
                     disabled={!canDecideApprovals || !entry.canActorDecide || isApproveBusy || entry.status === 'denied'}
                   >
-                    {isApproveBusy ? <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+                    {isApproveBusy ? <ZeroKeyMark  className="mr-1 h-3.5 w-3.5" /> : null}
                     Approve
                   </Button>
                   <Button
                     type="button"
                     size="sm"
                     variant="outline"
-                    className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
+                    className="border-border bg-card text-foreground hover:bg-card"
                     onClick={() => onApprovalDecision(entry, 'deny', decisionReason)}
                     disabled={!canDecideApprovals || !entry.canActorDecide || isDenyBusy || entry.status === 'denied'}
                   >
-                    {isDenyBusy ? <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+                    {isDenyBusy ? <ZeroKeyMark  className="mr-1 h-3.5 w-3.5" /> : null}
                     Deny
                   </Button>
                 </div>

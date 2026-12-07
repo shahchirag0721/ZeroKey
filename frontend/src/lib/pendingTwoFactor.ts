@@ -1,5 +1,11 @@
 const PENDING_TWO_FACTOR_KEY = 'pending_two_factor_login';
 const MAX_AGE_MS = 15 * 60 * 1000;
+let pendingProof: { challengeId: string; authSecret: string; expiresAt: number } | null = null;
+
+export function readPendingTwoFactorProof(challengeId: string) {
+  if (pendingProof && pendingProof.expiresAt <= Date.now()) pendingProof = null;
+  return pendingProof?.challengeId === challengeId ? pendingProof.authSecret : '';
+}
 
 function sanitizeReturnTo(raw: unknown): string {
   const safe = String(raw || '').trim();
@@ -68,6 +74,7 @@ export function savePendingTwoFactorLogin(data: {
   accountKeyRequired?: boolean;
   returnTo?: string;
   expiresAt?: string;
+  authSecret?: string;
 }) {
   const payload: PendingTwoFactorLogin = {
     challengeId: String(data.challengeId || '').trim(),
@@ -79,6 +86,9 @@ export function savePendingTwoFactorLogin(data: {
     expiresAt: String(data.expiresAt || '').trim(),
     createdAt: Date.now(),
   };
+  const proofExpiresAt = Math.min(payload.expiresAt ? Date.parse(payload.expiresAt) : Infinity, payload.createdAt + MAX_AGE_MS);
+  pendingProof = data.authSecret && payload.challengeId && proofExpiresAt > Date.now()
+    ? { challengeId: payload.challengeId, authSecret: data.authSecret, expiresAt: proofExpiresAt } : null;
   try {
     sessionStorage.setItem(PENDING_TWO_FACTOR_KEY, JSON.stringify(payload));
   } catch {
@@ -93,17 +103,18 @@ export function readPendingTwoFactorLogin(): PendingTwoFactorLogin | null {
     const parsed = JSON.parse(raw);
     const valid = sanitizePending(parsed);
     if (!valid) {
-      sessionStorage.removeItem(PENDING_TWO_FACTOR_KEY);
+      clearPendingTwoFactorLogin();
       return null;
     }
     return valid;
   } catch {
-    sessionStorage.removeItem(PENDING_TWO_FACTOR_KEY);
+    clearPendingTwoFactorLogin();
     return null;
   }
 }
 
 export function clearPendingTwoFactorLogin() {
+  pendingProof = null;
   try {
     sessionStorage.removeItem(PENDING_TWO_FACTOR_KEY);
   } catch {

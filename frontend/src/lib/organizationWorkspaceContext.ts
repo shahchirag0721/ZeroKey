@@ -1,5 +1,20 @@
 export type OrganizationWorkspaceRole = 'owner' | 'admin' | 'manager' | 'member' | 'guest' | 'auditor';
 
+export const ORGANIZATION_SECTION_ROLES: Record<OrganizationTabGroup, OrganizationWorkspaceRole[]> = {
+  overview: ['owner', 'admin', 'manager', 'member', 'guest', 'auditor'],
+  access: ['owner', 'admin', 'manager'],
+  vaults: ['owner', 'admin', 'manager', 'member', 'guest'],
+  security: ['owner', 'admin', 'manager', 'auditor'],
+  identityLifecycle: ['owner', 'admin', 'manager', 'auditor'],
+  settings: ['owner', 'admin'],
+};
+
+export type OrganizationTabGroup = 'overview' | 'access' | 'vaults' | 'security' | 'identityLifecycle' | 'settings';
+
+export function canOpenOrganizationSection(section: OrganizationTabGroup, role: OrganizationWorkspaceRole) {
+  return ORGANIZATION_SECTION_ROLES[section].includes(role);
+}
+
 export type OrganizationWorkspaceContext = {
   organizationId: string;
   role: OrganizationWorkspaceRole;

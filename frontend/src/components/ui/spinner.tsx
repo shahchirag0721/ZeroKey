@@ -1,13 +1,14 @@
-import { Loader2Icon } from "lucide-react"
+import { ZeroKeyMark } from "@/components/ui/ZeroKeyLoader"
 
 import { cn } from "@/lib/utils"
 
 function Spinner({ className, ...props }: React.ComponentProps<"svg">) {
   return (
-    <Loader2Icon
+    <ZeroKeyMark
       role="status"
       aria-label="Loading"
-      className={cn("size-4 animate-spin", className)}
+      aria-hidden={undefined}
+      className={cn("size-4", className)}
       {...props}
     />
   )

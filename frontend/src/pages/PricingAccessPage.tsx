@@ -26,6 +26,7 @@ const PLAN_ICON: Record<PricingTier, typeof Sparkles> = {
   free: Sparkles,
   premium: Zap,
   family: Crown,
+  enterprise: Crown,
 };
 
 export default function PricingAccessPage() {

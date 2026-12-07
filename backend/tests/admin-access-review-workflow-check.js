@@ -297,6 +297,32 @@ async function run() {
         assert.equal(managerCloseBlocked.status, 403, 'manager reviewer must not close access review without write scope');
         assert.equal(String(managerCloseBlocked.body?.code || ''), 'ADMIN_FORBIDDEN');
 
+        const ownerClosePending = await request(
+            `/api/admin/organizations/${fixture.organizationId}/access-reviews/${reviewId}/close`,
+            {
+                method: 'POST',
+                headers: ownerActor.writeHeaders,
+                body: {
+                    status: 'completed',
+                },
+            }
+        );
+        assert.equal(ownerClosePending.status, 409, 'owner must finish outstanding decisions');
+        assert.equal(ownerClosePending.body?.code, 'ADMIN_ACCESS_REVIEW_DECISIONS_PENDING');
+
+        for (const entry of review.snapshot.filter((row) => row.memberId !== targetMembership.id)) {
+            const reviewer = entry.memberId === ownerMembership.id ? managerActor : ownerActor;
+            const remainingDecision = await request(
+                `/api/admin/organizations/${fixture.organizationId}/access-reviews/${reviewId}/decisions`,
+                {
+                    method: 'POST',
+                    headers: reviewer.writeHeaders,
+                    body: { memberId: entry.memberId, decision: 'approve', reason: 'Verified active access.' },
+                }
+            );
+            assert.equal(remainingDecision.status, 200, 'independent reviewer should complete the remaining review decisions');
+        }
+
         const ownerClose = await request(
             `/api/admin/organizations/${fixture.organizationId}/access-reviews/${reviewId}/close`,
             {
@@ -309,7 +335,7 @@ async function run() {
         );
         assert.equal(ownerClose.status, 200, 'owner should close access review');
         assert.equal(String(ownerClose.body?.review?.status || ''), 'completed');
-        assert.equal(Number(ownerClose.body?.review?.summary?.pendingCount || 0) >= 0, true);
+        assert.equal(ownerClose.body?.review?.summary?.pendingCount, 0);
 
         const ownerExport = await request(
             `/api/admin/organizations/${fixture.organizationId}/access-reviews/${reviewId}/export`,

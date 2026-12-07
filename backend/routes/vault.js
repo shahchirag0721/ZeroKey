@@ -1,6 +1,8 @@
+const { logFailure } = require('../lib/secretSecurity');
 const express = require('express');
 const prisma = require('../prisma/client');
 const auth = require('../middleware/auth');
+const { lockAccountCryptography, VaultCryptographicConflict } = require('../lib/vaultRootProfiles');
 const { requireStepUp } = require('../middleware/stepUp');
 const {
     isBase64,
@@ -8,38 +10,37 @@ const {
     decryptAtRest,
 } = require('../lib/security');
 const { logActivityEvent } = require('../lib/activityLogger');
+const { PERSONAL_ITEM_ENVELOPE_LEGACY, isSupportedPersonalItemVersion, parsePersonalItemEnvelope } = require('../lib/vaultProfileContract.mjs');
+const {
+    VAULT_ENCRYPTED_FIELD_NAMES,
+    getVaultEncryptedFieldErrors,
+} = require('../lib/vaultItemWriteValidation');
 
 const router = express.Router();
 const UUID_V4_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MAX_BULK_ITEM_COUNT = Number(process.env.VAULT_MAX_BULK_ITEM_COUNT || 500);
+const AT_REST_ENVELOPE_PREFIX = 'enc:v1:';
 const FOLDER_ENVELOPE_PREFIX = 'zkf2:';
 const EXPORT_AUTH_WINDOW_MS = Number(process.env.VAULT_EXPORT_AUTH_WINDOW_MS || (2 * 60 * 1000));
-const ENCRYPTED_FIELD_NAMES = [
-    'siteEncrypted',
-    'siteNonce',
-    'usernameEncrypted',
-    'usernameNonce',
-    'passwordEncrypted',
-    'passwordNonce',
-    'totpSecretEncrypted',
-    'totpSecretNonce',
-    'urlEncrypted',
-    'urlNonce',
-    'notesEncrypted',
-    'notesNonce',
-];
+const MAX_FOLDER_FIELD_LENGTH = Number(process.env.VAULT_MAX_FOLDER_FIELD_LENGTH || 4096);
+const MAX_ITEM_TYPE_LENGTH = 32;
+const MAX_FINGERPRINT_LENGTH = 256;
+const MAX_SECURITY_RISK_LENGTH = 256;
 
-function validateEncryptedField(name, value, required = true) {
-    if (value === undefined || value === null || value === '') {
-        if (required) return `${name} is required`;
-        return null;
-    }
+async function protectVaultCiphertextWrite(tx, userId, expectedRootGeneration) {
+    await lockAccountCryptography(tx, userId);
+    const material = await tx.userKdfMaterial.findUnique({
+        where: { userId }, select: { rootGeneration: true },
+    });
+    const current = material?.rootGeneration ?? 1;
+    if (expectedRootGeneration === current || (expectedRootGeneration === undefined && current === 1)) return;
+    throw new VaultCryptographicConflict();
+}
 
-    if (typeof value !== 'string' || !isBase64(value)) {
-        return `${name} must be base64 encoded`;
-    }
-
-    return null;
+function normalizeBoundedText(value, maxLength, fallback = '') {
+    const trimmed = typeof value === 'string' ? value.trim() : '';
+    if (!trimmed) return fallback;
+    return trimmed.slice(0, maxLength);
 }
 
 function protectFolderAtRest(value) {
@@ -70,6 +71,22 @@ function parseFolderEnvelope(value) {
     };
 }
 
+function isAtRestFolderEnvelope(value) {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    return raw.startsWith(AT_REST_ENVELOPE_PREFIX);
+}
+
+function isClientFolderEnvelope(value) {
+    const parsed = parseFolderEnvelope(value);
+    return Boolean(parsed && !parsed.error);
+}
+
+function shouldMigrateLegacyPlainFolder(value) {
+    const raw = typeof value === 'string' ? value.trim() : '';
+    if (!raw) return false;
+    return !isAtRestFolderEnvelope(raw) && !isClientFolderEnvelope(raw);
+}
+
 function normalizeFolderForStorage(value) {
     if (value === undefined || value === null) {
         return { value: null, error: null };
@@ -80,6 +97,12 @@ function normalizeFolderForStorage(value) {
     const raw = value.trim();
     if (!raw) {
         return { value: null, error: null };
+    }
+    if (raw.length > MAX_FOLDER_FIELD_LENGTH) {
+        return { value: null, error: `folder must be ${MAX_FOLDER_FIELD_LENGTH} characters or less` };
+    }
+    if (isAtRestFolderEnvelope(raw)) {
+        return { value: null, error: 'folder uses a reserved server envelope prefix' };
     }
     const folderEnvelope = parseFolderEnvelope(raw);
     if (folderEnvelope && !folderEnvelope.error) {
@@ -103,21 +126,14 @@ function revealFolderForResponse(value) {
     const raw = typeof value === 'string' ? value.trim() : '';
     if (!raw) return null;
     const folderEnvelope = parseFolderEnvelope(raw);
-    if (folderEnvelope && !folderEnvelope.error) {
+    if (folderEnvelope) return folderEnvelope.error ? null : raw;
+    if (!isAtRestFolderEnvelope(raw)) {
+        // Preserve existing folder labels until an authorized maintenance request migrates them.
         return raw;
     }
     const revealed = revealFolderFromAtRest(raw);
-    if (revealed) return revealed;
-    // Legacy fallback for rows that might still contain plain folder strings.
-    return raw;
-}
-
-function toPositiveInt(value, fallback = 1) {
-    const parsed = Number(value);
-    if (!Number.isInteger(parsed) || parsed < 1) {
-        return fallback;
-    }
-    return parsed;
+    if (revealed && revealed !== raw) return revealed;
+    return null;
 }
 
 function normalizeClientItemId(value) {
@@ -140,56 +156,21 @@ function parseVaultItemIdList(value) {
     return output;
 }
 
-function normalizeItemEnvelopePayload(payload = {}) {
-    const wrappedItemKey = typeof payload.wrappedItemKey === 'string'
-        ? payload.wrappedItemKey
-        : null;
-    const itemKeyWrapNonce = typeof payload.itemKeyWrapNonce === 'string'
-        ? payload.itemKeyWrapNonce
-        : null;
-
-    if (!wrappedItemKey || !itemKeyWrapNonce) {
-        return null;
-    }
-
-    return {
-        wrappedItemKey,
-        itemKeyWrapNonce,
-        itemEncVersion: toPositiveInt(payload.itemEncVersion, 1),
-    };
-}
-
-function hasEnvelopeFields(payload = {}) {
-    return (
-        'wrappedItemKey' in payload
-        || 'itemKeyWrapNonce' in payload
-        || 'itemEncVersion' in payload
-    );
-}
-
 function hasEncryptedFieldUpdates(payload = {}) {
-    return ENCRYPTED_FIELD_NAMES.some((field) => field in payload);
+    return VAULT_ENCRYPTED_FIELD_NAMES.some((field) => Object.hasOwn(payload, field));
 }
 
-function validateItemEnvelopePayload(payload = {}, required = false) {
-    if (!required && !hasEnvelopeFields(payload)) {
-        return null;
-    }
-
-    const wrappedItemKeyError = validateEncryptedField('wrappedItemKey', payload.wrappedItemKey, true);
-    if (wrappedItemKeyError) return wrappedItemKeyError;
-
-    const itemKeyWrapNonceError = validateEncryptedField('itemKeyWrapNonce', payload.itemKeyWrapNonce, true);
-    if (itemKeyWrapNonceError) return itemKeyWrapNonceError;
-
-    if ('itemEncVersion' in payload) {
-        const itemEncVersion = Number(payload.itemEncVersion);
-        if (!Number.isInteger(itemEncVersion) || itemEncVersion < 1) {
-            return 'itemEncVersion must be a positive integer';
-        }
-    }
-
-    return null;
+function readItemEnvelopeWrite(payload, existingEnvelope = null) {
+    const { wrappedItemKey, itemKeyWrapNonce } = payload;
+    const version = Object.hasOwn(payload, 'itemEncVersion') ? payload.itemEncVersion : PERSONAL_ITEM_ENVELOPE_LEGACY;
+    const itemEncVersion = version === '1' || version === '2' ? Number(version) : version;
+    if (!isSupportedPersonalItemVersion(itemEncVersion)) return { error: 'Unsupported item encryption version.' };
+    if (existingEnvelope && (!isSupportedPersonalItemVersion(existingEnvelope.itemEncVersion)
+        || itemEncVersion < existingEnvelope.itemEncVersion)) return { error: 'Unsupported item encryption version transition.' };
+    const unchanged = existingEnvelope?.wrappedItemKey === wrappedItemKey
+        && existingEnvelope?.itemKeyWrapNonce === itemKeyWrapNonce;
+    const envelope = parsePersonalItemEnvelope({ wrappedItemKey, itemKeyWrapNonce, itemEncVersion }, { newWrap: !unchanged });
+    return envelope ? { envelope } : { error: 'Invalid wrappedItemKey or itemKeyWrapNonce.' };
 }
 
 function buildVaultResponse(item) {
@@ -198,7 +179,7 @@ function buildVaultResponse(item) {
         id: item.id,
         userId: item.userId,
         itemType: item.itemType,
-        fingerprint: item.fingerprint,
+        fingerprint: item.itemType === 'sshkey' ? null : item.fingerprint,
         favorite: item.favorite,
         folder: revealFolderForResponse(item.folder),
         siteEncrypted: item.siteEncrypted,
@@ -221,28 +202,94 @@ function buildVaultResponse(item) {
     };
 }
 
-router.get('/', auth, async (req, res) => {
-    try {
-        const trashView = req.query.trash === '1' || req.query.trash === 'true';
-        const cutoff = new Date();
-        cutoff.setDate(cutoff.getDate() - 30);
+function getTrashRetentionCutoff(now = new Date()) {
+    const cutoff = new Date(now);
+    cutoff.setDate(cutoff.getDate() - 30);
+    return cutoff;
+}
 
-        await prisma.vaultPassword.deleteMany({
+async function updateActiveVaultCount(tx, userId) {
+    const vaultCount = await tx.vaultPassword.count({ where: { userId, deletedAt: null } });
+    await tx.user.update({ where: { id: userId }, data: { vaultCount } });
+}
+
+async function runVaultMaintenance(userId) {
+    const cutoff = getTrashRetentionCutoff();
+    return prisma.$transaction(async (tx) => {
+        const purgedTrash = await tx.vaultPassword.deleteMany({
             where: {
-                userId: req.user.user.id,
+                userId,
                 deletedAt: { lt: cutoff },
             },
         });
-        // One-way migration: keep SSH fingerprints only in encrypted metadata.
-        await prisma.vaultPassword.updateMany({
+        const migratedFingerprints = await tx.vaultPassword.updateMany({
             where: {
-                userId: req.user.user.id,
+                userId,
                 itemType: 'sshkey',
                 fingerprint: { not: null },
             },
             data: { fingerprint: null },
         });
+        const migratedPlainFolders = await migrateLegacyPlainFoldersAtRestForUser(userId, tx);
 
+        return {
+            purgedTrashCount: purgedTrash.count || 0,
+            migratedFingerprintCount: migratedFingerprints.count || 0,
+            migratedPlainFolderCount: migratedPlainFolders,
+        };
+    });
+}
+
+async function migrateLegacyPlainFoldersAtRestForUser(userId, tx = prisma) {
+    const rows = await tx.vaultPassword.findMany({
+        where: {
+            userId,
+            folder: { not: null },
+        },
+        select: {
+            id: true,
+            folder: true,
+        },
+    });
+
+    let migrated = 0;
+    for (const row of rows) {
+        if (!shouldMigrateLegacyPlainFolder(row.folder)) continue;
+        const protectedFolder = protectFolderAtRest(row.folder);
+        const result = await tx.vaultPassword.updateMany({
+            where: { id: row.id, userId, folder: row.folder },
+            data: { folder: protectedFolder },
+        });
+        migrated += result.count;
+    }
+    return migrated;
+}
+
+router.post('/maintenance', auth, requireStepUp('vault_maintenance'), async (req, res) => {
+    try {
+        const result = await runVaultMaintenance(req.user.user.id);
+        await logActivityEvent({
+            userId: req.user.user.id,
+            category: 'vault',
+            action: 'vault_maintenance_run',
+            status: 'success',
+            targetType: 'vault',
+            req,
+            metadata: {
+                ...result,
+                stepUpAt: req.stepUp?.at || null,
+                stepUpMethod: req.stepUp?.method || null,
+            },
+        });
+        return res.json(result);
+    } catch (err) {
+        logFailure('vault request');
+        return res.status(500).json({ error: 'Server error' });
+    }
+});
+router.get('/', auth, async (req, res) => {
+    try {
+        const trashView = req.query.trash === '1' || req.query.trash === 'true';
         const vaultItems = await prisma.vaultPassword.findMany({
             where: {
                 userId: req.user.user.id,
@@ -253,7 +300,7 @@ router.get('/', auth, async (req, res) => {
         });
         return res.json(vaultItems.map(buildVaultResponse));
     } catch (err) {
-        console.error(err.message);
+        logFailure('vault request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -284,7 +331,7 @@ router.post('/export-start', auth, requireStepUp('export_vault'), async (req, re
             ttlMs: EXPORT_AUTH_WINDOW_MS,
         });
     } catch (err) {
-        console.error(err.message);
+        logFailure('vault request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -318,7 +365,7 @@ router.post('/import-start', auth, requireStepUp('import_vault_large'), async (r
             rowCount: safeRowCount,
         });
     } catch (err) {
-        console.error(err.message);
+        logFailure('vault request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -329,21 +376,8 @@ router.post('/', auth, async (req, res) => {
     if ('clientItemId' in payload && !clientItemId) {
         return res.status(400).json({ error: 'clientItemId must be a valid UUID v4' });
     }
-    const errors = [
-        validateEncryptedField('siteEncrypted', payload.siteEncrypted),
-        validateEncryptedField('siteNonce', payload.siteNonce),
-        validateEncryptedField('usernameEncrypted', payload.usernameEncrypted),
-        validateEncryptedField('usernameNonce', payload.usernameNonce),
-        validateEncryptedField('passwordEncrypted', payload.passwordEncrypted),
-        validateEncryptedField('passwordNonce', payload.passwordNonce),
-        validateEncryptedField('totpSecretEncrypted', payload.totpSecretEncrypted, false),
-        validateEncryptedField('totpSecretNonce', payload.totpSecretNonce, false),
-        validateEncryptedField('urlEncrypted', payload.urlEncrypted, false),
-        validateEncryptedField('urlNonce', payload.urlNonce, false),
-        validateEncryptedField('notesEncrypted', payload.notesEncrypted, false),
-        validateEncryptedField('notesNonce', payload.notesNonce, false),
-        validateItemEnvelopePayload(payload, true),
-    ].filter(Boolean);
+    const { envelope: itemEnvelope, error: itemEnvelopeError } = readItemEnvelopeWrite(payload);
+    const errors = [...getVaultEncryptedFieldErrors(payload, { create: true }), itemEnvelopeError].filter(Boolean);
 
     if (errors.length > 0) {
         return res.status(400).json({ error: errors.join(', ') });
@@ -352,25 +386,24 @@ router.post('/', auth, async (req, res) => {
     try {
         const securityRisk =
             typeof payload.securityRisk === 'string' && payload.securityRisk.trim().length > 0
-                ? payload.securityRisk.trim()
+                ? payload.securityRisk.trim().slice(0, MAX_SECURITY_RISK_LENGTH)
                 : null;
         const securityRiskCount = Number.isFinite(Number(payload.securityRiskCount))
             ? Number(payload.securityRiskCount)
             : null;
-        const itemEnvelope = normalizeItemEnvelopePayload(payload);
-        if (!itemEnvelope) {
-            return res.status(400).json({ error: 'wrappedItemKey and itemKeyWrapNonce are required' });
-        }
         const normalizedFolder = normalizeFolderForStorage(payload.folder);
         if (normalizedFolder.error) {
             return res.status(400).json({ error: normalizedFolder.error });
         }
         const created = await prisma.$transaction(async (tx) => {
-            const itemType = typeof payload.itemType === 'string' ? payload.itemType : 'login';
+            await protectVaultCiphertextWrite(tx, req.user.user.id, payload.rootGeneration);
+            const itemType = normalizeBoundedText(payload.itemType, MAX_ITEM_TYPE_LENGTH, 'login');
             const fingerprint =
                 itemType === 'sshkey'
                     ? null
-                    : (typeof payload.fingerprint === 'string' ? payload.fingerprint : null);
+                    : (typeof payload.fingerprint === 'string'
+                        ? payload.fingerprint.trim().slice(0, MAX_FINGERPRINT_LENGTH)
+                        : null);
 
             const newItem = await tx.vaultPassword.create({
                 data: {
@@ -430,10 +463,13 @@ router.post('/', auth, async (req, res) => {
 
         return res.json(buildVaultResponse(created));
     } catch (err) {
+        if (err instanceof VaultCryptographicConflict || err?.code === 'P2034') {
+            return res.status(409).json({ error: 'Vault root changed. Unlock the vault again before saving.' });
+        }
         if (err && err.code === 'P2002' && clientItemId) {
             return res.status(409).json({ error: 'Vault item id already exists. Retry create flow.' });
         }
-        console.error(err.message);
+        logFailure('vault request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -444,30 +480,29 @@ router.put('/:id', auth, async (req, res) => {
     try {
         const securityRisk =
             typeof payload.securityRisk === 'string' && payload.securityRisk.trim().length > 0
-                ? payload.securityRisk.trim()
+                ? payload.securityRisk.trim().slice(0, MAX_SECURITY_RISK_LENGTH)
                 : null;
         const securityRiskCount = Number.isFinite(Number(payload.securityRiskCount))
             ? Number(payload.securityRiskCount)
             : null;
         const existing = await prisma.vaultPassword.findUnique({
-            where: { id: req.params.id },
+            where: { id: req.params.id, userId: req.user.user.id, deletedAt: null },
             include: { itemKeyEnvelope: true },
         });
 
-        if (!existing || existing.deletedAt) {
+        if (!existing) {
             return res.status(404).json({ error: 'Vault item not found' });
         }
-        if (existing.userId !== req.user.user.id) {
-            return res.status(401).json({ error: 'Not authorized' });
-        }
 
-        const envelopeValidationError = validateItemEnvelopePayload(payload, false);
-        if (envelopeValidationError) {
-            return res.status(400).json({ error: envelopeValidationError });
-        }
-        const hasEnvelopeUpdate = hasEnvelopeFields(payload);
-        const envelopePayload = normalizeItemEnvelopePayload(payload);
+        const currentEnvelope = existing.itemKeyEnvelope;
+        const envelopeSupplied = ['wrappedItemKey', 'itemKeyWrapNonce', 'itemEncVersion'].some(field => Object.hasOwn(payload, field));
+        const { envelope: envelopePayload, error: envelopeError } = envelopeSupplied
+            ? readItemEnvelopeWrite(payload, currentEnvelope) : {};
+        if (envelopeError) return res.status(400).json({ error: envelopeError });
         const encryptedFieldUpdate = hasEncryptedFieldUpdates(payload);
+        if (encryptedFieldUpdate && currentEnvelope && !parsePersonalItemEnvelope(currentEnvelope)) {
+            return res.status(409).json({ error: 'The stored item key envelope is unsupported.' });
+        }
         if (encryptedFieldUpdate && !existing.itemKeyEnvelope && !envelopePayload) {
             return res.status(400).json({
                 error: 'Legacy encrypted item update requires wrappedItemKey and itemKeyWrapNonce',
@@ -475,20 +510,38 @@ router.put('/:id', auth, async (req, res) => {
         }
 
         const updateData = {};
-        const resolvedItemType = typeof payload.itemType === 'string' ? payload.itemType : existing.itemType;
+        const resolvedItemType = typeof payload.itemType === 'string'
+            ? normalizeBoundedText(payload.itemType, MAX_ITEM_TYPE_LENGTH, existing.itemType || 'login')
+            : existing.itemType;
+        const envelopeChanged = Boolean(envelopePayload && (
+            envelopePayload.wrappedItemKey !== currentEnvelope?.wrappedItemKey
+            || envelopePayload.itemKeyWrapNonce !== currentEnvelope?.itemKeyWrapNonce
+            || envelopePayload.itemEncVersion !== currentEnvelope?.itemEncVersion
+        ));
+        if (envelopeChanged && currentEnvelope && (
+            (envelopePayload.wrappedItemKey === currentEnvelope.wrappedItemKey)
+            !== (envelopePayload.itemKeyWrapNonce === currentEnvelope.itemKeyWrapNonce)
+        )) {
+            return res.status(400).json({ error: 'A changed wrapped item key requires fresh ciphertext and a fresh nonce' });
+        }
+        const boundTypeChanged = (envelopePayload?.itemEncVersion ?? currentEnvelope?.itemEncVersion ?? 1) >= 2
+            && (resolvedItemType || 'login') !== (existing.itemType || 'login');
+        const reencrypt = envelopeChanged || boundTypeChanged;
+        const fieldErrors = getVaultEncryptedFieldErrors(payload, { existing, reencrypt });
+        if (fieldErrors.length) {
+            return res.status(400).json({ error: fieldErrors.join(', ') });
+        }
+        if (reencrypt && isClientFolderEnvelope(existing.folder)) {
+            const nextFolder = parseFolderEnvelope(payload.folder);
+            const previousFolder = parseFolderEnvelope(existing.folder);
+            if (payload.folder !== null && (!nextFolder || nextFolder.error
+                || nextFolder.nonce === previousFolder.nonce || nextFolder.ciphertext === previousFolder.ciphertext)) {
+                return res.status(400).json({ error: 'Re-encrypt or explicitly clear the existing encrypted folder' });
+            }
+        }
+
         const updatableFields = [
-            'siteEncrypted',
-            'siteNonce',
-            'usernameEncrypted',
-            'usernameNonce',
-            'passwordEncrypted',
-            'passwordNonce',
-            'totpSecretEncrypted',
-            'totpSecretNonce',
-            'urlEncrypted',
-            'urlNonce',
-            'notesEncrypted',
-            'notesNonce',
+            ...VAULT_ENCRYPTED_FIELD_NAMES,
             'itemType',
             'fingerprint',
             'favorite',
@@ -497,9 +550,6 @@ router.put('/:id', auth, async (req, res) => {
 
         for (const field of updatableFields) {
             if (field in payload) {
-                const required = ['totpSecretEncrypted', 'totpSecretNonce', 'urlEncrypted', 'urlNonce', 'notesEncrypted', 'notesNonce', 'itemType', 'fingerprint', 'favorite', 'folder'].includes(field)
-                    ? false
-                    : true;
                 if (['itemType', 'fingerprint', 'favorite', 'folder'].includes(field)) {
                     if (field === 'itemType' && typeof payload[field] !== 'string') {
                         return res.status(400).json({ error: 'itemType must be a string' });
@@ -514,7 +564,10 @@ router.put('/:id', auth, async (req, res) => {
                         return res.status(400).json({ error: 'folder must be a string' });
                     }
                     if (field === 'fingerprint') {
-                        updateData[field] = resolvedItemType === 'sshkey' ? null : payload[field];
+                        updateData[field] = resolvedItemType === 'sshkey'
+                            ? null
+                            : normalizeBoundedText(payload[field], MAX_FINGERPRINT_LENGTH, '');
+                        if (!updateData[field]) updateData[field] = null;
                     } else if (field === 'folder') {
                         const normalizedFolder = normalizeFolderForStorage(payload[field]);
                         if (normalizedFolder.error) {
@@ -522,13 +575,11 @@ router.put('/:id', auth, async (req, res) => {
                         }
                         updateData[field] = normalizedFolder.value;
                     } else {
-                        updateData[field] = payload[field];
+                        updateData[field] = field === 'itemType'
+                            ? normalizeBoundedText(payload[field], MAX_ITEM_TYPE_LENGTH, existing.itemType || 'login')
+                            : payload[field];
                     }
                     continue;
-                }
-                const validationError = validateEncryptedField(field, payload[field], required);
-                if (validationError) {
-                    return res.status(400).json({ error: validationError });
                 }
                 updateData[field] = payload[field] || null;
             }
@@ -560,7 +611,7 @@ router.put('/:id', auth, async (req, res) => {
             'notesEncrypted',
         ]);
         const changedEncryptedFields = changedFields.some((field) => encryptedFieldAllowlist.has(field));
-        const rotatedItemEnvelope = hasEnvelopeUpdate && Boolean(envelopePayload);
+        const rotatedItemEnvelope = envelopeChanged;
 
         let activityAction = 'vault_item_updated';
         if (rotatedItemEnvelope && changedEncryptedFields) {
@@ -574,14 +625,26 @@ router.put('/:id', auth, async (req, res) => {
         }
 
         const updated = await prisma.$transaction(async (tx) => {
+            if (encryptedFieldUpdate || envelopePayload || (typeof payload.folder === 'string' && isClientFolderEnvelope(payload.folder))) {
+                await protectVaultCiphertextWrite(tx, req.user.user.id, payload.rootGeneration);
+                const current = await tx.vaultPassword.findUnique({
+                    where: { id: existing.id, userId: existing.userId, deletedAt: null },
+                    include: { itemKeyEnvelope: true },
+                });
+                if (!current || current.updatedAt.getTime() !== existing.updatedAt.getTime()
+                    || current.itemKeyEnvelope?.wrappedItemKey !== currentEnvelope?.wrappedItemKey
+                    || current.itemKeyEnvelope?.itemKeyWrapNonce !== currentEnvelope?.itemKeyWrapNonce
+                    || current.itemKeyEnvelope?.itemEncVersion !== currentEnvelope?.itemEncVersion) return null;
+            }
             if (Object.keys(updateData).length > 0) {
-                await tx.vaultPassword.update({
-                    where: { id: req.params.id },
+                const written = await tx.vaultPassword.updateMany({
+                    where: { id: existing.id, userId: existing.userId, deletedAt: null, updatedAt: existing.updatedAt },
                     data: updateData,
                 });
+                if (written.count !== 1) return null;
             }
 
-            if (hasEnvelopeUpdate && envelopePayload) {
+            if (envelopeChanged) {
                 await tx.vaultItemKeyEnvelope.upsert({
                     where: { vaultItemId: req.params.id },
                     create: {
@@ -605,7 +668,7 @@ router.put('/:id', auth, async (req, res) => {
         });
 
         if (!updated) {
-            return res.status(404).json({ error: 'Vault item not found' });
+            return res.status(409).json({ error: 'Vault item changed while saving. Refresh and retry.' });
         }
         await logActivityEvent({
             userId: req.user.user.id,
@@ -627,7 +690,13 @@ router.put('/:id', auth, async (req, res) => {
 
         return res.json(buildVaultResponse(updated));
     } catch (err) {
-        console.error(err.message);
+        if (err instanceof VaultCryptographicConflict) {
+            return res.status(409).json({ error: 'Vault root changed. Unlock the vault again before saving.' });
+        }
+        if (err?.code === 'P2034') {
+            return res.status(409).json({ error: 'Vault item changed while saving. Refresh and retry.' });
+        }
+        logFailure('vault request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -642,39 +711,19 @@ router.post('/bulk-delete', auth, requireStepUp('vault_bulk_delete'), async (req
             return res.status(400).json({ error: `Bulk delete supports up to ${MAX_BULK_ITEM_COUNT} ids per request.` });
         }
 
-        const candidates = await prisma.vaultPassword.findMany({
-            where: {
-                userId: req.user.user.id,
-                id: { in: ids },
-                deletedAt: null,
-            },
-            select: {
-                id: true,
-                itemType: true,
-            },
+        const userId = req.user.user.id;
+        const candidateIds = await prisma.$transaction(async (tx) => {
+            const updated = await tx.vaultPassword.updateManyAndReturn({
+                where: { userId, id: { in: ids }, deletedAt: null },
+                data: { deletedAt: new Date() },
+                select: { id: true },
+            });
+            if (updated.length) await updateActiveVaultCount(tx, userId);
+            return updated.map((item) => item.id);
         });
-        if (candidates.length === 0) {
+        if (!candidateIds.length) {
             return res.status(404).json({ error: 'No active vault items found for bulk delete.' });
         }
-
-        const candidateIds = candidates.map((item) => item.id);
-        await prisma.$transaction(async (tx) => {
-            await tx.vaultPassword.updateMany({
-                where: {
-                    userId: req.user.user.id,
-                    id: { in: candidateIds },
-                    deletedAt: null,
-                },
-                data: {
-                    deletedAt: new Date(),
-                },
-            });
-
-            await tx.user.update({
-                where: { id: req.user.user.id },
-                data: { vaultCount: { decrement: candidateIds.length } },
-            });
-        });
 
         await logActivityEvent({
             userId: req.user.user.id,
@@ -698,7 +747,7 @@ router.post('/bulk-delete', auth, requireStepUp('vault_bulk_delete'), async (req
             ids: candidateIds,
         });
     } catch (err) {
-        console.error(err.message);
+        logFailure('vault request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -713,29 +762,21 @@ router.post('/bulk-purge', auth, requireStepUp('vault_bulk_purge'), async (req, 
             return res.status(400).json({ error: `Bulk purge supports up to ${MAX_BULK_ITEM_COUNT} ids per request.` });
         }
 
-        const candidates = await prisma.vaultPassword.findMany({
-            where: {
-                userId: req.user.user.id,
-                id: { in: ids },
-            },
-            select: {
-                id: true,
-                itemType: true,
-                deletedAt: true,
-            },
+        const userId = req.user.user.id;
+        const candidates = await prisma.$transaction(async (tx) => {
+            const where = { userId, id: { in: ids } };
+            const matched = await tx.vaultPassword.findMany({ where, select: { id: true, deletedAt: true } });
+            if (matched.length) {
+                await tx.vaultPassword.deleteMany({ where });
+                await updateActiveVaultCount(tx, userId);
+            }
+            return matched;
         });
-        if (candidates.length === 0) {
+        if (!candidates.length) {
             return res.status(404).json({ error: 'No vault items found for bulk purge.' });
         }
-
         const candidateIds = candidates.map((item) => item.id);
         const trashCount = candidates.filter((item) => Boolean(item.deletedAt)).length;
-        await prisma.vaultPassword.deleteMany({
-            where: {
-                userId: req.user.user.id,
-                id: { in: candidateIds },
-            },
-        });
 
         await logActivityEvent({
             userId: req.user.user.id,
@@ -763,27 +804,22 @@ router.post('/bulk-purge', auth, requireStepUp('vault_bulk_purge'), async (req, 
             ids: candidateIds,
         });
     } catch (err) {
-        console.error(err.message);
+        logFailure('vault request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
 
 router.post('/:id/restore', auth, async (req, res) => {
     try {
-        const existing = await prisma.vaultPassword.findUnique({
-            where: { id: req.params.id },
-        });
-
-        if (!existing || !existing.deletedAt) {
-            return res.status(404).json({ error: 'Vault item not found' });
-        }
-        if (existing.userId !== req.user.user.id) {
-            return res.status(401).json({ error: 'Not authorized' });
-        }
-
-        const restored = await prisma.vaultPassword.update({
-            where: { id: req.params.id },
-            data: { deletedAt: null },
+        const userId = req.user.user.id;
+        const restored = await prisma.$transaction(async (tx) => {
+            const item = await tx.vaultPassword.update({
+                where: { id: req.params.id, userId, deletedAt: { not: null } },
+                data: { deletedAt: null },
+                include: { itemKeyEnvelope: true },
+            });
+            await updateActiveVaultCount(tx, userId);
+            return item;
         });
         await logActivityEvent({
             userId: req.user.user.id,
@@ -798,26 +834,21 @@ router.post('/:id/restore', auth, async (req, res) => {
 
         return res.json(buildVaultResponse(restored));
     } catch (err) {
-        console.error(err.message);
+        if (err?.code === 'P2025') {
+            return res.status(404).json({ error: 'Vault item not found' });
+        }
+        logFailure('vault request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
 
 router.delete('/:id/purge', auth, requireStepUp('vault_item_purge'), async (req, res) => {
     try {
-        const existing = await prisma.vaultPassword.findUnique({
-            where: { id: req.params.id },
-        });
-
-        if (!existing) {
-            return res.status(404).json({ error: 'Vault item not found' });
-        }
-        if (existing.userId !== req.user.user.id) {
-            return res.status(401).json({ error: 'Not authorized' });
-        }
-
-        await prisma.vaultPassword.delete({
-            where: { id: req.params.id },
+        const userId = req.user.user.id;
+        const existing = await prisma.$transaction(async (tx) => {
+            const item = await tx.vaultPassword.delete({ where: { id: req.params.id, userId } });
+            await updateActiveVaultCount(tx, userId);
+            return item;
         });
         await logActivityEvent({
             userId: req.user.user.id,
@@ -832,34 +863,24 @@ router.delete('/:id/purge', auth, requireStepUp('vault_item_purge'), async (req,
 
         return res.json({ message: 'Vault item permanently deleted' });
     } catch (err) {
-        console.error(err.message);
+        if (err?.code === 'P2025') {
+            return res.status(404).json({ error: 'Vault item not found' });
+        }
+        logFailure('vault request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
 
 router.delete('/:id', auth, requireStepUp('vault_item_delete'), async (req, res) => {
     try {
-        const existing = await prisma.vaultPassword.findUnique({
-            where: { id: req.params.id },
-        });
-
-        if (!existing || existing.deletedAt) {
-            return res.status(404).json({ error: 'Vault item not found' });
-        }
-        if (existing.userId !== req.user.user.id) {
-            return res.status(401).json({ error: 'Not authorized' });
-        }
-
-        await prisma.$transaction(async (tx) => {
-            await tx.vaultPassword.update({
-                where: { id: req.params.id },
+        const userId = req.user.user.id;
+        const existing = await prisma.$transaction(async (tx) => {
+            const item = await tx.vaultPassword.update({
+                where: { id: req.params.id, userId, deletedAt: null },
                 data: { deletedAt: new Date() },
             });
-
-            await tx.user.update({
-                where: { id: req.user.user.id },
-                data: { vaultCount: { decrement: 1 } },
-            });
+            await updateActiveVaultCount(tx, userId);
+            return item;
         });
         await logActivityEvent({
             userId: req.user.user.id,
@@ -874,7 +895,10 @@ router.delete('/:id', auth, requireStepUp('vault_item_delete'), async (req, res)
 
         return res.json({ message: 'Vault item removed' });
     } catch (err) {
-        console.error(err.message);
+        if (err?.code === 'P2025') {
+            return res.status(404).json({ error: 'Vault item not found' });
+        }
+        logFailure('vault request');
         return res.status(500).json({ error: 'Server error' });
     }
 });

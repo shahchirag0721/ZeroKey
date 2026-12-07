@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { grantFixtureActions } = require('./fixtures/scopedStepUp');
 const crypto = require('node:crypto');
 const http = require('node:http');
 
@@ -461,6 +462,7 @@ async function runSharedVaultOpsScenario(suffix, entities) {
     });
     assert.equal(memberListBeforeOffboard.status, 200, 'member should access shared vault before offboarding');
 
+    await grantFixtureActions(prisma, ownerActor, 'org_member_offboard');
     const offboardMember = await request(`/api/orgs/${org.id}/members/${memberMembership.id}/offboard`, {
         method: 'POST',
         headers: ownerActor.headers,
@@ -491,6 +493,7 @@ async function runSharedVaultOpsScenario(suffix, entities) {
     const keyVersionBeforeRotate = Number(rotateStatusBefore.body?.keyState?.keyVersion || 0);
     assert.ok(keyVersionBeforeRotate >= 1, 'rotate-status should include keyVersion');
 
+    await grantFixtureActions(prisma, ownerActor, 'org_vault_key_rotate');
     const rotateStart = await request(`/api/orgs/${org.id}/vaults/${secondaryVaultId}/keys/rotate-start`, {
         method: 'POST',
         headers: ownerActor.headers,

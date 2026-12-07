@@ -9,270 +9,151 @@ export type PwnedCheckResult = {
   reason?: PwnedUnavailableReason;
 };
 
-export type PwnedUnavailableReason =
-  | 'none'
-  | 'auth_missing'
-  | 'backend_unreachable'
-  | 'service_unavailable';
+export type PwnedUnavailableReason = 'none' | 'auth_missing' | 'backend_unreachable' | 'service_unavailable';
 
-const SHA1_REGEX = /^[A-F0-9]{40}$/;
-const PASSWORD_HASH_CACHE = new Map<string, string>();
-const CHECK_CACHE = new Map<string, { count: number; unavailable: boolean; cachedAt: number }>();
-const INFLIGHT_CHECKS = new Map<string, Promise<PwnedCheckResult>>();
-const CACHE_TTL_MS = 3 * 60 * 1000;
-const PWNED_REQUEST_TIMEOUT_MS = 8000;
+type Range = Map<string, number>;
+type Lookup = { range?: Range; reason: PwnedUnavailableReason };
 
-function getInflightCacheKey(scope: 'auth' | 'public', hash: string) {
-  return `${scope}:${hash}`;
-}
+const SHA1_PATTERN = /^[A-F0-9]{40}$/;
+const SUFFIX_PATTERN = /^[A-F0-9]{35}$/;
+const RANGE_TIMEOUT_MS = 16_000;
+const BATCH_SIZE = 12;
+const RANGE_CACHE_TTL_MS = 3 * 60 * 1000;
+const MAX_CACHED_RANGES = 128;
+const ranges = new Map<string, { range: Range; expiresAt: number }>();
+const inFlight = new Map<string, Promise<Lookup>>();
+let generation = 0;
 
-function normalizeSha1(hash: string) {
-  return String(hash || '').trim().toUpperCase();
-}
-
-function getCachedCheck(hash: string) {
-  const cached = CHECK_CACHE.get(hash);
-  if (!cached) return null;
-  if (Date.now() - cached.cachedAt > CACHE_TTL_MS) {
-    CHECK_CACHE.delete(hash);
-    return null;
+function parseRange(raw: unknown): Range | undefined {
+  if (!Array.isArray(raw) || !raw.length || raw.length > 7000) return undefined;
+  const range = new Map<string, number>();
+  for (const entry of raw) {
+    if (!Array.isArray(entry) || entry.length !== 2) return undefined;
+    const [suffix, count] = entry;
+    if (typeof suffix !== 'string' || !SUFFIX_PATTERN.test(suffix) || range.has(suffix)
+      || typeof count !== 'number' || !Number.isSafeInteger(count) || count < 0) return undefined;
+    range.set(suffix, count);
   }
-  return cached;
+  return range;
 }
 
-function setCachedCheck(hash: string, count: number, unavailable: boolean) {
-  CHECK_CACHE.set(hash, { count, unavailable, cachedAt: Date.now() });
+function getRange(prefix: string): Range | undefined {
+  const cached = ranges.get(prefix);
+  if (!cached) return undefined;
+  if (cached.expiresAt > Date.now()) return cached.range;
+  ranges.delete(prefix);
 }
 
-function getAuthConfigOrNull() {
-  const token = getAuthToken();
-  if (!token) return null;
-  return {
-    headers: {},
-    timeout: PWNED_REQUEST_TIMEOUT_MS,
-  };
+function cacheRange(prefix: string, range: Range, startedIn: number) {
+  if (startedIn !== generation) return;
+  if (ranges.size >= MAX_CACHED_RANGES && !ranges.has(prefix)) {
+    const oldest = ranges.keys().next().value;
+    if (oldest !== undefined) ranges.delete(oldest);
+  }
+  ranges.set(prefix, { range, expiresAt: Date.now() + RANGE_CACHE_TTL_MS });
+}
+
+function requestFailure(error: unknown): PwnedUnavailableReason {
+  return axios.isAxiosError(error) && error.response?.status === 429 ? 'service_unavailable' : 'backend_unreachable';
+}
+
+function checkRange(prefix: string, authenticated: boolean): Promise<Lookup> {
+  const cached = getRange(prefix);
+  if (cached) return Promise.resolve({ range: cached, reason: 'none' });
+  if (authenticated && !getAuthToken()) return Promise.resolve({ reason: 'auth_missing' });
+
+  const route = authenticated ? '/api/pwned/check' : '/api/pwned/public-check';
+  const key = `${route}:${prefix}`;
+  const pending = inFlight.get(key);
+  if (pending) return pending;
+  const startedIn = generation;
+  const request = axios.post(apiUrl(route), { prefix }, { timeout: RANGE_TIMEOUT_MS })
+    .then(({ data }): Lookup => {
+      if (startedIn !== generation) return { reason: 'auth_missing' };
+      const range = data?.unavailable === false ? parseRange(data.entries) : undefined;
+      if (!range) return { reason: 'service_unavailable' };
+      cacheRange(prefix, range, startedIn);
+      return { range, reason: 'none' };
+    })
+    .catch((error: unknown): Lookup => ({ reason: requestFailure(error) }))
+    .finally(() => {
+      if (inFlight.get(key) === request) inFlight.delete(key);
+    });
+  inFlight.set(key, request);
+  return request;
 }
 
 export async function sha1Hex(value: string): Promise<string> {
-  const source = String(value || '');
-  const cached = PASSWORD_HASH_CACHE.get(source);
-  if (cached) return cached;
+  const bytes = new TextEncoder().encode(value);
+  try {
+    const digest = await crypto.subtle.digest('SHA-1', bytes);
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+  } finally {
+    bytes.fill(0);
+  }
+}
 
-  const bytes = new TextEncoder().encode(source);
-  const digest = await crypto.subtle.digest('SHA-1', bytes);
-  const hex = Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('')
-    .toUpperCase();
-
-  PASSWORD_HASH_CACHE.set(source, hex);
-  return hex;
+async function checkDigest(digest: string, authenticated: boolean): Promise<PwnedCheckResult> {
+  const hash = digest.trim().toUpperCase();
+  if (!SHA1_PATTERN.test(hash)) return { pwned: false, count: 0, unavailable: true, reason: 'service_unavailable' };
+  const { range, reason } = await checkRange(hash.slice(0, 5), authenticated);
+  const count = range?.get(hash.slice(5)) ?? 0;
+  return { pwned: count > 0, count, unavailable: !range, reason };
 }
 
 export async function checkPasswordWithPwned(password: string): Promise<PwnedCheckResult> {
-  const normalized = String(password || '').trim();
-  if (!normalized) {
-    return { pwned: false, count: 0, unavailable: false, reason: 'none' };
-  }
-  const hash = await sha1Hex(normalized);
-  return checkSha1HashWithPwned(hash);
+  if (!password) return { pwned: false, count: 0, unavailable: false, reason: 'none' };
+  return checkDigest(await sha1Hex(password), true);
 }
 
-export async function checkSha1HashWithPwned(sha1Hash: string): Promise<PwnedCheckResult> {
-  const normalizedHash = normalizeSha1(sha1Hash);
-  if (!SHA1_REGEX.test(normalizedHash)) {
-    return { pwned: false, count: 0, unavailable: false, reason: 'none' };
-  }
-
-  const cached = getCachedCheck(normalizedHash);
-  if (cached) {
-    return {
-      pwned: cached.count > 0,
-      count: cached.count,
-      unavailable: cached.unavailable,
-      reason: cached.unavailable ? 'service_unavailable' : 'none',
-    };
-  }
-
-  const authConfig = getAuthConfigOrNull();
-  if (!authConfig) {
-    return { pwned: false, count: 0, unavailable: true, reason: 'auth_missing' };
-  }
-
-  const inFlightKey = getInflightCacheKey('auth', normalizedHash);
-  const inFlight = INFLIGHT_CHECKS.get(inFlightKey);
-  if (inFlight) return inFlight;
-
-  const requestPromise = (async () => {
-    try {
-      const res = await axios.post(apiUrl('/api/pwned/check'), { sha1Hash: normalizedHash }, authConfig);
-      const count = Number(res.data?.count) || 0;
-      const unavailable = Boolean(res.data?.unavailable);
-      setCachedCheck(normalizedHash, count, unavailable);
-      return {
-        pwned: count > 0,
-        count,
-        unavailable,
-        reason: unavailable ? 'service_unavailable' : 'none',
-      } as PwnedCheckResult;
-    } catch {
-      setCachedCheck(normalizedHash, 0, true);
-      return {
-        pwned: false,
-        count: 0,
-        unavailable: true,
-        reason: 'backend_unreachable',
-      } as PwnedCheckResult;
-    } finally {
-      INFLIGHT_CHECKS.delete(inFlightKey);
-    }
-  })();
-
-  INFLIGHT_CHECKS.set(inFlightKey, requestPromise);
-  return requestPromise;
-}
-
-export async function checkSha1HashWithPublicPwned(sha1Hash: string): Promise<PwnedCheckResult> {
-  const normalizedHash = normalizeSha1(sha1Hash);
-  if (!SHA1_REGEX.test(normalizedHash)) {
-    return { pwned: false, count: 0, unavailable: false, reason: 'none' };
-  }
-
-  const cached = getCachedCheck(normalizedHash);
-  if (cached) {
-    return {
-      pwned: cached.count > 0,
-      count: cached.count,
-      unavailable: cached.unavailable,
-      reason: cached.unavailable ? 'service_unavailable' : 'none',
-    };
-  }
-
-  const inFlightKey = getInflightCacheKey('public', normalizedHash);
-  const inFlight = INFLIGHT_CHECKS.get(inFlightKey);
-  if (inFlight) return inFlight;
-
-  const requestPromise = (async () => {
-    try {
-      const res = await axios.post(
-        apiUrl('/api/pwned/public-check'),
-        { sha1Hash: normalizedHash },
-        { timeout: PWNED_REQUEST_TIMEOUT_MS }
-      );
-      const count = Number(res.data?.count) || 0;
-      const unavailable = Boolean(res.data?.unavailable);
-      setCachedCheck(normalizedHash, count, unavailable);
-      return {
-        pwned: count > 0,
-        count,
-        unavailable,
-        reason: unavailable ? 'service_unavailable' : 'none',
-      } as PwnedCheckResult;
-    } catch (error: unknown) {
-      const rateLimited = axios.isAxiosError(error) && Number(error.response?.status) === 429;
-      setCachedCheck(normalizedHash, 0, true);
-      return {
-        pwned: false,
-        count: 0,
-        unavailable: true,
-        reason: rateLimited ? 'service_unavailable' : 'backend_unreachable',
-      } as PwnedCheckResult;
-    } finally {
-      INFLIGHT_CHECKS.delete(inFlightKey);
-    }
-  })();
-
-  INFLIGHT_CHECKS.set(inFlightKey, requestPromise);
-  return requestPromise;
+export function checkSha1HashWithPublicPwned(hash: string): Promise<PwnedCheckResult> {
+  return checkDigest(hash, false);
 }
 
 export async function checkPasswordsBatch(passwords: string[]) {
-  const cleanPasswords = Array.from(
-    new Set(
-      (Array.isArray(passwords) ? passwords : [])
-        .map((entry) => String(entry || '').trim())
-        .filter(Boolean)
-    )
-  );
-
-  if (cleanPasswords.length === 0) {
-    return {
-      countsByPassword: {} as Record<string, number>,
-      unavailable: false,
-      reason: 'none' as PwnedUnavailableReason,
-    };
+  const startedIn = generation;
+  const values = [...new Set(passwords.filter(password => typeof password === 'string' && password.length > 0))];
+  const hashed = await Promise.all(values.map(async password => {
+    const digest = await sha1Hex(password);
+    return { password, prefix: digest.slice(0, 5), suffix: digest.slice(5) };
+  }));
+  const found = new Map<string, Range>();
+  const missing = new Set<string>();
+  for (const { prefix } of hashed) {
+    const cached = getRange(prefix);
+    if (cached) found.set(prefix, cached);
+    else missing.add(prefix);
   }
 
-  const hashes = await Promise.all(cleanPasswords.map((password) => sha1Hex(password)));
-  const hashToPassword = new Map<string, string>();
-  hashes.forEach((hash, index) => {
-    hashToPassword.set(hash, cleanPasswords[index]);
-  });
-
-  const results: Record<string, number> = {};
-  const pendingHashes: string[] = [];
-  let unavailable = false;
   let reason: PwnedUnavailableReason = 'none';
-
-  for (const hash of hashes) {
-    const cached = getCachedCheck(hash);
-    if (cached) {
-      const password = hashToPassword.get(hash);
-      if (password) results[password] = cached.count;
-      unavailable = unavailable || cached.unavailable;
-      if (cached.unavailable && reason === 'none') reason = 'service_unavailable';
-    } else {
-      pendingHashes.push(hash);
-    }
-  }
-
-  if (pendingHashes.length > 0) {
-    const authConfig = getAuthConfigOrNull();
-    if (!authConfig) {
-      unavailable = true;
-      reason = 'auth_missing';
-    } else {
-      try {
-        const res = await axios.post(
-          apiUrl('/api/pwned/batch'),
-          { sha1Hashes: pendingHashes },
-          authConfig
-        );
-
-        const serverResults = res.data?.results || {};
-        const batchUnavailable = Boolean(res.data?.unavailable);
-        unavailable = unavailable || batchUnavailable;
-        if (batchUnavailable && reason === 'none') reason = 'service_unavailable';
-
-        pendingHashes.forEach((hash) => {
-          const entry = serverResults[hash];
-          const count = Number(entry?.count) || 0;
-          setCachedCheck(hash, count, batchUnavailable);
-          const password = hashToPassword.get(hash);
-          if (password) results[password] = count;
-        });
-      } catch {
-        unavailable = true;
-        reason = 'backend_unreachable';
-        pendingHashes.forEach((hash) => {
-          setCachedCheck(hash, 0, true);
-          const password = hashToPassword.get(hash);
-          if (password) results[password] = 0;
-        });
+  const pending = [...missing];
+  for (let start = 0; start < pending.length; start += BATCH_SIZE) {
+    if (generation !== startedIn || !getAuthToken()) { reason = 'auth_missing'; break; }
+    const prefixes = pending.slice(start, start + BATCH_SIZE);
+    try {
+      const { data } = await axios.post(apiUrl('/api/pwned/batch'), { prefixes }, { timeout: RANGE_TIMEOUT_MS });
+      if (startedIn !== generation) { reason = 'auth_missing'; break; }
+      for (const prefix of prefixes) {
+        const range = parseRange(data?.ranges?.[prefix]);
+        if (!range) { reason = 'service_unavailable'; continue; }
+        found.set(prefix, range);
+        cacheRange(prefix, range, startedIn);
       }
+      if (data?.unavailable !== false || reason !== 'none') { reason = 'service_unavailable'; break; }
+    } catch (error: unknown) {
+      reason = requestFailure(error);
+      break;
     }
   }
-
-  return {
-    countsByPassword: results,
-    unavailable,
-    reason,
-  };
+  const countsByPassword = Object.fromEntries(hashed.flatMap(({ password, prefix, suffix }) => {
+    const range = found.get(prefix);
+    return range ? [[password, range.get(suffix) ?? 0]] as const : [];
+  }));
+  return { countsByPassword, unavailable: reason !== 'none', reason };
 }
 
 export function clearPwnedPasswordRuntimeCache() {
-  PASSWORD_HASH_CACHE.clear();
-  CHECK_CACHE.clear();
-  INFLIGHT_CHECKS.clear();
+  generation++;
+  ranges.clear();
+  inFlight.clear();
 }
-

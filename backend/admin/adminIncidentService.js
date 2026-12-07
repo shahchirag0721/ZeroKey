@@ -1,9 +1,12 @@
+const { usesPostgresql, queryStore, executeStore, memberIdMatchesJson } = require('../prisma/storeSql');
 const crypto = require('node:crypto');
+const { sanitizeText, toObjectOrEmpty } = require('../lib/normalization');
 
 const ADMIN_INCIDENT_METADATA_KEY = 'adminIncidentCases';
 const ADMIN_INCIDENT_TABLE_NAME = 'AdminIncidentCase';
 const ADMIN_INCIDENT_MAX_CASES = 300;
 const ADMIN_INCIDENT_MAX_TIMELINE_EVENTS = 50;
+const ADMIN_INCIDENT_TIMELINE_MESSAGE_LIMIT = 500;
 const ADMIN_INCIDENT_ALLOWED_STATUSES = new Set([
     'open',
     'investigating',
@@ -29,15 +32,6 @@ const ADMIN_INCIDENT_ALLOWED_CATEGORIES = new Set([
     'unknown',
 ]);
 
-function sanitizeText(value, maxLength = 120) {
-    return String(value || '').trim().slice(0, maxLength);
-}
-
-function toObjectOrEmpty(value) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-    return value;
-}
-
 function safeJsonParse(value) {
     const raw = String(value || '').trim();
     if (!raw) return null;
@@ -57,6 +51,7 @@ function safeJsonString(value) {
 }
 
 function normalizeIsoDateOrEmpty(value) {
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString();
     const safe = String(value || '').trim();
     if (!safe) return '';
     const date = new Date(safe);
@@ -149,7 +144,7 @@ function normalizeIncidentEvent(value, fallback = {}, nowIso = new Date().toISOS
         actorMemberId: sanitizeText(payload.actorMemberId || fallback.actorMemberId, 120),
         fromStatus: normalizeIncidentStatus(payload.fromStatus || fallback.fromStatus, ''),
         toStatus: normalizeIncidentStatus(payload.toStatus || fallback.toStatus, ''),
-        message: sanitizeText(payload.message || fallback.message, 280),
+        message: sanitizeText(payload.message || fallback.message, ADMIN_INCIDENT_TIMELINE_MESSAGE_LIMIT),
     };
 }
 
@@ -243,6 +238,7 @@ function normalizeIncidentRecordFromSqlRow(row) {
 }
 
 async function ensureAdminIncidentCaseTable(tx) {
+    if (usesPostgresql()) return;
     await tx.$executeRawUnsafe(`
 CREATE TABLE IF NOT EXISTS "${ADMIN_INCIDENT_TABLE_NAME}" (
   "id" TEXT PRIMARY KEY,
@@ -312,16 +308,17 @@ async function listAdminIncidentCasesFromStore(tx, organizationId, options = {})
         params.push(ownerMemberId);
     }
     if (responderMemberId) {
-        conditions.push('"responderMemberIdsJson" LIKE ?');
-        params.push(`%${responderMemberId}%`);
+        conditions.push(memberIdMatchesJson('"responderMemberIdsJson"'));
+        params.push(responderMemberId);
     }
     if (queryText) {
-        conditions.push('("title" LIKE ? OR "summary" LIKE ? OR "tagsJson" LIKE ? OR "affectedScopesJson" LIKE ?)');
-        const like = `%${queryText}%`;
+        const match = usesPostgresql() ? 'ILIKE' : 'LIKE';
+        conditions.push(`("title" ${match} ? ESCAPE '!' OR "summary" ${match} ? ESCAPE '!' OR "tagsJson" ${match} ? ESCAPE '!' OR "affectedScopesJson" ${match} ? ESCAPE '!')`);
+        const like = `%${queryText.replace(/[!%_]/g, '!$&')}%`;
         params.push(like, like, like, like);
     }
     params.push(limit);
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await queryStore(tx,
         `SELECT * FROM "${ADMIN_INCIDENT_TABLE_NAME}"
          WHERE ${conditions.join(' AND ')}
          ORDER BY "updatedAt" DESC, "id" DESC
@@ -338,7 +335,7 @@ async function findAdminIncidentCaseById(tx, organizationId, incidentId) {
     const safeIncidentId = normalizeIncidentId(incidentId);
     if (!orgId || !safeIncidentId) return null;
     await ensureAdminIncidentCaseTable(tx);
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await queryStore(tx,
         `SELECT * FROM "${ADMIN_INCIDENT_TABLE_NAME}" WHERE "organizationId" = ? AND "id" = ? LIMIT 1`,
         orgId,
         safeIncidentId
@@ -353,7 +350,7 @@ async function upsertAdminIncidentCaseInStore(tx, organizationId, incident) {
     if (!orgId || !normalized || !normalized.id || !normalized.title) return null;
     await ensureAdminIncidentCaseTable(tx);
     const correlationId = normalized.correlationId || buildIncidentCorrelationId(orgId, normalized.id);
-    await tx.$executeRawUnsafe(
+    await executeStore(tx,
         `INSERT INTO "${ADMIN_INCIDENT_TABLE_NAME}" (
             "id", "organizationId", "correlationId", "title", "summary",
             "status", "severity", "category", "openedByMemberId", "ownerMemberId",
@@ -375,7 +372,8 @@ async function upsertAdminIncidentCaseInStore(tx, organizationId, incident) {
             "timelineJson" = excluded."timelineJson",
             "updatedAt" = excluded."updatedAt",
             "resolvedAt" = excluded."resolvedAt",
-            "closedAt" = excluded."closedAt"`,
+            "closedAt" = excluded."closedAt"
+        WHERE "${ADMIN_INCIDENT_TABLE_NAME}"."organizationId" = excluded."organizationId"`,
         normalized.id,
         orgId,
         correlationId,
@@ -579,7 +577,7 @@ function appendIncidentTimelineNote(incident, input, options = {}) {
         };
     }
     const payload = toObjectOrEmpty(input);
-    const message = sanitizeText(payload.message || payload.note, 500);
+    const message = sanitizeText(payload.message || payload.note, ADMIN_INCIDENT_TIMELINE_MESSAGE_LIMIT);
     if (!message) {
         return {
             ok: false,

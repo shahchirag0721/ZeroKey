@@ -300,6 +300,7 @@ function createOrgRotationWorkerRunner(overrides = {}) {
     let timer = null;
     let healthTimer = null;
     let healthServer = null;
+    let organizationAfterId = null;
 
     const state = {
         startedAt: new Date().toISOString(),
@@ -476,6 +477,7 @@ function createOrgRotationWorkerRunner(overrides = {}) {
             const result = await orgRoutes.processDueVaultRotationJobs({
                 mode: config.mode,
                 workerId: config.workerId,
+                organizationAfterId,
                 organizationLimit: config.organizationLimit,
                 perOrganizationVaultLimit: config.perOrganizationVaultLimit,
                 batchSize: config.batchSize,
@@ -485,17 +487,26 @@ function createOrgRotationWorkerRunner(overrides = {}) {
                 processingDelayMs: config.processingDelayMs,
             });
 
-            state.successfulTicks += 1;
-            state.consecutiveFailures = 0;
-            state.lastTickStatus = 'ok';
-            state.lastError = '';
+            organizationAfterId = result?.nextOrganizationAfterId ?? null;
+            const failedOrganizations = Number(result?.failedOrganizations || 0);
+            const failedJobs = Number(result?.failedJobs || 0);
+            if (failedOrganizations > 0 || failedJobs > 0) {
+                state.failedTicks += 1;
+                state.consecutiveFailures += 1;
+                state.lastTickStatus = 'failed';
+                state.lastError = 'Rotation tick completed with organization or job failures.';
+            } else {
+                state.successfulTicks += 1;
+                state.consecutiveFailures = 0;
+                state.lastTickStatus = 'ok';
+                state.lastError = '';
+            }
             state.lastSummary = result && typeof result === 'object' ? result : null;
             state.lastTickCompletedAt = new Date().toISOString();
             state.lastTickDurationMs = Math.max(0, Date.now() - startedAtMs);
 
             const processedOrganizations = Number(result?.processedOrganizations || 0);
-            const failedOrganizations = Number(result?.failedOrganizations || 0);
-            if (processedOrganizations > 0 || failedOrganizations > 0) {
+            if (processedOrganizations > 0 || failedOrganizations > 0 || failedJobs > 0) {
                 console.log(
                     `[org-rotation-worker:external] mode=${config.mode} scanned=${result.scannedOrganizations} eligible=${result.eligibleOrganizations} processedOrgs=${processedOrganizations} processedJobs=${result.processedJobs} processedItems=${result.processedItemCount} autoCommitted=${result.autoCommittedJobs} failedOrgs=${failedOrganizations}`
                 );

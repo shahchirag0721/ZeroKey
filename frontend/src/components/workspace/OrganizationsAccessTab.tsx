@@ -1,4 +1,6 @@
-import type { LucideIcon } from 'lucide-react';
+import { useLayoutEffect, useRef } from 'react';
+import { AccessArtwork, type AccessArtworkKind } from './AccessArtwork';
+import '@/styles/organization-access.css';
 
 export type OrganizationAccessTabId =
   | 'members'
@@ -11,7 +13,6 @@ export type OrganizationAccessTabId =
 export type OrganizationAccessTabEntry = {
   tab: OrganizationAccessTabId;
   label: string;
-  icon: LucideIcon;
 };
 
 interface OrganizationsAccessTabProps {
@@ -22,6 +23,15 @@ interface OrganizationsAccessTabProps {
   onPrefetchTab?: (tab: OrganizationAccessTabId) => void;
 }
 
+const accessArtwork: Record<OrganizationAccessTabId, AccessArtworkKind> = {
+  members: 'members',
+  roles: 'roles',
+  groups: 'groups',
+  'invite-revoke': 'invites',
+  approvals: 'approvals',
+  offboarding: 'offboarding',
+};
+
 export function OrganizationsAccessTab({
   activeTab,
   tabs,
@@ -29,42 +39,42 @@ export function OrganizationsAccessTab({
   onSelectTab,
   onPrefetchTab,
 }: OrganizationsAccessTabProps) {
+  const row = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const nav = row.current;
+    const current = nav?.querySelector('[aria-current="page"]');
+    if (!nav || !current || nav.scrollWidth <= nav.clientWidth) return;
+
+    const rowBounds = nav.getBoundingClientRect();
+    const tabBounds = current.getBoundingClientRect();
+    if (tabBounds.left < rowBounds.left + 5) {
+      nav.scrollLeft += tabBounds.left - rowBounds.left - 5;
+    } else if (tabBounds.right > rowBounds.right - 5) {
+      nav.scrollLeft += tabBounds.right - rowBounds.right + 5;
+    }
+  }, [activeTab, tabs]);
+
   return (
-    <div className="mb-4">
-      <div className="rounded-xl border border-violet-500/20 bg-violet-500/5 p-3">
-        <p className="text-xs uppercase tracking-[0.12em] text-violet-200">Access Panels</p>
-        <p className="mt-1 text-xs text-slate-300">
-          Members lifecycle, role authority, group mappings, invite flow, approvals, and offboarding controls.
-        </p>
-        <div className="mt-2 flex flex-wrap gap-2">
-          {tabs.map((entry) => {
-            const Icon = entry.icon;
-            const isActive = entry.tab === activeTab;
-            return (
-              <button
-                key={`access-tab-nav-${entry.tab}`}
-                type="button"
-                onClick={() => onSelectTab(entry.tab)}
-                onMouseEnter={() => onPrefetchTab?.(entry.tab)}
-                onFocus={() => onPrefetchTab?.(entry.tab)}
-                className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                  isActive
-                    ? 'border-violet-300/70 bg-violet-500/20 text-violet-50'
-                    : 'border-white/10 bg-slate-900/55 text-slate-200 hover:border-white/25 hover:bg-slate-900/75'
-                }`}
-              >
-                <Icon className="h-3.5 w-3.5" />
-                {entry.label}
-                {entry.tab === 'invite-revoke' && incomingInvitesCount > 0 ? (
-                  <span className="ml-1 inline-flex min-w-5 items-center justify-center rounded-full border border-cyan-400/40 bg-cyan-500/20 px-1.5 py-0.5 text-[10px] leading-none text-cyan-100">
-                    {incomingInvitesCount}
-                  </span>
-                ) : null}
-              </button>
-            );
-          })}
-        </div>
-      </div>
+    <div className="zk-access-nav">
+      <nav ref={row} aria-label="Organization access sections">
+        {tabs.map(({ tab, label }) => (
+          <button
+            key={tab}
+            type="button"
+            aria-label={label}
+            aria-current={tab === activeTab ? 'page' : undefined}
+            onClick={() => onSelectTab(tab)}
+            onMouseEnter={() => onPrefetchTab?.(tab)}
+            onFocus={() => onPrefetchTab?.(tab)}
+          >
+            <AccessArtwork kind={accessArtwork[tab]} />
+            <span>{label}</span>
+            {tab === 'invite-revoke' && incomingInvitesCount > 0 && (
+              <span className="zk-org-heading-action-count" aria-hidden="true">{incomingInvitesCount}</span>
+            )}
+          </button>
+        ))}
+      </nav>
     </div>
   );
 }

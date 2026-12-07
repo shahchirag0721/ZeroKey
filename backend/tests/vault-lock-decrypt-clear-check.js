@@ -2,37 +2,48 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 
-function run() {
-    const contextPath = path.resolve(__dirname, '../../frontend/src/contexts/VaultKeyContext.tsx');
-    const source = fs.readFileSync(contextPath, 'utf8');
+const file = path.resolve(__dirname, '../../frontend/src/contexts/VaultKeyContext.tsx');
+const source = fs.readFileSync(file, 'utf8');
 
-    assert.match(
-        source,
-        /const lock = \(options\?: \{ clearQuickUnlock\?: boolean \}\) => \{[\s\S]*?setVaultKey\(null\);[\s\S]*?setVaultKeyBytes\(null\);[\s\S]*?itemKeyCacheRef\.current\.clear\(\);[\s\S]*?sessionMasterPassphraseRef\.current = null;[\s\S]*?\}/,
-        'lock() must clear vault key, vault key bytes, item key cache, and session passphrase'
-    );
-    assert.match(
-        source,
-        /const decryptSecret = async \([\s\S]*?if \(!vaultKey\) \{[\s\S]*?throw new Error\('Vault is locked\.'\);[\s\S]*?\}/,
-        'decryptSecret must refuse to decrypt after lock by checking vaultKey presence'
-    );
-    assert.match(
-        source,
-        /const resolveItemCryptoKey = async \([\s\S]*?if \(!vaultKey\) \{[\s\S]*?throw new Error\('Vault is locked\.'\);[\s\S]*?\}/,
-        'item-level decrypt path must refuse to resolve keys when vault is locked'
-    );
-    assert.match(
-        source,
-        /window\.dispatchEvent\(new Event\('zerokey:vault-locked'\)\);/,
-        'lock() should emit vault-locked runtime event for UI cleanup listeners'
-    );
-
-    console.log('PASS: vault lock clears decrypt ability guards verified.');
+function block(start, end) {
+    const offset = source.indexOf(start);
+    const boundary = source.indexOf(end, offset + start.length);
+    assert.ok(offset >= 0 && boundary > offset, 'Expected vault operation definition');
+    return source.slice(offset, boundary);
 }
 
-try {
-    run();
-} catch (error) {
-    console.error(`FAIL: ${error.stack || error.message}`);
-    process.exit(1);
+const retireVaultKey = block('const retireVaultKey = useCallback', 'const normalizeItemEnvelope');
+for (const action of [
+    'unlockGeneration.current += 1',
+    'vaultKeyBytesRef.current?.fill(0)',
+    'vaultKeyBytesRef.current = null',
+    'vaultKeyRef.current = null',
+    'rootGenerationRef.current = null',
+    'legacyOrganizationKeyRef.current = null',
+    'itemKeyCacheRef.current.clear()',
+]) assert.ok(retireVaultKey.includes(action), 'Vault key retirement must ' + action);
+
+const lock = block('const lock = useCallback', 'const encryptSecret = useCallback');
+for (const action of [
+    'retireVaultKey()',
+    'cancelBrowserArgon2Work()',
+    'setVaultKey(null)',
+    "window.dispatchEvent(new Event('zerokey:vault-locked'))",
+]) assert.ok(lock.includes(action), 'Lock must ' + action);
+
+const scope = block('const captureVaultScope', 'const beginUnlock');
+assert.match(scope, /generation === unlockGeneration\.current/);
+assert.match(scope, /session === getAuthSessionGeneration\(\)/);
+
+for (const [start, end] of [
+    ['const encryptSecret = useCallback', 'const decryptSecret = useCallback'],
+    ['const decryptSecret = useCallback', 'const getItemEncryptor'],
+    ['const getItemEncryptor', 'const decryptItemSecret'],
+    ['const decryptItemSecret', 'const withLegacyOrganizationKey'],
+    ['const withLegacyOrganizationKey', 'const value: VaultKeyContextValue'],
+]) {
+    const operation = block(start, end);
+    assert.match(operation, /captureVaultScope\(\)/);
+    assert.match(operation, /runGuardedVaultOperation/);
 }
+console.log('PASS vault lock cleanup and guard wiring verified in current source.');

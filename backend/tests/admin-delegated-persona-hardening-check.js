@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { grantFixtureActions } = require('./fixtures/scopedStepUp');
 const http = require('node:http');
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'jwtsecrettestpepper-0123456789abcdef';
@@ -571,6 +572,7 @@ async function run() {
         );
         assert.equal(continuityReadWithDelegatedPersona.status, 200, 'continuity_admin should read continuity packages');
 
+        await grantFixtureActions(prisma, delegatedActor, 'org_continuity_update');
         const continuityPackageCreate = await request(
             `/api/orgs/${fixture.organizationId}/continuity/packages`,
             {

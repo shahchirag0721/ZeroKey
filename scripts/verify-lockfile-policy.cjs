@@ -4,7 +4,9 @@ const fs = require('fs');
 const path = require('path');
 
 const DISALLOWED_SPEC_PREFIXES = ['file:', 'git:', 'git+', 'http:', 'https:', 'link:', 'workspace:'];
-const ALLOWED_RESOLVED_PREFIXES = ['https://registry.npmjs.org/'];
+const ALLOWED_REGISTRY_ORIGIN = 'https://registry.npmjs.org';
+const SHA512_INTEGRITY = /^sha512-[A-Za-z0-9+/]{86}==$/;
+const DEPENDENCY_SECTIONS = ['dependencies', 'optionalDependencies', 'devDependencies', 'peerDependencies'];
 
 function resolveProjectDir(argv) {
   const projectFlagIndex = argv.findIndex((value) => value === '--project');
@@ -18,7 +20,7 @@ function resolveProjectDir(argv) {
 }
 
 function readJson(filePath) {
-  return JSON.parse(fs.readFileSync(filePath, 'utf8'));
+  return JSON.parse(fs.readFileSync(filePath, 'utf8').replace(/^\uFEFF/, ''));
 }
 
 function getDeclaredDependencies(packageJson) {
@@ -26,6 +28,7 @@ function getDeclaredDependencies(packageJson) {
     ...(packageJson.dependencies || {}),
     ...(packageJson.optionalDependencies || {}),
     ...(packageJson.devDependencies || {}),
+    ...(packageJson.peerDependencies || {}),
   };
 }
 
@@ -43,18 +46,45 @@ function validateDependencySpecs(packageJson, errors) {
   }
 }
 
-function hasAllowedResolvedPrefix(resolved) {
-  return ALLOWED_RESOLVED_PREFIXES.some((prefix) => resolved.startsWith(prefix));
+function isAllowedRegistryUrl(resolved) {
+  try {
+    const url = new URL(resolved);
+    return url.origin === ALLOWED_REGISTRY_ORIGIN && !url.username && !url.password && url.pathname !== '/';
+  } catch {
+    return false;
+  }
+}
+
+function validateRootDependencies(packageJson, lockfile, errors) {
+  const root = lockfile.packages?.[''];
+  if (!root || typeof root !== 'object') {
+    errors.push('package-lock.json is missing its root package entry.');
+    return;
+  }
+
+  for (const section of DEPENDENCY_SECTIONS) {
+    const declared = packageJson[section] || {};
+    const locked = root[section] || {};
+    for (const name of new Set([...Object.keys(declared), ...Object.keys(locked)])) {
+      if (declared[name] !== locked[name]) {
+        errors.push(`Root package ${section} entry "${name}" differs between package.json and package-lock.json.`);
+      }
+    }
+  }
 }
 
 function validateLockfilePackages(lockfile, errors) {
-  if (!lockfile || typeof lockfile !== 'object' || typeof lockfile.packages !== 'object') {
+  if (!lockfile?.packages || typeof lockfile.packages !== 'object' || Array.isArray(lockfile.packages)) {
     errors.push('package-lock.json is missing the "packages" map.');
     return;
   }
 
   for (const [pkgPath, metadata] of Object.entries(lockfile.packages)) {
-    if (!pkgPath || !metadata || typeof metadata !== 'object') {
+    if (!pkgPath) {
+      continue;
+    }
+    if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) {
+      errors.push(`Package "${pkgPath}" has invalid lockfile metadata.`);
       continue;
     }
 
@@ -64,15 +94,13 @@ function validateLockfilePackages(lockfile, errors) {
 
     const resolved = metadata.resolved;
     if (typeof resolved !== 'string' || !resolved) {
-      continue;
+      errors.push(`Package "${pkgPath}" is missing its resolved registry URL.`);
+    } else if (!isAllowedRegistryUrl(resolved)) {
+      errors.push(`Package "${pkgPath}" resolved from a disallowed registry URL.`);
     }
 
-    if (!hasAllowedResolvedPrefix(resolved)) {
-      errors.push(`Package "${pkgPath}" resolved from non-registry source: ${resolved}`);
-    }
-
-    if (typeof metadata.integrity !== 'string' || !metadata.integrity.trim()) {
-      errors.push(`Package "${pkgPath}" is missing integrity hash.`);
+    if (typeof metadata.integrity !== 'string' || !SHA512_INTEGRITY.test(metadata.integrity)) {
+      errors.push(`Package "${pkgPath}" must have a SHA-512 integrity hash.`);
     }
   }
 }
@@ -103,6 +131,7 @@ function main() {
 
   validateDependencySpecs(packageJson, errors);
   validateLockfilePackages(lockfile, errors);
+  validateRootDependencies(packageJson, lockfile, errors);
 
   if (errors.length > 0) {
     console.error(`[lockfile-policy] ${errors.length} issue(s) found in ${projectDir}`);

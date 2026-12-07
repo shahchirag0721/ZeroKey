@@ -1,3 +1,4 @@
+const { logFailure } = require('../lib/secretSecurity');
 require('dotenv').config();
 
 const prisma = require('../prisma/client');
@@ -209,7 +210,7 @@ async function main() {
 
 main()
     .catch((error) => {
-        console.error('[org-at-rest-migration] failed', error);
+        logFailure('Organization at-rest migration');
         process.exitCode = 1;
     })
     .finally(async () => {

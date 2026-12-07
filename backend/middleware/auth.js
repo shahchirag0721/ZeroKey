@@ -5,6 +5,8 @@ const {
     hashSessionToken,
 } = require('../lib/session');
 
+const SESSION_ACTIVITY_WRITE_INTERVAL_MS = 60_000;
+
 function getHeaderValue(req, headerName) {
     const header = req?.headers?.[headerName];
     if (Array.isArray(header)) {
@@ -34,6 +36,7 @@ module.exports = async function (req, res, next) {
                 userId: true,
                 deviceId: true,
                 createdAt: true,
+                lastSeenAt: true,
                 expiresAt: true,
                 revokedAt: true,
                 stepUpAt: true,
@@ -47,10 +50,7 @@ module.exports = async function (req, res, next) {
 
         const deletionState = await getAccountDeletionState(prisma, session.userId);
         if (deletionState.due) {
-            await prisma.user.delete({
-                where: { id: session.userId },
-            }).catch(() => null);
-            return res.status(401).json({ error: 'Account permanently deleted after waiting window.' });
+            return res.status(401).json({ error: 'Account deletion waiting window has elapsed. Access is locked pending deletion processing.' });
         }
         if (deletionState.pending) {
             return res.status(401).json({ error: 'Account deletion is scheduled. Access is locked during grace window.' });
@@ -89,10 +89,20 @@ module.exports = async function (req, res, next) {
             return res.status(401).json({ error: 'Session expired. Device binding mismatch.' });
         }
 
-        await prisma.userSession.update({
-            where: { id: session.id },
-            data: { lastSeenAt: new Date() },
-        }).catch(() => null);
+        const now = new Date();
+        const activityCutoff = new Date(now.getTime() - SESSION_ACTIVITY_WRITE_INTERVAL_MS);
+        if (session.lastSeenAt <= activityCutoff) {
+            const updated = await prisma.userSession.updateMany({
+                where: {
+                    id: session.id,
+                    lastSeenAt: { lte: activityCutoff },
+                    revokedAt: null,
+                    expiresAt: { gt: now },
+                },
+                data: { lastSeenAt: now },
+            }).catch(() => null);
+            if (updated?.count === 1) session.lastSeenAt = now;
+        }
 
         req.user = {
             user: { id: session.userId },
@@ -102,6 +112,6 @@ module.exports = async function (req, res, next) {
         req.authSession = session;
         return next();
     } catch (_error) {
-        return res.status(401).json({ error: 'Invalid session.' });
+        return res.status(503).json({ error: 'Session verification is temporarily unavailable.' });
     }
 };

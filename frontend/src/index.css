@@ -1,58 +1,54 @@
-@import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Sora:wght@500;600;700;800&display=swap");
-
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
 
 :root {
-  color-scheme: dark;
-  --font-sans: "Manrope", "Sora", sans-serif;
-  --font-display: "Sora", "Manrope", sans-serif;
+  color-scheme: light;
+  --font-sans: "Inter", "Manrope", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Inter", "Manrope", sans-serif;
   --scrollbar-size: 6px;
   --scrollbar-thumb: rgba(148, 163, 184, 0.22);
   --scrollbar-thumb-hover: rgba(148, 163, 184, 0.34);
 
-  /* Rich OLED-like dark aurora background */
-  --background: 222 39% 10%;
-  --foreground: 213 32% 93%;
+  /* ZeroKey is light-first, including route loaders and body-level portals. */
+  --background: 45 100% 99%;
+  --foreground: 224 24% 16%;
 
-  --card: 222 37% 12%;
-  --card-foreground: 213 32% 92%;
+  --card: 0 0% 100%;
+  --card-foreground: 224 24% 16%;
 
-  --popover: 222 41% 10%;
-  --popover-foreground: 215 20.2% 65.1%;
+  --popover: 0 0% 100%;
+  --popover-foreground: 224 24% 16%;
 
-  /* Vibrant Cyan / Electric Blue */
-  --primary: 199 89% 53%;
-  --primary-foreground: 222 47% 11%;
+  --primary: 218.3654 83.871% 48.6275%;
+  --primary-foreground: 0 0% 100%;
 
-  /* Supporting blue-teal accent */
-  --secondary: 194 87% 57%;
-  --secondary-foreground: 210 40% 98%;
+  --secondary: 220 35% 95%;
+  --secondary-foreground: 224 30% 25%;
 
-  --muted: 223 27% 17%;
-  --muted-foreground: 215 18% 66%;
+  --muted: 220 20% 96%;
+  --muted-foreground: 220 12% 40%;
 
-  --accent: 216 27% 20%;
-  --accent-foreground: 210 40% 98%;
+  --accent: 220 60% 96%;
+  --accent-foreground: 218 65% 33%;
 
-  --destructive: 0 62.8% 30.6%;
+  --destructive: 354 62% 40%;
   --destructive-foreground: 210 40% 98%;
 
-  --border: 216 23% 25%;
-  --input: 216 22% 24%;
-  --ring: 199 89% 53%;
+  --border: 220 18% 86%;
+  --input: 220 15% 67%;
+  --ring: 218.3654 83.871% 48.6275%;
 
   --radius: 0.95rem;
 
-  --sidebar-background: 223 34% 11%;
-  --sidebar-foreground: 213 32% 92%;
-  --sidebar-primary: 199 89% 53%;
-  --sidebar-primary-foreground: 222 47% 11%;
-  --sidebar-accent: 216 26% 20%;
-  --sidebar-accent-foreground: 210 40% 98%;
-  --sidebar-border: 216 23% 24%;
-  --sidebar-ring: 199 89% 53%;
+  --sidebar-background: 220 25% 96%;
+  --sidebar-foreground: 224 24% 24%;
+  --sidebar-primary: 218.3654 83.871% 48.6275%;
+  --sidebar-primary-foreground: 0 0% 100%;
+  --sidebar-accent: 219 65% 93%;
+  --sidebar-accent-foreground: 218 65% 33%;
+  --sidebar-border: 220 18% 86%;
+  --sidebar-ring: 218.3654 83.871% 48.6275%;
 }
 
 
@@ -67,14 +63,8 @@
     min-height: 100vh;
     position: relative;
     background-color: hsl(var(--background));
-    background-image:
-      radial-gradient(circle at 8% 22%, rgba(34, 211, 238, 0.14), transparent 34%),
-      radial-gradient(circle at 86% 16%, rgba(56, 189, 248, 0.12), transparent 34%),
-      radial-gradient(circle at 42% 88%, rgba(16, 185, 129, 0.08), transparent 42%),
-      linear-gradient(180deg, rgba(2, 6, 23, 0.94), rgba(2, 6, 23, 1));
-    background-size: 160% 160%;
-    background-attachment: fixed;
-    line-height: 1.45;
+    background-image: none;
+    line-height: 1.5;
   }
 
   #root {
@@ -99,15 +89,15 @@
 
 @layer components {
   .workspace-shell {
-    @apply rounded-[1.85rem] border border-white/10 bg-slate-950/45 shadow-[0_28px_80px_-46px_rgba(8,145,178,0.5)] backdrop-blur-2xl;
+    @apply rounded-2xl border border-border bg-card text-card-foreground;
   }
 
   .workspace-soft-panel {
-    @apply rounded-[1.35rem] border border-white/10 bg-slate-950/40 shadow-[0_20px_50px_-42px_rgba(15,23,42,0.95)];
+    @apply rounded-2xl border border-border bg-card text-card-foreground;
   }
 
   .workspace-chip {
-    @apply inline-flex items-center rounded-full border border-white/10 bg-white/5 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-200;
+    @apply inline-flex items-center rounded-full border border-border bg-muted px-3 py-1 text-xs font-medium text-muted-foreground;
   }
 }
 
@@ -124,6 +114,132 @@
 
 .animate-marquee {
   animation: marquee-scroll 34s linear infinite;
+}
+
+@keyframes zk-meter-sweep {
+  0%,
+  100% {
+    transform: translateX(-18%);
+  }
+  50% {
+    transform: translateX(16%);
+  }
+}
+
+@keyframes zk-gauge-pulse {
+  0%,
+  100% {
+    transform: rotate(18deg);
+    opacity: 0.92;
+  }
+  50% {
+    transform: rotate(32deg);
+    opacity: 1;
+  }
+}
+
+@keyframes zk-flow-dot {
+  0% {
+    transform: translateX(0);
+    opacity: 0;
+  }
+  12%,
+  82% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateX(86px);
+    opacity: 0;
+  }
+}
+
+@keyframes zk-soft-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes zk-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.zk-meter-sweep {
+  animation: zk-meter-sweep 6s ease-in-out infinite;
+}
+
+.zk-gauge-pulse {
+  transform-origin: 78px 78px;
+  animation: zk-gauge-pulse 5s ease-in-out infinite;
+}
+
+.zk-flow-dot {
+  animation: zk-flow-dot 3.4s ease-in-out infinite;
+}
+
+.zk-soft-float {
+  animation: zk-soft-float 8s ease-in-out infinite;
+}
+
+.zk-panel-in {
+  animation: zk-panel-in 0.7s ease-out both;
+}
+
+@keyframes zk-mode-swap {
+  from {
+    opacity: 0;
+    transform: translateY(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes zk-status-pulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(52, 211, 153, 0);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(52, 211, 153, 0.12);
+  }
+}
+
+.zk-mode-stage {
+  animation: zk-mode-swap 0.38s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.zk-reveal-ready {
+  opacity: 0;
+  transform: translateY(20px);
+  transition:
+    opacity 0.52s ease,
+    transform 0.52s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.zk-reveal-ready.zk-reveal-visible {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.zk-status-pulse {
+  animation: zk-status-pulse 2.8s ease-in-out infinite;
+}
+
+.zk-soft-float:hover,
+.zk-soft-float:focus-within {
+  animation-play-state: paused;
 }
 
 /* Global transparent scrollbar style */
@@ -188,23 +304,39 @@
   .animate-marquee {
     animation: none;
   }
+
+  .zk-meter-sweep,
+  .zk-gauge-pulse,
+  .zk-flow-dot,
+  .zk-soft-float,
+  .zk-panel-in,
+  .zk-mode-stage,
+  .zk-status-pulse {
+    animation: none;
+  }
+
+  .zk-reveal-ready,
+  .zk-reveal-ready.zk-reveal-visible {
+    opacity: 1;
+    transform: none;
+    transition: none;
+  }
 }
 
-/* Force dark autofill backgrounds */
+/* Autofilled credentials use the same readable surface as other fields. */
 input:-webkit-autofill,
 input:-webkit-autofill:hover,
 input:-webkit-autofill:focus,
 input:-webkit-autofill:active,
 textarea:-webkit-autofill,
 select:-webkit-autofill {
-  -webkit-box-shadow: 0 0 0 1000px #0d141c inset !important;
-  -webkit-text-fill-color: #e2e8f0 !important;
-  box-shadow: 0 0 0 1000px #0d141c inset !important;
-  caret-color: #e2e8f0 !important;
-  transition: background-color 5000s ease-in-out 0s;
+  -webkit-box-shadow: 0 0 0 1000px hsl(var(--card)) inset;
+  -webkit-text-fill-color: hsl(var(--foreground));
+  box-shadow: 0 0 0 1000px hsl(var(--card)) inset;
+  caret-color: hsl(var(--foreground));
 }
 
-/* Route-scoped light checkout overrides for dark global theme */
+/* Payment-provider fields keep explicit light colors. */
 .pricing-checkout-light {
   color-scheme: light;
 }
@@ -432,15 +564,15 @@ select:-webkit-autofill {
 }
 
 .glass-effect {
-  background: rgba(17, 24, 39, 0.5);
-  backdrop-filter: blur(10px);
-  border: 1px solid rgba(107, 114, 128, 0.2);
+  background: hsl(var(--card));
+  color: hsl(var(--card-foreground));
+  border: 1px solid hsl(var(--border));
 }
 
 .glass-effect-light {
-  background: rgba(255, 255, 255, 0.1);
-  backdrop-filter: blur(8px);
-  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: hsl(var(--muted));
+  color: hsl(var(--foreground));
+  border: 1px solid hsl(var(--border));
 }
 
 .gradient-text {
@@ -468,3 +600,13 @@ select:-webkit-autofill {
 .pulse-ring {
   animation: glow-pulse 2s ease-in-out infinite;
 }
+.zk-auth-cooldown {
+  border: 1px solid #e6cc9e;
+  background: #fff6e7;
+  color: #674310;
+  border-radius: 12px;
+  padding: .75rem .9rem;
+  font-size: .875rem;
+  line-height: 1.45;
+}
+.zk-auth-cooldown [role='timer'] { font-variant-numeric: tabular-nums; font-weight: 650; }

@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { grantFixtureActions } = require('./fixtures/scopedStepUp');
 const crypto = require('node:crypto');
 const http = require('node:http');
 
@@ -307,6 +308,7 @@ function resolveVaultBindingContext(keyHierarchy, vaultId) {
 
 async function runPolicyApprovalScenario(suffix, entities) {
     const ownerActor = await seedUserWithSession(suffix, 'owner');
+    await grantFixtureActions(prisma, ownerActor, 'org_policy_update');
     const memberActor = await seedUserWithSession(suffix, 'member');
     const org = await seedOrganization(suffix, ownerActor.userId);
 

@@ -12,7 +12,6 @@ const infoCards = [
     description:
       'When the vault is unlocked, a runtime decryption key is active in memory. On lock, that key is cleared immediately.',
     points: ['Locked state: passwords hidden', 'Unlocked state: passwords readable on device'],
-    color: 'from-blue-500 to-cyan-500',
   },
   {
     icon: Database,
@@ -20,7 +19,6 @@ const infoCards = [
     description:
       'The backend stores vault records, but password values remain encrypted ciphertext.',
     points: ['Stored: encryptedPassword + iv', 'Also stored: title, username, url, notes'],
-    color: 'from-cyan-500 to-teal-500',
   },
   {
     icon: KeyRound,
@@ -28,7 +26,6 @@ const infoCards = [
     description:
       'Vault and auth secrets are derived on the client with an Argon2id-based flow before vault operations.',
     points: ['Argon2id-derived vault key', 'Derived auth secret used for backend login'],
-    color: 'from-indigo-500 to-blue-500',
   },
   {
     icon: ShieldCheck,
@@ -36,7 +33,6 @@ const infoCards = [
     description:
       'After lock or logout, vault data cannot be decrypted until the user unlocks again.',
     points: ['Session unlock flag cleared on lock', 'Protected API access with JWT auth'],
-    color: 'from-emerald-500 to-green-500',
   },
 ];
 
@@ -47,16 +43,16 @@ export default function ZeroKnowledgeInfoSection() {
     const ctx = gsap.context(() => {
       gsap.fromTo(
         '.zk-info-card',
-        { y: 40, opacity: 0 },
+        { y: 30, opacity: 0 },
         {
           y: 0,
           opacity: 1,
-          duration: 0.7,
-          stagger: 0.12,
+          duration: 0.6,
+          stagger: 0.1,
           ease: 'power3.out',
           scrollTrigger: {
             trigger: sectionRef.current,
-            start: 'top 75%',
+            start: 'top 80%',
             toggleActions: 'play none none none',
           },
         }
@@ -67,36 +63,35 @@ export default function ZeroKnowledgeInfoSection() {
   }, []);
 
   return (
-    <section id="zero-knowledge" ref={sectionRef} className="relative py-24 lg:py-28 overflow-hidden">
-      <div className="absolute inset-0 bg-gradient-to-b from-background via-slate-900/30 to-background" />
-
-      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="text-center mb-14">
-          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-white mb-4">
-            Inside <span className="text-gradient">ZeroKey Architecture</span>
+    <section id="zero-knowledge" ref={sectionRef} className="py-20 px-6 bg-white overflow-hidden">
+      <div className="max-w-[1248px] mx-auto">
+        <div className="mb-14 text-center md:text-left">
+          <p className="text-xs text-[#145FE4] uppercase tracking-wider font-semibold mb-4">ARCHITECTURE</p>
+          <h2 className="text-4xl md:text-5xl font-light tracking-tight text-[#1A1A1A] mb-4">
+            Inside ZeroKey Architecture
           </h2>
-          <p className="text-lg text-muted-foreground max-w-3xl mx-auto">
+          <p className="text-lg text-[#3D3D3D] max-w-3xl">
             A clear box-by-box view of what gets encrypted, what gets stored, and how unlock behavior works.
           </p>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6 lg:gap-8">
           {infoCards.map((card) => (
-            <div key={card.title} className="zk-info-card p-6 lg:p-7 rounded-2xl glass border border-white/10">
+            <div key={card.title} className="zk-info-card bg-[#F5F5F5] p-8 rounded-2xl border border-gray-200 hover:-translate-y-1 transition-transform duration-300">
               <div
-                className={`w-12 h-12 rounded-xl bg-gradient-to-br ${card.color} flex items-center justify-center mb-5`}
+                className="w-12 h-12 rounded-full bg-[#145FE4]/10 text-[#145FE4] flex items-center justify-center mb-5"
               >
-                <card.icon className="w-6 h-6 text-white" />
+                <card.icon className="w-6 h-6" />
               </div>
-              <h3 className="text-xl font-bold text-white mb-2">{card.title}</h3>
-              <p className="text-muted-foreground leading-relaxed mb-4">{card.description}</p>
-              <div className="space-y-2">
+              <h3 className="text-xl font-semibold text-[#1A1A1A] mb-3">{card.title}</h3>
+              <p className="text-sm text-[#3D3D3D] leading-relaxed mb-5">{card.description}</p>
+              <ul className="space-y-2">
                 {card.points.map((point) => (
-                  <p key={point} className="text-sm text-slate-300">
-                    - {point}
-                  </p>
+                  <li key={point} className="text-xs text-[#3D3D3D]/80 flex items-center before:content-[''] before:w-1 before:h-1 before:bg-[#145FE4] before:rounded-full before:mr-2">
+                    {point}
+                  </li>
                 ))}
-              </div>
+              </ul>
             </div>
           ))}
         </div>

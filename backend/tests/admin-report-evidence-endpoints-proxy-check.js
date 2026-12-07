@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { grantFixtureActions } = require('./fixtures/scopedStepUp');
 const http = require('node:http');
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'jwtsecrettestpepper-0123456789abcdef';
@@ -237,6 +238,7 @@ async function run() {
         assert.equal(managerUpdateAutomationBlocked.status, 403, 'manager must not update automation');
         assert.equal(String(managerUpdateAutomationBlocked.body?.code || ''), 'ADMIN_FORBIDDEN');
 
+        await grantFixtureActions(prisma, ownerActor, 'org_policy_update');
         const ownerUpdateAutomation = await request(
             `/api/admin/organizations/${fixture.organizationId}/reports/evidence-packs/automation`,
             {

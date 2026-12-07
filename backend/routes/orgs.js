@@ -1,8 +1,22 @@
+const { logFailure } = require('../lib/secretSecurity');
+const { describeApiGuard } = require('../lib/apiGuardMetadata');
 const crypto = require('node:crypto');
 const express = require('express');
 const prisma = require('../prisma/client');
-const auth = require('../middleware/auth');
+const { accountEmailLookups, accountOwnsInvitation } = require('../lib/accountIdentity');
+const { usesPostgresql, executeStore } = require('../prisma/storeSql');
+const authenticate = require('../middleware/auth');
+const { requireOrganizationSession } = require('../middleware/organizationSession');
+const auth = requireOrganizationSession(authenticate, prisma);
 const { requireStepUp, STEP_UP_WINDOW_MS } = require('../middleware/stepUp');
+const { getAdminStepUpMode, requireAdminStepUp } = require('../admin/adminStepUp');
+const { requireAdminEndpointPolicy } = require('../admin/adminPolicyService');
+const {
+    resolveActiveDelegatedPersonaAssignment,
+    resolveEffectiveAdminAccessContext,
+    resolveRoleAdminCapabilities,
+} = require('../admin/adminAccessResolver');
+const { resolveAdminDeviceTrustState } = require('../admin/adminDeviceTrustService');
 const {
     decryptEmail,
     encryptEmail,
@@ -13,6 +27,8 @@ const {
     hashEmailLookup,
 } = require('../lib/security');
 const { createUserNotification } = require('../lib/notifications');
+const { parsePublicHttpsUrl, requestPublicHttps } = require('../lib/publicHttpsRequest');
+const { parseOrganizationPrivateMetadata, updateOrganizationPrivateMetadata } = require('../org/privateMetadataStore');
 const {
     buildOrganizationInviteLinks,
     dispatchOrganizationInviteDelivery,
@@ -27,12 +43,12 @@ const {
 } = require('../org/v3/itemEnvelopeV3');
 const { runOrgSecuritySpine, OrgSecuritySpineError } = require('../org/v3/securitySpine');
 const {
-    buildAuditChainPayload,
-    extractChainHashFromMetadata,
+    appendOrganizationAuditEvent,
 } = require('../org/v3/auditLedger');
 const {
     verifyOrganizationItemEnvelopeSignatureV3,
     verifyOrganizationGrantEnvelopeSignatureV3,
+    verifyOrganizationMemberKeyRegistration,
 } = require('../org/v3/signatureAdapter');
 const {
     validateOrganizationItemRuntimeContractV3,
@@ -50,6 +66,7 @@ const {
     resolveKeyTransparencyRootContractFromMetadata,
     upsertKeyTransparencyRootContractInMetadata,
     appendKeyTransparencyRootAnchor,
+    resolveMemberPublicKey,
     registerMemberPublicKeyInTransparency,
     revokeMemberPublicKeyInTransparency,
     listTransparencyDirectoryEntries,
@@ -72,15 +89,6 @@ const GROUP_ALLOWED_ROLES = new Set(['owner', 'admin', 'manager']);
 const VAULT_ALLOWED_ROLES = new Set(['owner', 'admin', 'manager']);
 const AUDIT_ALLOWED_ROLES = new Set(['owner', 'admin', 'manager', 'auditor']);
 const CONTINUITY_ALLOWED_ROLES = new Set(['owner', 'admin']);
-const ADMIN_DELEGATED_PERSONAS = new Set([
-    'security_admin',
-    'identity_admin',
-    'helpdesk_admin',
-    'auditor_admin',
-    'billing_admin',
-    'continuity_admin',
-]);
-const ADMIN_PERSONA_METADATA_KEY = 'adminDelegatedPersonas';
 const VAULT_PERMISSION_SUBJECT_TYPES = new Set(['member', 'group']);
 const IDENTITY_PROTOCOLS = new Set(['none', 'saml', 'oidc']);
 const INTEGRATION_PROVIDER_KEYS = ['splunk', 'microsoftSentinel', 'elastic', 'datadog', 'customWebhook', 'auditExportApi'];
@@ -240,11 +248,11 @@ const ORG_INTEGRATION_PROVIDER_ENDPOINT_RULES = Object.freeze({
     datadog: Object.freeze({
         presets: Object.freeze({
             datadog_events: Object.freeze({
-                hostIncludes: Object.freeze(['datadoghq', 'ddog-gov.com']),
+                hostIncludes: Object.freeze(['datadoghq.com', 'datadoghq.eu', 'ddog-gov.com']),
                 pathIncludes: Object.freeze(['/api/v1/events']),
             }),
             datadog_logs: Object.freeze({
-                hostIncludes: Object.freeze(['datadoghq', 'ddog-gov.com']),
+                hostIncludes: Object.freeze(['datadoghq.com', 'datadoghq.eu', 'ddog-gov.com']),
                 pathIncludes: Object.freeze(['/api/v2/logs']),
             }),
         }),
@@ -678,85 +686,6 @@ const DEFAULT_ORG_REPORTING = Object.freeze({
     updatedAt: '',
 });
 const ORG_TAG_COLUMN_SUPPORT_CACHE = new Map();
-const ROLE_ADMIN_CAPABILITY_MATRIX = Object.freeze({
-    owner: new Set([
-        'policy_read',
-        'policy_write',
-        'identity_read',
-        'identity_write',
-        'integration_read',
-        'integration_write',
-        'integration_ops',
-        'audit_read',
-        'continuity_read',
-        'continuity_write',
-    ]),
-    admin: new Set([
-        'policy_read',
-        'policy_write',
-        'identity_read',
-        'identity_write',
-        'integration_read',
-        'integration_write',
-        'integration_ops',
-        'audit_read',
-        'continuity_read',
-        'continuity_write',
-    ]),
-    manager: new Set([
-        'policy_read',
-        'identity_read',
-        'integration_read',
-        'audit_read',
-        'continuity_read',
-    ]),
-    member: new Set(),
-    guest: new Set(),
-    auditor: new Set([
-        'policy_read',
-        'identity_read',
-        'integration_read',
-        'audit_read',
-        'continuity_read',
-    ]),
-});
-const ADMIN_PERSONA_CAPABILITY_MATRIX = Object.freeze({
-    security_admin: new Set([
-        'policy_read',
-        'policy_write',
-        'integration_read',
-        'integration_write',
-        'integration_ops',
-        'audit_read',
-        'continuity_read',
-        'continuity_write',
-    ]),
-    identity_admin: new Set([
-        'identity_read',
-        'identity_write',
-        'audit_read',
-    ]),
-    helpdesk_admin: new Set([
-        'identity_read',
-        'audit_read',
-    ]),
-    auditor_admin: new Set([
-        'policy_read',
-        'identity_read',
-        'integration_read',
-        'audit_read',
-        'continuity_read',
-    ]),
-    billing_admin: new Set([
-        'audit_read',
-    ]),
-    continuity_admin: new Set([
-        'audit_read',
-        'continuity_read',
-        'continuity_write',
-    ]),
-});
-
 function errorResponse(res, status, error, code) {
     return res.status(status).json({ error, code });
 }
@@ -775,107 +704,28 @@ function normalizeRole(input) {
     return role;
 }
 
-function normalizeAdminDelegatedPersona(value) {
-    const safe = String(value || '').trim().toLowerCase();
-    if (!ADMIN_DELEGATED_PERSONAS.has(safe)) return '';
-    return safe;
+async function resolveMembershipAdminContext(membership, metadata) {
+    const assignment = await resolveActiveDelegatedPersonaAssignment(
+        prisma, membership.organizationId, membership.id, metadata
+    );
+    return resolveEffectiveAdminAccessContext(membership.role, assignment?.personas || []);
 }
 
-function normalizeAdminDelegatedPersonaList(value) {
-    const rows = Array.isArray(value) ? value : [value];
-    return Array.from(new Set(
-        rows
-            .map((entry) => normalizeAdminDelegatedPersona(entry))
-            .filter(Boolean)
-    )).slice(0, 6);
+async function hasMembershipAdminCapability(membership, metadata, capability) {
+    if (resolveRoleAdminCapabilities(membership.role).capabilities.includes(capability)) return true;
+    const accessContext = await resolveMembershipAdminContext(membership, metadata);
+    return accessContext.adminCapabilities.includes(capability);
 }
 
-function resolveDelegatedPersonaAssignmentsFromMetadata(metadata) {
-    const rawAssignments = toObjectOrEmpty(metadata?.[ADMIN_PERSONA_METADATA_KEY]);
-    const nowMs = Date.now();
-    const assignments = {};
-    for (const [memberIdRaw, assignmentRaw] of Object.entries(rawAssignments)) {
-        const memberId = sanitizeText(memberIdRaw, 120);
-        if (!memberId) continue;
-
-        const payload = (assignmentRaw && typeof assignmentRaw === 'object' && !Array.isArray(assignmentRaw))
-            ? assignmentRaw
-            : { personas: assignmentRaw };
-        const personas = normalizeAdminDelegatedPersonaList(payload.personas);
-        if (personas.length < 1) continue;
-
-        const expiresAt = toIsoDateOrEmpty(payload.expiresAt);
-        if (expiresAt) {
-            const expiresAtMs = Date.parse(expiresAt);
-            if (Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs) {
-                continue;
-            }
-        }
-        assignments[memberId] = personas;
-    }
-    return assignments;
-}
-
-function resolveMemberDelegatedPersonasFromMetadata(metadata, memberId) {
-    const safeMemberId = sanitizeText(memberId, 120);
-    if (!safeMemberId) return [];
-    const assignments = resolveDelegatedPersonaAssignmentsFromMetadata(metadata);
-    return normalizeAdminDelegatedPersonaList(assignments[safeMemberId] || []);
-}
-
-function appendMembershipAccessSource(sourceMap, capability, source) {
-    const safeCapability = sanitizeText(capability, 80);
-    const safeSource = sanitizeText(source, 120);
-    if (!safeCapability || !safeSource) return;
-    if (!sourceMap[safeCapability]) {
-        sourceMap[safeCapability] = new Set();
-    }
-    sourceMap[safeCapability].add(safeSource);
-}
-
-function encodeMembershipAccessSources(sourceMap) {
-    const encoded = {};
-    for (const [capability, sourceSet] of Object.entries(toObjectOrEmpty(sourceMap))) {
-        const sources = Array.from(sourceSet || [])
-            .map((entry) => sanitizeText(entry, 120))
-            .filter(Boolean)
-            .sort();
-        if (sources.length > 0) {
-            encoded[capability] = sources;
-        }
-    }
-    return encoded;
-}
-
-function resolveMembershipAdminCapabilitiesFromMetadata(membership, metadata) {
-    const safeRole = normalizeRole(membership?.role) || 'member';
-    const baseCapabilities = ROLE_ADMIN_CAPABILITY_MATRIX[safeRole] || new Set();
-    const capabilitySourceMap = {};
-    const capabilities = new Set(baseCapabilities);
-    for (const capability of baseCapabilities) {
-        appendMembershipAccessSource(capabilitySourceMap, capability, `role:${safeRole}`);
-    }
-    const delegatedPersonas = resolveMemberDelegatedPersonasFromMetadata(metadata, membership?.id);
-    for (const persona of delegatedPersonas) {
-        const personaCapabilities = ADMIN_PERSONA_CAPABILITY_MATRIX[persona] || new Set();
-        for (const capability of personaCapabilities) {
-            capabilities.add(capability);
-            appendMembershipAccessSource(capabilitySourceMap, capability, `persona:${persona}`);
-        }
-    }
-    return {
-        role: safeRole,
-        delegatedPersonas,
-        capabilities,
-        capabilitySources: encodeMembershipAccessSources(capabilitySourceMap),
-    };
-}
-
-function hasMembershipAdminCapability(membership, metadata, capability) {
-    const safeCapability = sanitizeText(capability, 80);
-    if (!safeCapability) return false;
-    const resolved = resolveMembershipAdminCapabilitiesFromMetadata(membership, metadata);
-    return resolved.capabilities.has(safeCapability);
+function requireOrganizationGovernance(action, minimumStepUpAction = '') {
+    const adminStepUp = requireAdminStepUp(action);
+    const fallback = minimumStepUpAction && requireStepUp(minimumStepUpAction);
+    return [
+        describeApiGuard((req, res, next) => fallback && getAdminStepUpMode() !== 'enforce'
+            ? adminStepUp(req, res, () => fallback(req, res, next))
+            : adminStepUp(req, res, next), 'requireOrganizationGovernance', action),
+        requireAdminEndpointPolicy(action),
+    ];
 }
 
 function canManageGroups(membership) {
@@ -904,6 +754,47 @@ function canAssignRole(actorRole, targetRole) {
     if (!safeActorRole || !safeTargetRole) return false;
     const allowed = ROLE_ASSIGNMENT_POLICY[safeActorRole];
     return Boolean(allowed && allowed.has(safeTargetRole));
+}
+
+async function lockOrganizationMembershipChanges(tx, organizationId) {
+    // Acquire the organization row's write lock before checking and changing membership.
+    await tx.organization.updateMany({ where: { id: organizationId }, data: { id: organizationId } });
+}
+
+async function assertCurrentMembershipRoles(tx, organizationId, actor, target = actor) {
+    const members = await tx.organizationMember.findMany({
+        where: { organizationId, id: { in: [actor.id, target.id] } },
+        select: { id: true, role: true, status: true },
+    });
+    const currentActor = members.find((member) => member.id === actor.id);
+    const currentTarget = members.find((member) => member.id === target.id);
+    if (currentActor?.status !== 'active' || currentActor.role !== actor.role) {
+        throw createOrgValidationError('Your organization membership has changed.', 'ORG_FORBIDDEN', 403);
+    }
+    if (!currentTarget || currentTarget.role !== target.role || currentTarget.status !== target.status) {
+        throw createOrgValidationError('Target membership has changed. Refresh and try again.', 'ORG_CONFLICT', 409);
+    }
+}
+
+async function assertAnotherActiveOwner(tx, organizationId, membership) {
+    if (membership.role !== 'owner' || membership.status !== 'active') return;
+    const otherOwner = await tx.organizationMember.findFirst({
+        where: { organizationId, role: 'owner', status: 'active', id: { not: membership.id } },
+        select: { id: true },
+    });
+    if (!otherOwner) {
+        throw createOrgValidationError('At least one active owner is required.', 'ORG_LAST_OWNER', 409);
+    }
+}
+
+async function revokePendingMemberInvites(tx, organizationId, userId) {
+    const account = await readInviteAccount(tx, userId);
+    const lookups = accountEmailLookups(account);
+    if (!lookups.length) return;
+    await tx.organizationInvite.updateMany({
+        where: { organizationId, emailLookupHash: { in: lookups }, status: 'pending' },
+        data: { status: 'revoked' },
+    });
 }
 
 function slugify(value) {
@@ -3231,21 +3122,6 @@ function isProvisioningActionType(actionType) {
     );
 }
 
-function parseOrganizationPrivateMetadata(rawMetadata) {
-    const revealed = revealAtRest(rawMetadata, 'organization_private_metadata');
-    const parsed = safeJsonParse(revealed);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed;
-    }
-    const legacy = String(revealed || '').trim();
-    if (legacy) {
-        return {
-            encryptedOrgMetadata: legacy,
-        };
-    }
-    return {};
-}
-
 async function resolveEffectiveKeyTransparencyRootContractFromStorage(
     organizationId,
     metadata,
@@ -3263,12 +3139,20 @@ async function resolveEffectiveKeyTransparencyRootContractFromStorage(
         nowIso,
         fallbackRootHash: sanitizeText(metadataRootContract.latestRootHash, 256),
     });
+    if (externalRootContract.code === 'ORG_INTEGRITY_ERROR') {
+        throw createOrgValidationError('External key transparency evidence failed integrity verification.', 'ORG_INTEGRITY_ERROR', 409);
+    }
 
     let rootContract = metadataRootContract;
     let source = 'metadata';
     if (externalRootContract.ok && clampInt(externalRootContract.anchorCount, 0, 5_000_000, 0) > 0) {
         const metadataAnchorCount = clampInt(metadataRootContract.anchorCount, 0, 5_000_000, 0);
         const externalAnchorCount = clampInt(externalRootContract.anchorCount, 0, 5_000_000, 0);
+        const sharedAnchorIndex = Math.min(metadataAnchorCount, externalAnchorCount) - 1;
+        if (sharedAnchorIndex >= 0
+            && metadataRootContract.anchors[sharedAnchorIndex].anchorHash !== externalRootContract.anchors[sharedAnchorIndex].anchorHash) {
+            throw createOrgValidationError('Key transparency storage histories disagree.', 'ORG_INTEGRITY_ERROR', 409);
+        }
         if (externalAnchorCount >= metadataAnchorCount) {
             rootContract = externalRootContract.rootContract;
             source = 'external';
@@ -3582,7 +3466,12 @@ async function getOrganizationTableColumns(tx, tableName) {
     if (ORG_TAG_COLUMN_SUPPORT_CACHE.has(cacheKey)) {
         return ORG_TAG_COLUMN_SUPPORT_CACHE.get(cacheKey);
     }
-    const rows = await tx.$queryRawUnsafe(`PRAGMA table_info(${safeTableName})`);
+    const rows = usesPostgresql()
+        ? await tx.$queryRaw`
+            SELECT column_name AS name FROM information_schema.columns
+            WHERE table_schema = 'public' AND table_name = ${safeTableName}
+        `
+        : await tx.$queryRawUnsafe(`PRAGMA table_info("${safeTableName}")`);
     const columns = new Set(
         (Array.isArray(rows) ? rows : [])
             .map((entry) => String(entry?.name || '').trim())
@@ -3603,8 +3492,8 @@ async function syncOrganizationItemEnvelopeTags(tx, itemId, metadata = {}) {
     if (!hasAllColumns(columns, ['ciphertextVersion', 'ciphertextKind', 'wrapHintVersion', 'wrapHintKind'])) {
         return false;
     }
-    await tx.$executeRawUnsafe(
-        'UPDATE OrganizationItem SET ciphertextVersion = ?, ciphertextKind = ?, wrapHintVersion = ?, wrapHintKind = ? WHERE id = ?',
+    await executeStore(tx,
+        'UPDATE "OrganizationItem" SET "ciphertextVersion" = ?, "ciphertextKind" = ?, "wrapHintVersion" = ?, "wrapHintKind" = ? WHERE "id" = ?',
         clampInt(metadata.ciphertextVersion, 1, 10000, 1),
         sanitizeText(metadata.ciphertextKind, 120) || 'legacy-organization-item-envelope',
         clampInt(metadata.wrapHintVersion, 1, 10000, 1),
@@ -3621,8 +3510,8 @@ async function syncOrganizationItemWrapHintTags(tx, itemId, metadata = {}) {
     if (!hasAllColumns(columns, ['wrapHintVersion', 'wrapHintKind'])) {
         return false;
     }
-    await tx.$executeRawUnsafe(
-        'UPDATE OrganizationItem SET wrapHintVersion = ?, wrapHintKind = ? WHERE id = ?',
+    await executeStore(tx,
+        'UPDATE "OrganizationItem" SET "wrapHintVersion" = ?, "wrapHintKind" = ? WHERE "id" = ?',
         clampInt(metadata.wrapHintVersion, 1, 10000, 1),
         sanitizeText(metadata.wrapHintKind, 80) || 'legacy-wrapped-item-key',
         safeItemId
@@ -3637,8 +3526,8 @@ async function syncOrganizationItemVersionEnvelopeTags(tx, itemVersionId, metada
     if (!hasAllColumns(columns, ['ciphertextVersion', 'ciphertextKind', 'wrapHintVersion', 'wrapHintKind'])) {
         return false;
     }
-    await tx.$executeRawUnsafe(
-        'UPDATE OrganizationItemVersion SET ciphertextVersion = ?, ciphertextKind = ?, wrapHintVersion = ?, wrapHintKind = ? WHERE id = ?',
+    await executeStore(tx,
+        'UPDATE "OrganizationItemVersion" SET "ciphertextVersion" = ?, "ciphertextKind" = ?, "wrapHintVersion" = ?, "wrapHintKind" = ? WHERE "id" = ?',
         clampInt(metadata.ciphertextVersion, 1, 10000, 1),
         sanitizeText(metadata.ciphertextKind, 120) || 'legacy-organization-item-envelope',
         clampInt(metadata.wrapHintVersion, 1, 10000, 1),
@@ -3655,8 +3544,8 @@ async function syncOrganizationGrantEnvelopeTags(tx, grantId, metadata = {}) {
     if (!hasAllColumns(columns, ['grantEnvelopeVersion', 'grantEnvelopeKind', 'grantEnvelopeScope'])) {
         return false;
     }
-    await tx.$executeRawUnsafe(
-        'UPDATE OrganizationAccessGrant SET grantEnvelopeVersion = ?, grantEnvelopeKind = ?, grantEnvelopeScope = ? WHERE id = ?',
+    await executeStore(tx,
+        'UPDATE "OrganizationAccessGrant" SET "grantEnvelopeVersion" = ?, "grantEnvelopeKind" = ?, "grantEnvelopeScope" = ? WHERE "id" = ?',
         clampInt(metadata.grantEnvelopeVersion, 1, 10000, 1),
         sanitizeText(metadata.grantEnvelopeKind, 120) || 'legacy-grant-envelope',
         sanitizeText(metadata.grantEnvelopeScope, 120) || ORG_GRANT_ENVELOPE_SCOPE,
@@ -3925,15 +3814,10 @@ function normalizeScimEndpoint(value) {
     if (!safe) return '';
     let parsed;
     try {
-        parsed = new URL(safe);
+        parsed = parsePublicHttpsUrl(safe);
     } catch {
         return '';
     }
-    if (!['http:', 'https:'].includes(String(parsed.protocol || '').toLowerCase())) {
-        return '';
-    }
-    parsed.username = '';
-    parsed.password = '';
     parsed.search = '';
     parsed.hash = '';
     parsed.pathname = String(parsed.pathname || '').replace(/\/+$/, '');
@@ -3955,7 +3839,7 @@ function validateIdentityScimEndpointPreset(endpoint, presetId) {
     }
     const hostIncludes = Array.isArray(rule.hostIncludes) ? rule.hostIncludes : [];
     if (hostIncludes.length > 0) {
-        const hostMatched = hostIncludes.some((needle) => parsed.host.includes(String(needle || '').toLowerCase()));
+        const hostMatched = hostIncludes.some((domain) => matchesProviderDomain(parsed.host, domain));
         if (!hostMatched) {
             return {
                 valid: false,
@@ -4103,7 +3987,7 @@ async function fetchJsonWithTimeout(url, { method = 'GET', headers = {}, timeout
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), timeoutMs);
     try {
-        const response = await fetch(url, {
+        const response = await requestPublicHttps(url, {
             method,
             headers,
             signal: controller.signal,
@@ -4668,13 +4552,9 @@ function normalizeIntegrationProviderKey(value) {
     return INTEGRATION_PROVIDER_KEYS.includes(safe) ? safe : '';
 }
 
-function isLocalIntegrationEndpointHost(hostname) {
-    const safeHost = String(hostname || '').trim().toLowerCase();
-    if (!safeHost) return false;
-    return safeHost === 'localhost'
-        || safeHost === '127.0.0.1'
-        || safeHost === '::1'
-        || safeHost.endsWith('.localhost');
+function matchesProviderDomain(hostname, domain) {
+    const suffix = String(domain || '').trim().toLowerCase().replace(/^\./, '');
+    return Boolean(suffix && (hostname === suffix || hostname.endsWith(`.${suffix}`)));
 }
 
 function parseIntegrationEndpointForValidation(endpoint) {
@@ -4688,26 +4568,16 @@ function parseIntegrationEndpointForValidation(endpoint) {
     }
     let parsed;
     try {
-        parsed = new URL(safeEndpoint);
+        parsed = parsePublicHttpsUrl(safeEndpoint);
     } catch {
         return {
             valid: false,
             code: 'endpoint_invalid_format',
-            reason: 'Endpoint must be a valid URL.',
+            reason: 'Endpoint must be a public HTTPS URL without credentials.',
         };
     }
-    const protocol = String(parsed.protocol || '').toLowerCase();
-    const host = String(parsed.hostname || '').toLowerCase();
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, '');
     const pathname = String(parsed.pathname || '').toLowerCase();
-    const isHttps = protocol === 'https:';
-    const isHttpLocal = protocol === 'http:' && isLocalIntegrationEndpointHost(host);
-    if (!isHttps && !isHttpLocal) {
-        return {
-            valid: false,
-            code: 'endpoint_protocol_invalid',
-            reason: 'Endpoint must use HTTPS (HTTP allowed only for localhost testing).',
-        };
-    }
     return {
         valid: true,
         host,
@@ -4752,7 +4622,7 @@ function validateIntegrationProviderEndpoint({ provider, presetId = '', endpoint
     const pathIncludes = Array.isArray(rule.pathIncludes) ? rule.pathIncludes : [];
 
     if (hostIncludes.length > 0) {
-        const hostMatched = hostIncludes.some((needle) => parsed.host.includes(String(needle || '').toLowerCase()));
+        const hostMatched = hostIncludes.some((domain) => matchesProviderDomain(parsed.host, domain));
         if (!hostMatched) {
             return {
                 valid: false,
@@ -5430,10 +5300,11 @@ function buildIntegrationDeliveryRequestPayload({
     sourceDeliveryId,
     deliveryId,
     correlationFields,
+    deliveryType,
 }) {
     const generatedAt = new Date().toISOString();
     return {
-        eventType: 'organization_integration_retry_delivery',
+        eventType: deliveryType === 'integration_test' ? 'organization_integration_test_delivery' : 'organization_integration_retry_delivery',
         contractVersion: ORG_INTEGRATION_DELIVERY_SIGNING_CONTRACT_VERSION,
         organizationId: sanitizeText(organizationId, 120),
         provider: sanitizeText(provider, 80),
@@ -5690,6 +5561,7 @@ async function executeIntegrationDeliveryAttempt({
     authType,
     authSecret,
     correlationFields,
+    deliveryType = 'integration_retry',
 }) {
     const safeEndpoint = sanitizeText(endpoint, 1024);
     const normalizedMode = String(mode || 'live').trim().toLowerCase() === 'simulate' ? 'simulate' : 'live';
@@ -5703,6 +5575,7 @@ async function executeIntegrationDeliveryAttempt({
         sourceDeliveryId,
         deliveryId,
         correlationFields,
+        deliveryType,
     });
     const deliveryPayload = resolveIntegrationDeliveryPayloadAdapter({
         provider,
@@ -5828,7 +5701,7 @@ async function executeIntegrationDeliveryAttempt({
     try {
         const headers = {
             'content-type': contentType,
-            'x-zerokey-delivery-type': 'integration_retry',
+            'x-zerokey-delivery-type': deliveryType,
             'x-zerokey-provider': sanitizeText(provider, 80),
             'x-zerokey-provider-preset': sanitizeText(presetId, 80),
             'x-zerokey-provider-transport': sanitizeText(transport, 40),
@@ -5841,7 +5714,7 @@ async function executeIntegrationDeliveryAttempt({
         if (auth?.headers) {
             Object.assign(headers, auth.headers);
         }
-        const response = await fetch(safeEndpoint, {
+        const response = await requestPublicHttps(safeEndpoint, {
             method: 'POST',
             headers,
             body: payloadText,
@@ -6247,7 +6120,7 @@ async function acquireIntegrationDeliveryWorkerLease({
         const updated = await prisma.organization.updateMany({
             where: {
                 id: safeOrganizationId,
-                updatedAt: organization.updatedAt,
+                encryptedPrivateMetadata: organization.encryptedPrivateMetadata,
             },
             data: {
                 encryptedPrivateMetadata: protectAtRest(
@@ -6332,7 +6205,7 @@ async function releaseIntegrationDeliveryWorkerLease({
         const updated = await prisma.organization.updateMany({
             where: {
                 id: safeOrganizationId,
-                updatedAt: organization.updatedAt,
+                encryptedPrivateMetadata: organization.encryptedPrivateMetadata,
             },
             data: {
                 encryptedPrivateMetadata: protectAtRest(
@@ -6355,59 +6228,7 @@ async function releaseIntegrationDeliveryWorkerLease({
     };
 }
 
-async function logOrgActivity(tx, {
-    organizationId,
-    actorMemberId = null,
-    actionType,
-    targetType = null,
-    targetId = null,
-    metadata = null,
-}) {
-    const baseMetadata = toObjectOrEmpty(metadata);
-    const metadataForHash = {
-        ...baseMetadata,
-    };
-    delete metadataForHash.auditChain;
-    const previousEntry = await tx.organizationActivityLog.findFirst({
-        where: { organizationId },
-        orderBy: [
-            { createdAt: 'desc' },
-            { id: 'desc' },
-        ],
-        select: {
-            metadataJson: true,
-        },
-    });
-    const previousChainHash = extractChainHashFromMetadata(previousEntry?.metadataJson);
-    const auditChain = buildAuditChainPayload({
-        organizationId,
-        actorMemberId,
-        actionType,
-        targetType,
-        targetId,
-        metadata: metadataForHash,
-        previousChainHash,
-    });
-    const mergedMetadata = {
-        ...metadataForHash,
-        auditChain: {
-            v: 1,
-            previousChainHash: auditChain.previousChainHash,
-            eventHash: auditChain.eventHash,
-            chainHash: auditChain.chainHash,
-        },
-    };
-    await tx.organizationActivityLog.create({
-        data: {
-            organizationId,
-            actorMemberId,
-            actionType,
-            targetType,
-            targetId,
-            metadataJson: safeJsonString(mergedMetadata),
-        },
-    });
-}
+const logOrgActivity = appendOrganizationAuditEvent;
 
 async function getActiveMembership(organizationId, userId) {
     return prisma.organizationMember.findFirst({
@@ -6427,7 +6248,9 @@ function hasPrivilegedRole(membership) {
 }
 
 async function requireActiveMembership(req, res, organizationId) {
-    const membership = await getActiveMembership(organizationId, req.user.user.id);
+    const membership = req.organizationMembership?.organizationId === organizationId
+        ? req.organizationMembership
+        : await getActiveMembership(organizationId, req.user.user.id);
     if (!membership) {
         errorResponse(res, 404, 'Organization membership not found.', 'ORG_NOT_FOUND');
         return null;
@@ -6829,14 +6652,15 @@ function summarizeInviteScope(scopeJson) {
     };
 }
 
-async function resolveCurrentUserEmailLookupHash(userId) {
-    const safeUserId = String(userId || '').trim();
-    if (!safeUserId) return '';
-    const user = await prisma.user.findUnique({
-        where: { id: safeUserId },
-        select: { emailLookupHash: true },
+async function readInviteAccount(client, userId) {
+    const account = await client.user.findUnique({
+        where: { id: userId },
+        select: { emailLookupHash: true, emailEncrypted: true },
     });
-    return String(user?.emailLookupHash || '').trim();
+    const lookups = accountEmailLookups(account);
+    if (!lookups.length) return null;
+    const owners = await client.user.count({ where: { emailLookupHash: { in: lookups } } });
+    return owners === 1 ? account : null;
 }
 
 async function acceptOrganizationInviteForUser(invite, userId) {
@@ -6847,6 +6671,28 @@ async function acceptOrganizationInviteForUser(invite, userId) {
     ).values());
 
     return prisma.$transaction(async (tx) => {
+        await lockOrganizationMembershipChanges(tx, invite.organizationId);
+        const currentInvite = await tx.organizationInvite.findUnique({ where: { id: invite.id } });
+        if (!currentInvite || currentInvite.status !== 'pending'
+            || currentInvite.organizationId !== invite.organizationId
+            || currentInvite.inviteTokenHash !== invite.inviteTokenHash
+            || currentInvite.emailLookupHash !== invite.emailLookupHash
+            || currentInvite.scopeJson !== invite.scopeJson || currentInvite.role !== invite.role) {
+            throw createOrgValidationError('Invite is no longer pending.', 'ORG_INVITE_INVALID', 409);
+        }
+        if (!accountOwnsInvitation(await readInviteAccount(tx, userId), currentInvite)) {
+            throw createOrgValidationError('Invite does not belong to current account.', 'ORG_INVITE_FORBIDDEN', 403);
+        }
+        if (currentInvite.expiresAt.getTime() <= Date.now()) {
+            throw createOrgValidationError('Invite expired.', 'ORG_INVITE_EXPIRED', 410);
+        }
+        const inviter = await tx.organizationMember.findFirst({
+            where: { id: currentInvite.createdByMemberId, organizationId: invite.organizationId, status: 'active' },
+            select: { role: true },
+        });
+        if (!canAssignRole(inviter?.role, currentInvite.role)) {
+            throw createOrgValidationError('Invite is no longer authorized.', 'ORG_INVITE_FORBIDDEN', 403);
+        }
         const existingMembership = await tx.organizationMember.findFirst({
             where: {
                 organizationId: invite.organizationId,
@@ -6856,10 +6702,12 @@ async function acceptOrganizationInviteForUser(invite, userId) {
 
         let membership;
         if (existingMembership) {
+            if (existingMembership.status !== 'pending') {
+                throw createOrgValidationError('An invitation cannot change an existing membership.', 'ORG_INVITE_FORBIDDEN', 403);
+            }
             membership = await tx.organizationMember.update({
                 where: { id: existingMembership.id },
                 data: {
-                    role: invite.role,
                     status: 'active',
                     joinedAt: existingMembership.joinedAt || new Date(),
                     lastActiveAt: new Date(),
@@ -6972,14 +6820,21 @@ async function acceptOrganizationInviteForUser(invite, userId) {
             appliedVaultPermissionCount += 1;
         }
 
-        await tx.organizationInvite.update({
-            where: { id: invite.id },
+        const acceptedAt = new Date();
+        const accepted = await tx.organizationInvite.updateMany({
+            where: {
+                id: currentInvite.id, organizationId: currentInvite.organizationId, status: 'pending',
+                email: currentInvite.email, emailLookupHash: currentInvite.emailLookupHash,
+                inviteTokenHash: currentInvite.inviteTokenHash, role: currentInvite.role, scopeJson: currentInvite.scopeJson,
+                expiresAt: { gt: acceptedAt },
+            },
             data: {
                 status: 'accepted',
-                acceptedAt: new Date(),
+                acceptedAt,
                 acceptedByUserId: userId,
             },
         });
+        if (accepted.count !== 1) throw createOrgValidationError('Invite changed. Refresh and try again.', 'ORG_INVITE_INVALID', 409);
 
         await logOrgActivity(tx, {
             organizationId: invite.organizationId,
@@ -7077,7 +6932,7 @@ function handleOrgRouteError(res, error) {
             'ORG_SCHEMA_NOT_READY'
         );
     }
-    console.error(`[orgs] ${error?.message || error}`);
+    logFailure('Organization request');
     return errorResponse(res, 500, 'Server error', 'ORG_INTERNAL_ERROR');
 }
 
@@ -7107,10 +6962,10 @@ router.get('/', auth, async (req, res) => {
         });
 
         return res.json({
-            organizations: memberships.map((membership) => {
+            organizations: await Promise.all(memberships.map(async (membership) => {
                 const orgRow = membership.organization || {};
                 const metadata = parseOrganizationPrivateMetadata(orgRow.encryptedPrivateMetadata);
-                const adminContext = resolveMembershipAdminCapabilitiesFromMetadata(membership, metadata);
+                const adminContext = await resolveMembershipAdminContext(membership, metadata);
                 const {
                     encryptedPrivateMetadata: _encryptedPrivateMetadata,
                     ...safeOrganization
@@ -7122,10 +6977,10 @@ router.get('/', auth, async (req, res) => {
                     memberId: membership.id,
                     memberStatus: membership.status,
                     delegatedPersonas: adminContext.delegatedPersonas,
-                    adminCapabilities: Array.from(adminContext.capabilities).sort(),
-                    adminCapabilitySources: adminContext.capabilitySources,
+                    adminCapabilities: adminContext.adminCapabilities,
+                    adminCapabilitySources: adminContext.adminCapabilitySources,
                 };
-            }),
+            })),
         });
     } catch (error) {
         return handleOrgRouteError(res, error);
@@ -7508,7 +7363,7 @@ router.get('/:orgId/roles/matrix', auth, async (req, res) => {
     }
 });
 
-router.put('/:orgId/members/:memberId/role', auth, async (req, res) => {
+router.put('/:orgId/members/:memberId/role', auth, requireStepUp('org_member_role_update'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     const memberId = String(req.params.memberId || '').trim();
     const nextRole = normalizeRole(req.body?.role);
@@ -7556,8 +7411,8 @@ router.put('/:orgId/members/:memberId/role', auth, async (req, res) => {
         if (targetMembership.id === actorMembership.id && targetMembership.role !== nextRole) {
             return errorResponse(res, 409, 'Self role change is blocked. Use another owner/admin account.', 'ORG_ROLE_SELF_CHANGE_BLOCKED');
         }
-        if (targetMembership.role === 'owner' && actorMembership.role !== 'owner') {
-            return errorResponse(res, 403, 'Only owner can modify owner role members.', 'ORG_FORBIDDEN');
+        if (!canAssignRole(actorMembership.role, targetMembership.role)) {
+            return errorResponse(res, 403, 'Target role is outside your member management scope.', 'ORG_FORBIDDEN');
         }
         if (targetMembership.role === nextRole) {
             return res.json({
@@ -7569,20 +7424,9 @@ router.put('/:orgId/members/:memberId/role', auth, async (req, res) => {
         }
 
         const updated = await prisma.$transaction(async (tx) => {
-            if (targetMembership.role === 'owner' && nextRole !== 'owner') {
-                const ownerCount = await tx.organizationMember.count({
-                    where: {
-                        organizationId,
-                        role: 'owner',
-                        status: 'active',
-                    },
-                });
-                if (ownerCount <= 1) {
-                    const conflictError = new Error('Cannot remove last active owner.');
-                    conflictError.code = 'ORG_LAST_OWNER';
-                    throw conflictError;
-                }
-            }
+            await lockOrganizationMembershipChanges(tx, organizationId);
+            await assertCurrentMembershipRoles(tx, organizationId, actorMembership, targetMembership);
+            await assertAnotherActiveOwner(tx, organizationId, targetMembership);
 
             const row = await tx.organizationMember.update({
                 where: {
@@ -7671,11 +7515,11 @@ router.put('/:orgId/members/:memberId/status', auth, requireStepUp('org_member_s
         if (targetMembership.id === actorMembership.id) {
             return errorResponse(res, 409, 'Self status update is blocked. Use another owner/admin account.', 'ORG_STATUS_SELF_CHANGE_BLOCKED');
         }
-        if (targetMembership.role === 'owner' && actorMembership.role !== 'owner') {
-            return errorResponse(res, 403, 'Only owner can change owner member status.', 'ORG_FORBIDDEN');
+        if (!canAssignRole(actorMembership.role, targetMembership.role)) {
+            return errorResponse(res, 403, 'Target role is outside your member management scope.', 'ORG_FORBIDDEN');
         }
-        if (targetMembership.status === 'removed') {
-            return errorResponse(res, 409, 'Removed member status cannot be changed.', 'ORG_VALIDATION_FAILED');
+        if (targetMembership.status === 'pending' && nextStatus === 'active') {
+            return errorResponse(res, 409, 'Pending membership must be accepted by the invitee.', 'ORG_VALIDATION_FAILED');
         }
 
         const currentStatus = String(targetMembership.status || '').toLowerCase();
@@ -7689,19 +7533,11 @@ router.put('/:orgId/members/:memberId/status', auth, requireStepUp('org_member_s
         }
 
         const result = await prisma.$transaction(async (tx) => {
-            if (targetMembership.role === 'owner' && currentStatus === 'active' && nextStatus !== 'active') {
-                const ownerCount = await tx.organizationMember.count({
-                    where: {
-                        organizationId,
-                        role: 'owner',
-                        status: 'active',
-                    },
-                });
-                if (ownerCount <= 1) {
-                    const conflictError = new Error('Cannot suspend last active owner.');
-                    conflictError.code = 'ORG_LAST_OWNER';
-                    throw conflictError;
-                }
+            await lockOrganizationMembershipChanges(tx, organizationId);
+            await assertCurrentMembershipRoles(tx, organizationId, actorMembership, targetMembership);
+            if (nextStatus === 'suspended') {
+                await assertAnotherActiveOwner(tx, organizationId, targetMembership);
+                await revokePendingMemberInvites(tx, organizationId, targetMembership.userId);
             }
 
             const revokedOrgSessions = nextStatus === 'suspended'
@@ -7713,21 +7549,6 @@ router.put('/:orgId/members/:memberId/status', auth, requireStepUp('org_member_s
                     },
                     data: {
                         status: 'revoked',
-                        revokedAt: new Date(),
-                    },
-                })
-                : { count: 0 };
-
-            const revokedUserSessions = nextStatus === 'suspended'
-                ? await tx.userSession.updateMany({
-                    where: {
-                        userId: targetMembership.userId,
-                        revokedAt: null,
-                        expiresAt: {
-                            gt: new Date(),
-                        },
-                    },
-                    data: {
                         revokedAt: new Date(),
                     },
                 })
@@ -7757,7 +7578,7 @@ router.put('/:orgId/members/:memberId/status', auth, requireStepUp('org_member_s
                     nextStatus,
                     targetEmail: decryptEmail(targetMembership.user?.emailEncrypted || ''),
                     revokedOrgSessionCount: revokedOrgSessions.count,
-                    revokedUserSessionCount: revokedUserSessions.count,
+                    revokedUserSessionCount: 0,
                 },
             });
 
@@ -7765,7 +7586,7 @@ router.put('/:orgId/members/:memberId/status', auth, requireStepUp('org_member_s
                 memberId: updated.id,
                 status: updated.status,
                 revokedOrgSessionCount: revokedOrgSessions.count,
-                revokedUserSessionCount: revokedUserSessions.count,
+                revokedUserSessionCount: 0,
             };
         });
 
@@ -8147,29 +7968,25 @@ router.delete('/:orgId/groups/:groupId/members/:memberId', auth, async (req, res
             return errorResponse(res, 404, 'Group not found.', 'ORG_NOT_FOUND');
         }
 
-        const removed = await prisma.organizationGroupMember.deleteMany({
-            where: {
-                groupId: group.id,
-                organizationMemberId: memberId,
-            },
+        const removed = await prisma.$transaction(async (tx) => {
+            const result = await tx.organizationGroupMember.deleteMany({
+                where: { groupId: group.id, organizationMemberId: memberId },
+            });
+            if (result.count > 0) {
+                await logOrgActivity(tx, {
+                    organizationId,
+                    actorMemberId: actorMembership.id,
+                    actionType: 'group_member_removed',
+                    targetType: 'organization_group',
+                    targetId: group.id,
+                    metadata: { memberId, groupName: revealAtRest(group.name, 'group_name') },
+                });
+            }
+            return result;
         });
         if (removed.count < 1) {
             return errorResponse(res, 404, 'Group membership mapping not found.', 'ORG_NOT_FOUND');
         }
-
-        await prisma.organizationActivityLog.create({
-            data: {
-                organizationId,
-                actorMemberId: actorMembership.id,
-                actionType: 'group_member_removed',
-                targetType: 'organization_group',
-                targetId: group.id,
-                metadataJson: safeJsonString({
-                    memberId,
-                    groupName: revealAtRest(group.name, 'group_name'),
-                }),
-            },
-        });
 
         return res.json({
             groupId: group.id,
@@ -8205,7 +8022,7 @@ router.get('/:orgId/settings/identity', auth, async (req, res) => {
 
         const metadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const canReadIdentity = AUDIT_ALLOWED_ROLES.has(String(actorMembership.role || '').toLowerCase())
-            || hasMembershipAdminCapability(actorMembership, metadata, 'identity_read');
+            || await hasMembershipAdminCapability(actorMembership, metadata, 'identity_read');
         if (!canReadIdentity) {
             return errorResponse(res, 403, 'Identity settings access requires delegated identity scope.', 'ORG_FORBIDDEN');
         }
@@ -8221,7 +8038,7 @@ router.get('/:orgId/settings/identity', auth, async (req, res) => {
     }
 });
 
-router.put('/:orgId/settings/identity', auth, async (req, res) => {
+router.put('/:orgId/settings/identity', auth, ...requireOrganizationGovernance('ADMIN_IDENTITY_SETTINGS_UPDATE'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -8244,7 +8061,7 @@ router.put('/:orgId/settings/identity', auth, async (req, res) => {
 
         const existingMetadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const canWriteIdentity = hasPrivilegedRole(actorMembership)
-            || hasMembershipAdminCapability(actorMembership, existingMetadata, 'identity_write');
+            || await hasMembershipAdminCapability(actorMembership, existingMetadata, 'identity_write');
         if (!canWriteIdentity) {
             return errorResponse(res, 403, 'Identity settings update requires delegated identity-write scope.', 'ORG_FORBIDDEN');
         }
@@ -8264,18 +8081,10 @@ router.put('/:orgId/settings/identity', auth, async (req, res) => {
         };
 
         const saved = await prisma.$transaction(async (tx) => {
-            const updated = await tx.organization.update({
-                where: { id: organizationId },
-                data: {
-                    encryptedPrivateMetadata: protectAtRest(
-                        safeJsonString(nextMetadata),
-                        'organization_private_metadata'
-                    ),
-                },
-                select: {
-                    updatedAt: true,
-                },
-            });
+            const updated = await updateOrganizationPrivateMetadata(
+                tx, organizationId, organization.encryptedPrivateMetadata,
+                protectAtRest(safeJsonString(nextMetadata), 'organization_private_metadata')
+            );
 
             await logOrgActivity(tx, {
                 organizationId,
@@ -8376,7 +8185,7 @@ router.get('/:orgId/settings/integrations', auth, async (req, res) => {
 
         const metadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const canReadIntegrations = AUDIT_ALLOWED_ROLES.has(String(actorMembership.role || '').toLowerCase())
-            || hasMembershipAdminCapability(actorMembership, metadata, 'integration_read');
+            || await hasMembershipAdminCapability(actorMembership, metadata, 'integration_read');
         if (!canReadIntegrations) {
             return errorResponse(res, 403, 'Integration settings access requires delegated integration-read scope.', 'ORG_FORBIDDEN');
         }
@@ -8424,7 +8233,7 @@ router.get('/:orgId/settings/integrations/providers/:provider/onboarding-contrac
 
         const metadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const canReadIntegrations = AUDIT_ALLOWED_ROLES.has(String(actorMembership.role || '').toLowerCase())
-            || hasMembershipAdminCapability(actorMembership, metadata, 'integration_read');
+            || await hasMembershipAdminCapability(actorMembership, metadata, 'integration_read');
         if (!canReadIntegrations) {
             return errorResponse(res, 403, 'Integration settings access requires delegated integration-read scope.', 'ORG_FORBIDDEN');
         }
@@ -8452,7 +8261,7 @@ router.get('/:orgId/settings/integrations/providers/:provider/onboarding-contrac
     }
 });
 
-router.put('/:orgId/settings/integrations', auth, async (req, res) => {
+router.put('/:orgId/settings/integrations', auth, ...requireOrganizationGovernance('ADMIN_SIEM_DESTINATION_UPDATE'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -8475,7 +8284,7 @@ router.put('/:orgId/settings/integrations', auth, async (req, res) => {
 
         const existingMetadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const canWriteIntegrations = hasPrivilegedRole(actorMembership)
-            || hasMembershipAdminCapability(actorMembership, existingMetadata, 'integration_write');
+            || await hasMembershipAdminCapability(actorMembership, existingMetadata, 'integration_write');
         if (!canWriteIntegrations) {
             return errorResponse(res, 403, 'Integration settings update requires delegated integration-write scope.', 'ORG_FORBIDDEN');
         }
@@ -8563,18 +8372,10 @@ router.put('/:orgId/settings/integrations', auth, async (req, res) => {
         }
 
         const saved = await prisma.$transaction(async (tx) => {
-            const updated = await tx.organization.update({
-                where: { id: organizationId },
-                data: {
-                    encryptedPrivateMetadata: protectAtRest(
-                        safeJsonString(nextMetadata),
-                        'organization_private_metadata'
-                    ),
-                },
-                select: {
-                    updatedAt: true,
-                },
-            });
+            const updated = await updateOrganizationPrivateMetadata(
+                tx, organizationId, organization.encryptedPrivateMetadata,
+                protectAtRest(safeJsonString(nextMetadata), 'organization_private_metadata')
+            );
 
             await logOrgActivity(tx, {
                 organizationId,
@@ -8729,7 +8530,7 @@ router.get('/:orgId/settings/integrations/deliveries/dead-letter', auth, async (
     }
 });
 
-router.post('/:orgId/settings/integrations/deliveries/dead-letter/:deadLetterId/replay', auth, async (req, res) => {
+router.post('/:orgId/settings/integrations/deliveries/dead-letter/:deadLetterId/replay', auth, ...requireOrganizationGovernance('ADMIN_SIEM_DELIVERY_REPLAY'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     const deadLetterId = sanitizeText(req.params.deadLetterId, 120);
     if (!organizationId || !deadLetterId) {
@@ -8890,7 +8691,7 @@ router.post('/:orgId/settings/integrations/deliveries/dead-letter/:deadLetterId/
     }
 });
 
-router.post('/:orgId/settings/integrations/deliveries/test', auth, async (req, res) => {
+router.post('/:orgId/settings/integrations/deliveries/test', auth, ...requireOrganizationGovernance('ADMIN_SIEM_DELIVERY_TEST'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -8916,7 +8717,7 @@ router.post('/:orgId/settings/integrations/deliveries/test', auth, async (req, r
 
         const existingMetadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const canOperateIntegrations = hasPrivilegedRole(actorMembership)
-            || hasMembershipAdminCapability(actorMembership, existingMetadata, 'integration_ops');
+            || await hasMembershipAdminCapability(actorMembership, existingMetadata, 'integration_ops');
         if (!canOperateIntegrations) {
             return errorResponse(res, 403, 'Integration delivery test requires delegated integration-ops scope.', 'ORG_FORBIDDEN');
         }
@@ -8925,7 +8726,7 @@ router.post('/:orgId/settings/integrations/deliveries/test', auth, async (req, r
             ...toObjectOrEmpty(existingSettings.providers?.[provider]),
             providerKey: provider,
         });
-        const endpoint = sanitizeText(req.body?.endpoint, 1024) || currentProviderState.endpoint || existingSettings.webhookUrl || '';
+        const endpoint = currentProviderState.endpoint || existingSettings.webhookUrl || '';
         const endpointValidation = validateIntegrationProviderEndpoint({
             provider,
             presetId: currentProviderState.presetId,
@@ -8944,118 +8745,60 @@ router.post('/:orgId/settings/integrations/deliveries/test', auth, async (req, r
                 }],
             });
         }
-        const statusRaw = String(req.body?.status || '').trim().toLowerCase();
-        const outcomeStatus = statusRaw === 'failed'
-            ? 'failed'
-            : statusRaw === 'delivered'
-                ? 'delivered'
-                : (endpoint ? 'delivered' : 'failed');
-        const httpStatus = clampInt(req.body?.httpStatus, 0, 599, outcomeStatus === 'failed' ? 503 : 202);
-        const latencyMs = clampInt(req.body?.latencyMs, 0, 120000, clampInt(Math.random() * 500, 10, 8000, 120));
-        const errorText = outcomeStatus === 'failed'
-            ? sanitizeText(req.body?.error, 300) || (endpoint ? 'simulated_delivery_failure' : 'endpoint_not_configured')
-            : '';
-
-        const delivery = createIntegrationDeliveryEntry({
-            provider,
-            status: outcomeStatus,
+        const deliveryId = crypto.randomUUID();
+        const signingSecrets = resolveIntegrationSigningSecretsFromMetadata(existingMetadata);
+        const authSecrets = resolveIntegrationAuthSecretsFromMetadata(existingMetadata);
+        const outcome = await executeIntegrationDeliveryAttempt({
+            mode: 'live',
+            deliveryType: 'integration_test',
             endpoint,
+            provider,
+            presetId: currentProviderState.presetId,
+            transport: currentProviderState.transport,
+            organizationId,
+            deliveryId,
+            sourceDeliveryId: deliveryId,
+            timeoutMs: currentProviderState.timeoutMs,
+            signingMode: currentProviderState.signingMode,
+            signingSecret: resolveIntegrationProviderSigningSecret(provider, signingSecrets),
+            signingKeyId: currentProviderState.signingKeyId,
+            signatureVersion: currentProviderState.signatureVersion,
+            authType: currentProviderState.authType,
+            authSecret: resolveIntegrationProviderAuthSecret(provider, currentProviderState.authType, authSecrets),
+            correlationFields: existingSettings.correlationFields,
+        });
+        const delivery = createIntegrationDeliveryEntry({
+            ...outcome,
+            id: deliveryId,
+            provider,
+            status: outcome.status === 'failed' ? 'failed' : 'delivered',
+            endpoint: maskEndpointForLogs(endpoint),
             attempt: 1,
-            httpStatus,
-            latencyMs,
-            error: errorText,
-            replayOfId: '',
         });
 
-        const backlogNext = outcomeStatus === 'failed'
-            ? clampInt(existingSettings.failedDeliveries + 1, 0, 1000000, 0)
-            : existingSettings.failedDeliveries;
-        const queueNext = outcomeStatus === 'failed'
-            ? enqueueIntegrationDeliveryRetry(existingSettings, delivery, {
-                reason: errorText,
-                httpStatus,
-            })
-            : removeIntegrationDeliveryQueueBySource(existingSettings.deliveryQueue, delivery.id);
-        const nextProviderState = {
-            ...currentProviderState,
-            enabled: outcomeStatus === 'failed' ? currentProviderState.enabled : true,
-            endpoint: endpoint || currentProviderState.endpoint,
-            status: outcomeStatus === 'failed'
-                ? (currentProviderState.enabled ? 'degraded' : 'not_connected')
-                : 'connected',
-            lastSuccessAt: outcomeStatus === 'failed' ? currentProviderState.lastSuccessAt : delivery.createdAt,
-            lastFailureAt: outcomeStatus === 'failed' ? delivery.createdAt : currentProviderState.lastFailureAt,
-            lastError: outcomeStatus === 'failed' ? errorText : '',
-        };
-        const nextSettings = sanitizeIntegrationSettings({
-            ...existingSettings,
-            providers: {
-                ...existingSettings.providers,
-                [provider]: nextProviderState,
-            },
-            failedDeliveries: backlogNext,
-            lastSuccessfulExportAt: outcomeStatus === 'failed'
-                ? existingSettings.lastSuccessfulExportAt
-                : delivery.createdAt,
-            deliveryLog: appendIntegrationDeliveryLog(existingSettings.deliveryLog, delivery),
-            deliveryQueue: queueNext,
-        });
-        const nextMetadata = {
-            ...existingMetadata,
-            integrationSettings: nextSettings,
-        };
-
-        const saved = await prisma.$transaction(async (tx) => {
-            const updated = await tx.organization.update({
-                where: { id: organizationId },
-                data: {
-                    encryptedPrivateMetadata: protectAtRest(
-                        safeJsonString(nextMetadata),
-                        'organization_private_metadata'
-                    ),
-                },
-                select: {
-                    updatedAt: true,
-                },
-            });
-            await logOrgActivity(tx, {
-                organizationId,
-                actorMemberId: actorMembership.id,
-                actionType: 'integration_delivery_tested',
-                targetType: 'organization_integration_settings',
-                targetId: organizationId,
-                metadata: {
-                    provider,
-                    presetId: sanitizeText(nextProviderState.presetId, 80),
-                    transport: sanitizeText(nextProviderState.transport, 40),
-                    status: delivery.status,
-                    deliveryId: delivery.id,
-                    endpoint: delivery.endpoint,
-                    httpStatus: delivery.httpStatus,
-                    latencyMs: delivery.latencyMs,
-                    failedDeliveries: nextSettings.failedDeliveries,
-                    queueDepth: Array.isArray(nextSettings.deliveryQueue) ? nextSettings.deliveryQueue.length : 0,
-                    deadLetterDepth: Array.isArray(nextSettings.deadLetterLog) ? nextSettings.deadLetterLog.length : 0,
-                },
-            });
-            return updated;
-        });
-
+        await prisma.$transaction(tx => logOrgActivity(tx, {
+            organizationId,
+            actorMemberId: actorMembership.id,
+            actionType: 'integration_delivery_tested',
+            targetType: 'organization_integration_settings',
+            targetId: organizationId,
+            metadata: { provider, status: delivery.status, deliveryId, httpStatus: delivery.httpStatus,
+                latencyMs: delivery.latencyMs, endpoint: delivery.endpoint },
+        }));
         return res.json({
             organizationId,
             delivery,
-            settings: nextSettings,
+            settings: existingSettings,
             providerCatalog: buildIntegrationProviderCatalog(),
-            providerObservability: buildIntegrationProviderObservability(nextSettings, Date.now()),
-            retentionSummary: buildIntegrationRetentionSummary(nextSettings, Date.now()),
-            updatedAt: saved.updatedAt,
+            providerObservability: buildIntegrationProviderObservability(existingSettings, Date.now()),
+            retentionSummary: buildIntegrationRetentionSummary(existingSettings, Date.now()),
         });
     } catch (error) {
         return handleOrgRouteError(res, error);
     }
 });
 
-router.post('/:orgId/settings/integrations/deliveries/:deliveryId/replay', auth, async (req, res) => {
+router.post('/:orgId/settings/integrations/deliveries/:deliveryId/replay', auth, ...requireOrganizationGovernance('ADMIN_SIEM_DELIVERY_REPLAY'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     const deliveryId = sanitizeText(req.params.deliveryId, 120);
     if (!organizationId || !deliveryId) {
@@ -9077,7 +8820,7 @@ router.post('/:orgId/settings/integrations/deliveries/:deliveryId/replay', auth,
 
         const existingMetadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const canOperateIntegrations = hasPrivilegedRole(actorMembership)
-            || hasMembershipAdminCapability(actorMembership, existingMetadata, 'integration_ops');
+            || await hasMembershipAdminCapability(actorMembership, existingMetadata, 'integration_ops');
         if (!canOperateIntegrations) {
             return errorResponse(res, 403, 'Integration delivery replay requires delegated integration-ops scope.', 'ORG_FORBIDDEN');
         }
@@ -9088,152 +8831,13 @@ router.post('/:orgId/settings/integrations/deliveries/:deliveryId/replay', auth,
             return errorResponse(res, 404, 'Delivery event not found.', 'ORG_NOT_FOUND');
         }
 
-        const provider = normalizeIntegrationProviderKey(req.body?.provider)
-            || normalizeIntegrationProviderKey(previousDelivery.provider)
-            || 'customWebhook';
-        const currentProviderState = sanitizeIntegrationProvider({
-            ...toObjectOrEmpty(existingSettings.providers?.[provider]),
-            providerKey: provider,
-        });
-        const endpoint = sanitizeText(req.body?.endpoint, 1024)
-            || sanitizeText(previousDelivery.endpoint, 1024)
-            || currentProviderState.endpoint
-            || existingSettings.webhookUrl
-            || '';
-        const endpointValidation = validateIntegrationProviderEndpoint({
-            provider,
-            presetId: currentProviderState.presetId,
-            endpoint,
-            enabled: true,
-        });
-        if (!endpointValidation.valid) {
-            return res.status(400).json({
-                error: endpointValidation.reason || 'Invalid integration provider endpoint.',
-                code: 'ORG_VALIDATION_FAILED',
-                details: [{
-                    provider,
-                    presetId: sanitizeText(currentProviderState.presetId, 80),
-                    endpoint: maskEndpointForLogs(endpoint),
-                    validationCode: sanitizeText(endpointValidation.code, 80),
-                }],
-            });
-        }
-        const statusRaw = String(req.body?.status || '').trim().toLowerCase();
-        const replayStatus = statusRaw === 'failed' ? 'failed' : 'replayed';
-        const httpStatus = clampInt(req.body?.httpStatus, 0, 599, replayStatus === 'failed' ? 502 : 202);
-        const latencyMs = clampInt(req.body?.latencyMs, 0, 120000, clampInt(Math.random() * 500, 10, 8000, 140));
-        const errorText = replayStatus === 'failed'
-            ? sanitizeText(req.body?.error, 300) || 'replay_delivery_failed'
-            : '';
-        const attempt = clampInt(previousDelivery.attempt, 1, 50, 1) + 1;
-        const delivery = createIntegrationDeliveryEntry({
-            provider,
-            status: replayStatus,
-            endpoint,
-            attempt,
-            httpStatus,
-            latencyMs,
-            error: errorText,
-            replayOfId: deliveryId,
-        });
-
-        const previousStatus = String(previousDelivery.status || '').toLowerCase();
-        const backlogDelta = replayStatus === 'failed'
-            ? (previousStatus === 'failed' ? 0 : 1)
-            : (previousStatus === 'failed' ? -1 : 0);
-        const failedDeliveries = clampInt(existingSettings.failedDeliveries + backlogDelta, 0, 1000000, 0);
-        const queueAfterSourceClear = removeIntegrationDeliveryQueueBySource(existingSettings.deliveryQueue, deliveryId);
-        const queueNext = replayStatus === 'failed'
-            ? enqueueIntegrationDeliveryRetry({
-                ...existingSettings,
-                deliveryQueue: queueAfterSourceClear,
-                failedDeliveries,
-            }, delivery, {
-                reason: errorText,
-                httpStatus,
-            })
-            : queueAfterSourceClear;
-        const nextProviderState = {
-            ...currentProviderState,
-            enabled: replayStatus === 'failed' ? currentProviderState.enabled : true,
-            endpoint: endpoint || currentProviderState.endpoint,
-            status: replayStatus === 'failed'
-                ? (currentProviderState.enabled ? 'degraded' : 'not_connected')
-                : 'connected',
-            lastSuccessAt: replayStatus === 'failed' ? currentProviderState.lastSuccessAt : delivery.createdAt,
-            lastFailureAt: replayStatus === 'failed' ? delivery.createdAt : currentProviderState.lastFailureAt,
-            lastError: replayStatus === 'failed' ? errorText : '',
-        };
-        const nextSettings = sanitizeIntegrationSettings({
-            ...existingSettings,
-            providers: {
-                ...existingSettings.providers,
-                [provider]: nextProviderState,
-            },
-            failedDeliveries,
-            lastSuccessfulExportAt: replayStatus === 'failed'
-                ? existingSettings.lastSuccessfulExportAt
-                : delivery.createdAt,
-            deliveryLog: appendIntegrationDeliveryLog(existingSettings.deliveryLog, delivery),
-            deliveryQueue: queueNext,
-        });
-        const nextMetadata = {
-            ...existingMetadata,
-            integrationSettings: nextSettings,
-        };
-
-        const saved = await prisma.$transaction(async (tx) => {
-            const updated = await tx.organization.update({
-                where: { id: organizationId },
-                data: {
-                    encryptedPrivateMetadata: protectAtRest(
-                        safeJsonString(nextMetadata),
-                        'organization_private_metadata'
-                    ),
-                },
-                select: {
-                    updatedAt: true,
-                },
-            });
-            await logOrgActivity(tx, {
-                organizationId,
-                actorMemberId: actorMembership.id,
-                actionType: 'integration_delivery_replayed',
-                targetType: 'organization_integration_settings',
-                targetId: organizationId,
-                metadata: {
-                    provider,
-                    presetId: sanitizeText(nextProviderState.presetId, 80),
-                    transport: sanitizeText(nextProviderState.transport, 40),
-                    status: delivery.status,
-                    deliveryId: delivery.id,
-                    replayOfId: deliveryId,
-                    endpoint: delivery.endpoint,
-                    httpStatus: delivery.httpStatus,
-                    latencyMs: delivery.latencyMs,
-                    failedDeliveries: nextSettings.failedDeliveries,
-                    queueDepth: Array.isArray(nextSettings.deliveryQueue) ? nextSettings.deliveryQueue.length : 0,
-                    deadLetterDepth: Array.isArray(nextSettings.deadLetterLog) ? nextSettings.deadLetterLog.length : 0,
-                },
-            });
-            return updated;
-        });
-
-        return res.json({
-            organizationId,
-            delivery,
-            settings: nextSettings,
-            providerCatalog: buildIntegrationProviderCatalog(),
-            providerObservability: buildIntegrationProviderObservability(nextSettings, Date.now()),
-            retentionSummary: buildIntegrationRetentionSummary(nextSettings, Date.now()),
-            updatedAt: saved.updatedAt,
-        });
+        return errorResponse(res, 409, 'This delivery stores outcome details only. Replaying it requires the original event payload.', 'ORG_DELIVERY_PAYLOAD_UNAVAILABLE');
     } catch (error) {
         return handleOrgRouteError(res, error);
     }
 });
 
-router.post('/:orgId/settings/integrations/deliveries/process-queue', auth, async (req, res) => {
+router.post('/:orgId/settings/integrations/deliveries/process-queue', auth, ...requireOrganizationGovernance('ADMIN_SIEM_QUEUE_PROCESS'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -9249,6 +8853,9 @@ router.post('/:orgId/settings/integrations/deliveries/process-queue', auth, asyn
             ORG_INTEGRATION_DELIVERY_PROCESS_LIMIT_DEFAULT
         );
         const mode = String(req.body?.mode || 'live').trim().toLowerCase() === 'simulate' ? 'simulate' : 'live';
+        if (mode === 'simulate') {
+            return errorResponse(res, 400, 'Process queued deliveries in live mode.', 'ORG_DELIVERY_LIVE_MODE_REQUIRED');
+        }
         const forceStatus = String(req.body?.forceStatus || '').trim().toLowerCase() === 'failed' ? 'failed' : 'replayed';
         const requestedTimeoutRaw = Number.parseInt(String(req.body?.timeoutMs ?? ''), 10);
         const timeoutMs = Number.isFinite(requestedTimeoutRaw)
@@ -9269,7 +8876,7 @@ router.post('/:orgId/settings/integrations/deliveries/process-queue', auth, asyn
 
         const existingMetadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const canOperateIntegrations = hasPrivilegedRole(actorMembership)
-            || hasMembershipAdminCapability(actorMembership, existingMetadata, 'integration_ops');
+            || await hasMembershipAdminCapability(actorMembership, existingMetadata, 'integration_ops');
         if (!canOperateIntegrations) {
             return errorResponse(res, 403, 'Integration delivery queue processing requires delegated integration-ops scope.', 'ORG_FORBIDDEN');
         }
@@ -9610,7 +9217,7 @@ router.get('/:orgId/identity/provisioning-events', auth, async (req, res) => {
         }
         const scopeMetadata = parseOrganizationPrivateMetadata(organizationScope.encryptedPrivateMetadata);
         const canReadProvisioningEvents = AUDIT_ALLOWED_ROLES.has(String(actorMembership.role || '').toLowerCase())
-            || hasMembershipAdminCapability(actorMembership, scopeMetadata, 'identity_read');
+            || await hasMembershipAdminCapability(actorMembership, scopeMetadata, 'identity_read');
         if (!canReadProvisioningEvents) {
             return errorResponse(res, 403, 'Provisioning event access requires delegated identity-read scope.', 'ORG_FORBIDDEN');
         }
@@ -9737,7 +9344,7 @@ router.get('/:orgId/identity/provisioning-events', auth, async (req, res) => {
     }
 });
 
-router.post('/:orgId/identity/scim-sync-now', auth, async (req, res) => {
+router.post('/:orgId/identity/scim-sync-now', auth, ...requireOrganizationGovernance('ADMIN_SCIM_SYNC_RUN'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -9760,7 +9367,7 @@ router.post('/:orgId/identity/scim-sync-now', auth, async (req, res) => {
 
         const existingMetadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const canRunScimSync = hasPrivilegedRole(actorMembership)
-            || hasMembershipAdminCapability(actorMembership, existingMetadata, 'identity_write');
+            || await hasMembershipAdminCapability(actorMembership, existingMetadata, 'identity_write');
         if (!canRunScimSync) {
             return errorResponse(res, 403, 'SCIM sync action requires delegated identity-write scope.', 'ORG_FORBIDDEN');
         }
@@ -9773,18 +9380,8 @@ router.post('/:orgId/identity/scim-sync-now', auth, async (req, res) => {
         const resolvedScimProviderPreset = sanitizeScimProviderPreset(
             connector.providerPreset || currentSettings.scimProviderPreset
         );
-        const hasLegacyCounters = req.body && (
-            typeof req.body.syncedMembers !== 'undefined'
-            || typeof req.body.syncedGroups !== 'undefined'
-            || typeof req.body.failedMembers !== 'undefined'
-        );
-        if (!connector.endpoint && !hasLegacyCounters) {
-            return errorResponse(
-                res,
-                400,
-                'SCIM endpoint is required. Save scimBaseUrl in identity settings or provide connector.endpoint.',
-                'ORG_SCIM_ENDPOINT_REQUIRED'
-            );
+        if (!connector.endpoint) {
+            return errorResponse(res, 400, 'Configure a public HTTPS SCIM endpoint before discovery.', 'ORG_SCIM_ENDPOINT_REQUIRED');
         }
         if (connector.endpoint) {
             const endpointValidation = validateIdentityScimEndpointPreset(
@@ -9809,11 +9406,11 @@ router.post('/:orgId/identity/scim-sync-now', auth, async (req, res) => {
         const nowIso = new Date().toISOString();
         const warningMessages = [];
         let status = 'success';
-        let syncedMembers = 0;
-        let syncedGroups = 0;
+        let discoveredMembers = 0;
+        let discoveredGroups = 0;
         let failedMembers = 0;
-        let actionType = 'identity_scim_sync_completed';
-        let mode = connector.endpoint ? 'live_connector' : 'fallback_payload';
+        let actionType = 'identity_scim_discovery_completed';
+        const mode = 'discovery';
         let latencyMs = 0;
         let syncError = null;
 
@@ -9829,10 +9426,10 @@ router.post('/:orgId/identity/scim-sync-now', auth, async (req, res) => {
                     pageSize: connector.pageSize,
                     maxPages: connector.maxPages,
                 });
-                syncedMembers = membersSync.count;
+                discoveredMembers = membersSync.count;
                 if (membersSync.truncated) {
                     status = 'warning';
-                    warningMessages.push(`Users sync truncated at ${membersSync.count} rows due to maxPages limit.`);
+                    warningMessages.push(`User discovery truncated at ${membersSync.count} rows due to maxPages limit.`);
                 }
 
                 if (!connector.skipGroups) {
@@ -9845,16 +9442,16 @@ router.post('/:orgId/identity/scim-sync-now', auth, async (req, res) => {
                             pageSize: connector.pageSize,
                             maxPages: connector.maxPages,
                         });
-                        syncedGroups = groupsSync.count;
+                        discoveredGroups = groupsSync.count;
                         if (groupsSync.truncated) {
                             status = 'warning';
-                            warningMessages.push(`Groups sync truncated at ${groupsSync.count} rows due to maxPages limit.`);
+                            warningMessages.push(`Group discovery truncated at ${groupsSync.count} rows due to maxPages limit.`);
                         }
                     } catch (groupsError) {
                         if (isOptionalScimCollectionError(groupsError)) {
                             status = 'warning';
-                            warningMessages.push('Groups endpoint not available on provider. User sync completed without group sync.');
-                            syncedGroups = 0;
+                            warningMessages.push('The provider does not expose a Groups collection.');
+                            discoveredGroups = 0;
                         } else {
                             throw groupsError;
                         }
@@ -9863,55 +9460,25 @@ router.post('/:orgId/identity/scim-sync-now', auth, async (req, res) => {
                 latencyMs = Date.now() - startedAt;
             } catch (liveSyncError) {
                 status = 'failed';
-                actionType = 'identity_scim_sync_failed';
+                actionType = 'identity_scim_discovery_failed';
                 failedMembers = Math.max(1, failedMembers);
                 syncError = toScimSyncErrorDetails(liveSyncError);
                 warningMessages.push(syncError.message);
                 latencyMs = Date.now() - startedAt;
             }
-        } else {
-            mode = 'fallback_payload';
-            syncedMembers = clampInt(req.body?.syncedMembers, 0, 500000, 0);
-            syncedGroups = clampInt(req.body?.syncedGroups, 0, 500000, 0);
-            failedMembers = clampInt(req.body?.failedMembers, 0, 500000, 0);
-            status = failedMembers > 0 ? 'warning' : 'success';
-            if (failedMembers > 0) {
-                warningMessages.push('Fallback payload includes failed members.');
-            }
         }
 
-        if (status === 'warning' && actionType !== 'identity_scim_sync_failed') {
-            actionType = 'identity_scim_sync_warning';
+        if (status === 'warning' && actionType !== 'identity_scim_discovery_failed') {
+            actionType = 'identity_scim_discovery_warning';
         } else if (status === 'success') {
-            actionType = 'identity_scim_sync_completed';
+            actionType = 'identity_scim_discovery_completed';
         }
 
         if (status !== 'failed' && failedMembers < 0) {
             failedMembers = 0;
         }
 
-        const nextSettings = sanitizeIdentitySettings({
-            ...currentSettings,
-            scimLastSyncAt: nowIso,
-            provisioningFailures: failedMembers,
-        });
-
-        const nextMetadata = {
-            ...existingMetadata,
-            identitySettings: nextSettings,
-        };
-
         await prisma.$transaction(async (tx) => {
-            await tx.organization.update({
-                where: { id: organizationId },
-                data: {
-                    encryptedPrivateMetadata: protectAtRest(
-                        safeJsonString(nextMetadata),
-                        'organization_private_metadata'
-                    ),
-                },
-            });
-
             await logOrgActivity(tx, {
                 organizationId,
                 actorMemberId: actorMembership.id,
@@ -9928,18 +9495,18 @@ router.post('/:orgId/identity/scim-sync-now', auth, async (req, res) => {
                     timeoutMs: connector.timeoutMs,
                     pageSize: connector.pageSize,
                     maxPages: connector.maxPages,
-                    syncedMembers,
-                    syncedGroups,
+                    discoveredMembers,
+                    discoveredGroups,
                     failedMembers,
                     warningCount: warningMessages.length,
                     warnings: warningMessages,
                     syncError,
                     summary: status === 'failed'
-                        ? 'SCIM sync failed.'
+                        ? 'SCIM discovery failed.'
                         : status === 'warning'
-                            ? 'SCIM sync completed with warnings.'
-                            : 'SCIM sync completed successfully.',
-                    details: `members:${syncedMembers} groups:${syncedGroups} failed:${failedMembers} mode:${mode}`,
+                            ? 'SCIM discovery completed with warnings.'
+                            : 'SCIM discovery completed.',
+                    details: `members:${discoveredMembers} groups:${discoveredGroups} failed:${failedMembers} mode:${mode}`,
                     latencyMs,
                 },
             });
@@ -9947,14 +9514,16 @@ router.post('/:orgId/identity/scim-sync-now', auth, async (req, res) => {
 
         return res.json({
             organizationId,
-            settings: nextSettings,
+            settings: currentSettings,
             sync: {
                 provider: 'scim',
                 status,
                 mode,
                 scimProviderPreset: resolvedScimProviderPreset,
-                syncedMembers,
-                syncedGroups,
+                syncedMembers: 0,
+                syncedGroups: 0,
+                discoveredMembers,
+                discoveredGroups,
                 failedMembers,
                 warningCount: warningMessages.length,
                 warnings: warningMessages,
@@ -9968,7 +9537,7 @@ router.post('/:orgId/identity/scim-sync-now', auth, async (req, res) => {
     }
 });
 
-router.post('/:orgId/identity/providers/test', auth, requireStepUp('org_policy_update'), async (req, res) => {
+router.post('/:orgId/identity/providers/test', auth, ...requireOrganizationGovernance('ADMIN_IDENTITY_PROVIDER_TEST', 'org_policy_update'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -10013,7 +9582,7 @@ router.post('/:orgId/identity/providers/test', auth, requireStepUp('org_policy_u
             requestedScimPresetId || currentIdentitySettings.scimProviderPreset
         );
         const canRunProviderTest = hasPrivilegedRole(actorMembership)
-            || hasMembershipAdminCapability(actorMembership, scopeMetadata, 'identity_write');
+            || await hasMembershipAdminCapability(actorMembership, scopeMetadata, 'identity_write');
         if (!canRunProviderTest) {
             return errorResponse(res, 403, 'Identity provider test requires delegated identity-write scope.', 'ORG_FORBIDDEN');
         }
@@ -10042,15 +9611,12 @@ router.post('/:orgId/identity/providers/test', auth, requireStepUp('org_policy_u
         let errorMessage = '';
 
         try {
-            const controller = new AbortController();
-            const timeout = setTimeout(() => controller.abort(), timeoutMs);
             const headers = buildScimRequestHeaders(connector);
-            const response = await fetch(endpoint, {
+            const response = await requestPublicHttps(endpoint, {
                 method,
                 headers,
-                signal: controller.signal,
+                signal: AbortSignal.timeout(timeoutMs),
             });
-            clearTimeout(timeout);
             latencyMs = Date.now() - startedAt;
             httpStatus = Number(response.status || 0);
             statusText = sanitizeText(response.statusText, 120);
@@ -10123,7 +9689,7 @@ router.get('/:orgId/continuity/packages', auth, async (req, res) => {
         }
         const scopeMetadata = parseOrganizationPrivateMetadata(organizationScope.encryptedPrivateMetadata);
         const canReadContinuity = AUDIT_ALLOWED_ROLES.has(String(actorMembership.role || '').toLowerCase())
-            || hasMembershipAdminCapability(actorMembership, scopeMetadata, 'continuity_read');
+            || await hasMembershipAdminCapability(actorMembership, scopeMetadata, 'continuity_read');
         if (!canReadContinuity) {
             return errorResponse(res, 403, 'Continuity package access requires delegated continuity-read scope.', 'ORG_FORBIDDEN');
         }
@@ -10163,7 +9729,7 @@ router.get('/:orgId/continuity/packages', auth, async (req, res) => {
     }
 });
 
-router.post('/:orgId/continuity/packages', auth, requireStepUp('org_continuity_update'), async (req, res) => {
+router.post('/:orgId/continuity/packages', auth, ...requireOrganizationGovernance('ADMIN_CONTINUITY_PACKAGE_CREATE', 'org_continuity_update'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -10191,7 +9757,7 @@ router.post('/:orgId/continuity/packages', auth, requireStepUp('org_continuity_u
         }
         const scopeMetadata = parseOrganizationPrivateMetadata(organizationScope.encryptedPrivateMetadata);
         const canWriteContinuity = canManageContinuity(actorMembership)
-            || hasMembershipAdminCapability(actorMembership, scopeMetadata, 'continuity_write');
+            || await hasMembershipAdminCapability(actorMembership, scopeMetadata, 'continuity_write');
         if (!canWriteContinuity) {
             return errorResponse(res, 403, 'Continuity package update requires delegated continuity-write scope.', 'ORG_FORBIDDEN');
         }
@@ -10241,7 +9807,7 @@ router.post('/:orgId/continuity/packages', auth, requireStepUp('org_continuity_u
     }
 });
 
-router.put('/:orgId/continuity/packages/:packageId/status', auth, requireStepUp('org_continuity_update'), async (req, res) => {
+router.put('/:orgId/continuity/packages/:packageId/status', auth, ...requireOrganizationGovernance('ADMIN_CONTINUITY_PACKAGE_STATUS_UPDATE', 'org_continuity_update'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     const packageId = String(req.params.packageId || '').trim();
     if (!organizationId || !packageId) {
@@ -10266,7 +9832,7 @@ router.put('/:orgId/continuity/packages/:packageId/status', auth, requireStepUp(
         }
         const scopeMetadata = parseOrganizationPrivateMetadata(organizationScope.encryptedPrivateMetadata);
         const canWriteContinuity = canManageContinuity(actorMembership)
-            || hasMembershipAdminCapability(actorMembership, scopeMetadata, 'continuity_write');
+            || await hasMembershipAdminCapability(actorMembership, scopeMetadata, 'continuity_write');
         if (!canWriteContinuity) {
             return errorResponse(res, 403, 'Continuity package update requires delegated continuity-write scope.', 'ORG_FORBIDDEN');
         }
@@ -10346,7 +9912,7 @@ router.get('/:orgId/device-sessions', auth, async (req, res) => {
             where: {
                 organizationId,
                 status: {
-                    in: ['active', 'pending', 'suspended'],
+                    in: includeRevoked ? ['active', 'suspended', 'removed'] : ['active'],
                 },
             },
             select: {
@@ -10375,85 +9941,23 @@ router.get('/:orgId/device-sessions', auth, async (req, res) => {
             });
         }
 
-        const memberByUserId = new Map(members.map((row) => [row.userId, row]));
+        const memberById = new Map(members.map((row) => [row.id, row]));
         const memberIds = members.map((row) => row.id);
-        const userIds = members.map((row) => row.userId);
         const now = new Date();
-
-        const [userSessions, organizationSessions, userDevices] = await Promise.all([
-            prisma.userSession.findMany({
-                where: {
-                    userId: {
-                        in: userIds,
-                    },
-                    ...(includeRevoked
-                        ? {}
-                        : {
-                            revokedAt: null,
-                        }),
-                },
-                orderBy: {
-                    lastSeenAt: 'desc',
-                },
-                take: 400,
-                select: {
-                    id: true,
-                    userId: true,
-                    deviceId: true,
-                    createdAt: true,
-                    lastSeenAt: true,
-                    expiresAt: true,
-                    revokedAt: true,
-                    stepUpAt: true,
-                    stepUpMethod: true,
-                },
-            }),
-            prisma.organizationSession.findMany({
-                where: {
-                    organizationId,
-                    organizationMemberId: {
-                        in: memberIds,
-                    },
-                    ...(includeRevoked
-                        ? {}
-                        : {
-                            status: {
-                                not: 'revoked',
-                            },
-                        }),
-                },
-                select: {
-                    organizationMemberId: true,
-                    sessionId: true,
-                    status: true,
-                    revokedAt: true,
-                },
-            }),
-            prisma.userDevice.findMany({
-                where: {
-                    userId: {
-                        in: userIds,
-                    },
-                },
-                select: {
-                    userId: true,
-                    deviceId: true,
-                    deviceNumber: true,
-                    label: true,
-                    lastSeenAt: true,
-                    keyRegisteredAt: true,
-                },
-            }),
-        ]);
-
-        const orgSessionMap = new Map();
-        for (const row of organizationSessions) {
-            orgSessionMap.set(`${row.organizationMemberId}:${row.sessionId}`, row);
-        }
-        const deviceMap = new Map();
-        for (const row of userDevices) {
-            deviceMap.set(`${row.userId}:${row.deviceId}`, row);
-        }
+        const organizationSessions = await prisma.organizationSession.findMany({
+            where: {
+                organizationId,
+                organizationMemberId: { in: memberIds },
+                ...(includeRevoked ? {} : { status: 'active' }),
+            },
+            orderBy: { createdAt: 'desc' },
+            take: 400,
+        });
+        const userSessions = await prisma.userSession.findMany({
+            where: { id: { in: organizationSessions.map((session) => session.sessionId) } },
+            select: { id: true, userId: true, expiresAt: true, revokedAt: true },
+        });
+        const userSessionById = new Map(userSessions.map((session) => [session.id, session]));
 
         let activeCount = 0;
         let expiredCount = 0;
@@ -10461,45 +9965,36 @@ router.get('/:orgId/device-sessions', auth, async (req, res) => {
         const memberWithSessionSet = new Set();
         const uniqueDeviceSet = new Set();
 
-        const sessions = userSessions
-            .map((session) => {
-                const membership = memberByUserId.get(session.userId);
-                if (!membership) return null;
-
-                const orgSession = orgSessionMap.get(`${membership.id}:${session.id}`);
-                const deviceRow = session.deviceId
-                    ? deviceMap.get(`${session.userId}:${session.deviceId}`) || null
-                    : null;
-                const baseStatus = session.revokedAt
+        const sessions = organizationSessions
+            .map((orgSession) => {
+                const membership = memberById.get(orgSession.organizationMemberId);
+                const session = userSessionById.get(orgSession.sessionId);
+                if (!membership || (session && session.userId !== membership.userId)) return null;
+                const status = orgSession.status === 'revoked' || session?.revokedAt
                     ? 'revoked'
-                    : (session.expiresAt.getTime() <= now.getTime() ? 'expired' : 'active');
-                const status = orgSession?.status === 'revoked' ? 'revoked' : baseStatus;
+                    : (!session || session.expiresAt <= now ? 'expired' : 'active');
                 if (!includeRevoked && status === 'revoked') return null;
 
                 memberWithSessionSet.add(membership.id);
-                if (session.deviceId) uniqueDeviceSet.add(`${session.userId}:${session.deviceId}`);
+                const deviceId = orgSession.deviceId
+                    ? crypto.createHash('sha256').update(`${organizationId}:${orgSession.deviceId}`).digest('hex')
+                    : '';
+                if (deviceId) uniqueDeviceSet.add(deviceId);
                 if (status === 'active') activeCount += 1;
                 else if (status === 'expired') expiredCount += 1;
                 else revokedCount += 1;
 
                 return {
-                    sessionId: session.id,
+                    sessionId: orgSession.id,
                     memberId: membership.id,
                     memberEmail: decryptEmail(membership.user?.emailEncrypted || ''),
                     memberRole: membership.role,
                     memberStatus: membership.status,
                     status,
-                    createdAt: session.createdAt,
-                    lastSeenAt: session.lastSeenAt,
-                    expiresAt: session.expiresAt,
-                    revokedAt: orgSession?.revokedAt || session.revokedAt || null,
-                    deviceId: session.deviceId || '',
-                    deviceLabel: deviceRow?.label || '',
-                    deviceNumber: deviceRow?.deviceNumber || null,
-                    deviceLastSeenAt: deviceRow?.lastSeenAt || null,
-                    deviceKeyRegisteredAt: deviceRow?.keyRegisteredAt || null,
-                    stepUpAt: session.stepUpAt || null,
-                    stepUpMethod: session.stepUpMethod || '',
+                    createdAt: orgSession.createdAt,
+                    expiresAt: session?.expiresAt || null,
+                    revokedAt: orgSession.revokedAt,
+                    deviceId,
                 };
             })
             .filter(Boolean);
@@ -10534,16 +10029,7 @@ router.post('/:orgId/device-sessions/:sessionId/revoke', auth, requireStepUp('or
             return errorResponse(res, 403, 'Session revoke requires owner/admin role.', 'ORG_FORBIDDEN');
         }
 
-        const session = await prisma.userSession.findUnique({
-            where: { id: sessionId },
-            select: {
-                id: true,
-                userId: true,
-                deviceId: true,
-                revokedAt: true,
-                expiresAt: true,
-            },
-        });
+        const session = await prisma.organizationSession.findFirst({ where: { id: sessionId, organizationId } });
         if (!session) {
             return errorResponse(res, 404, 'Session not found.', 'ORG_NOT_FOUND');
         }
@@ -10551,7 +10037,7 @@ router.post('/:orgId/device-sessions/:sessionId/revoke', auth, requireStepUp('or
         const targetMembership = await prisma.organizationMember.findFirst({
             where: {
                 organizationId,
-                userId: session.userId,
+                id: session.organizationMemberId,
             },
             select: {
                 id: true,
@@ -10562,50 +10048,29 @@ router.post('/:orgId/device-sessions/:sessionId/revoke', auth, requireStepUp('or
         if (!targetMembership || targetMembership.status === 'removed') {
             return errorResponse(res, 404, 'Session does not belong to an active organization member.', 'ORG_NOT_FOUND');
         }
-        if (targetMembership.role === 'owner' && actorMembership.role !== 'owner') {
-            return errorResponse(res, 403, 'Only owner can revoke owner session.', 'ORG_FORBIDDEN');
+        if (targetMembership.id !== actorMembership.id && !canAssignRole(actorMembership.role, targetMembership.role)) {
+            return errorResponse(res, 403, 'Target role is outside your member management scope.', 'ORG_FORBIDDEN');
         }
 
         const revokedAt = session.revokedAt || new Date();
         const result = await prisma.$transaction(async (tx) => {
-            if (!session.revokedAt) {
-                await tx.userSession.update({
-                    where: { id: session.id },
-                    data: { revokedAt },
-                });
-            }
-
-            await tx.organizationSession.upsert({
-                where: {
-                    id: `${organizationId}:${targetMembership.id}:${session.id}`,
-                },
-                update: {
-                    status: 'revoked',
-                    revokedAt,
-                },
-                create: {
-                    id: `${organizationId}:${targetMembership.id}:${session.id}`,
-                    organizationId,
-                    organizationMemberId: targetMembership.id,
-                    sessionId: session.id,
-                    deviceId: session.deviceId || null,
-                    status: 'revoked',
-                    revokedAt,
-                },
+            await lockOrganizationMembershipChanges(tx, organizationId);
+            await assertCurrentMembershipRoles(tx, organizationId, actorMembership, targetMembership);
+            const revoked = await tx.organizationSession.updateMany({
+                where: { id: session.id, organizationId, status: 'active' },
+                data: { status: 'revoked', revokedAt },
             });
 
             await logOrgActivity(tx, {
                 organizationId,
                 actorMemberId: actorMembership.id,
                 actionType: 'organization_session_revoked',
-                targetType: 'user_session',
+                targetType: 'organization_session',
                 targetId: session.id,
                 metadata: {
                     memberId: targetMembership.id,
                     memberRole: targetMembership.role,
-                    deviceId: session.deviceId || null,
-                    previouslyRevoked: Boolean(session.revokedAt),
-                    expiresAt: session.expiresAt,
+                    previouslyRevoked: revoked.count === 0,
                     reason: sanitizeText(req.body?.reason || 'manual_revoke', 160),
                 },
             });
@@ -10724,7 +10189,7 @@ router.get('/:orgId/policy-engine/rules', auth, async (req, res) => {
 
         const metadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const canReadPolicy = AUDIT_ALLOWED_ROLES.has(String(actorMembership.role || '').toLowerCase())
-            || hasMembershipAdminCapability(actorMembership, metadata, 'policy_read');
+            || await hasMembershipAdminCapability(actorMembership, metadata, 'policy_read');
         if (!canReadPolicy) {
             return errorResponse(res, 403, 'Policy engine access requires delegated policy-read scope.', 'ORG_FORBIDDEN');
         }
@@ -10764,7 +10229,7 @@ router.put('/:orgId/policy-engine/rules', auth, requireStepUp('org_policy_update
         const nowIso = new Date().toISOString();
         const existingMetadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const canWritePolicy = hasPrivilegedRole(actorMembership)
-            || hasMembershipAdminCapability(actorMembership, existingMetadata, 'policy_write');
+            || await hasMembershipAdminCapability(actorMembership, existingMetadata, 'policy_write');
         if (!canWritePolicy) {
             return errorResponse(res, 403, 'Policy engine update requires delegated policy-write scope.', 'ORG_FORBIDDEN');
         }
@@ -11518,7 +10983,7 @@ router.get('/:orgId/reports/compliance', auth, async (req, res) => {
     }
 });
 
-router.put('/:orgId/reports/compliance/control-mappings', auth, requireStepUp('org_policy_update'), async (req, res) => {
+router.put('/:orgId/reports/compliance/control-mappings', auth, ...requireOrganizationGovernance('ADMIN_REPORT_COMPLIANCE_CONTROL_MAPPINGS_UPDATE', 'org_policy_update'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -11631,7 +11096,7 @@ router.get('/:orgId/reports/compliance/review-workflow', auth, async (req, res) 
     }
 });
 
-router.put('/:orgId/reports/compliance/review-workflow', auth, requireStepUp('org_policy_update'), async (req, res) => {
+router.put('/:orgId/reports/compliance/review-workflow', auth, ...requireOrganizationGovernance('ADMIN_REPORT_COMPLIANCE_REVIEW_WORKFLOW_UPDATE', 'org_policy_update'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -11706,7 +11171,7 @@ router.put('/:orgId/reports/compliance/review-workflow', auth, requireStepUp('or
     }
 });
 
-router.post('/:orgId/reports/compliance/attestations', auth, async (req, res) => {
+router.post('/:orgId/reports/compliance/attestations', auth, ...requireOrganizationGovernance('ADMIN_REPORT_COMPLIANCE_ATTESTATION_CREATE'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -11837,7 +11302,7 @@ router.post('/:orgId/reports/compliance/attestations', auth, async (req, res) =>
     }
 });
 
-router.post('/:orgId/reports/compliance/attestations/:attestationId/decision', auth, requireStepUp('org_policy_update'), async (req, res) => {
+router.post('/:orgId/reports/compliance/attestations/:attestationId/decision', auth, ...requireOrganizationGovernance('ADMIN_REPORT_COMPLIANCE_ATTESTATION_DECISION', 'org_policy_update'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     const attestationId = sanitizeText(req.params.attestationId, 120);
     if (!organizationId || !attestationId) {
@@ -12022,7 +11487,7 @@ router.get('/:orgId/reports/evidence-packs', auth, async (req, res) => {
     }
 });
 
-router.get('/:orgId/reports/evidence-packs/:evidencePackId/export', auth, async (req, res) => {
+router.get('/:orgId/reports/evidence-packs/:evidencePackId/export', auth, ...requireOrganizationGovernance('ADMIN_REPORT_EVIDENCE_PACK_EXPORT'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     const evidencePackId = sanitizeText(req.params.evidencePackId, 120);
     if (!organizationId || !evidencePackId) {
@@ -12101,7 +11566,7 @@ router.get('/:orgId/reports/evidence-packs/:evidencePackId/export', auth, async 
             );
         }
 
-        await logOrgActivity(prisma, {
+        await prisma.$transaction((tx) => logOrgActivity(tx, {
             organizationId,
             actorMemberId: actorMembership.id,
             actionType: 'report_evidence_pack_exported',
@@ -12116,7 +11581,7 @@ router.get('/:orgId/reports/evidence-packs/:evidencePackId/export', auth, async 
                 signatureAlgorithm: sanitizeText(signedResult.signature?.algorithm, 40),
                 signatureKeyId: sanitizeText(signedResult.signature?.keyId, 80),
             },
-        });
+        }));
 
         return res.json({
             organizationId,
@@ -12196,7 +11661,7 @@ router.get('/:orgId/reports/evidence-packs/automation', auth, async (req, res) =
     }
 });
 
-router.put('/:orgId/reports/evidence-packs/automation', auth, requireStepUp('org_policy_update'), async (req, res) => {
+router.put('/:orgId/reports/evidence-packs/automation', auth, ...requireOrganizationGovernance('ADMIN_REPORT_EVIDENCE_PACK_AUTOMATION_UPDATE', 'org_policy_update'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -12272,7 +11737,7 @@ router.put('/:orgId/reports/evidence-packs/automation', auth, requireStepUp('org
     }
 });
 
-router.post('/:orgId/reports/evidence-packs/generate', auth, async (req, res) => {
+router.post('/:orgId/reports/evidence-packs/generate', auth, ...requireOrganizationGovernance('ADMIN_REPORT_EVIDENCE_PACK_GENERATE'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -12439,7 +11904,7 @@ router.post('/:orgId/reports/evidence-packs/generate', auth, async (req, res) =>
     }
 });
 
-router.post('/:orgId/reports/generate', auth, async (req, res) => {
+router.post('/:orgId/reports/generate', auth, ...requireOrganizationGovernance('ADMIN_REPORT_GENERATE'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -12554,23 +12019,21 @@ router.post('/:orgId/reports/generate', auth, async (req, res) => {
                     },
                 });
             }
-            await tx.organizationActivityLog.create({
-                data: {
-                    organizationId,
-                    actorMemberId: actorMembership.id,
-                    actionType: 'report_generated',
-                    targetType: 'organization_report',
-                    targetId: reportType,
-                    metadataJson: safeJsonString({
-                        reportType,
-                        rangeDays,
-                        roleFilter,
-                        actionFilter,
-                        targetTypeFilter,
-                        rowCount: rows.length,
-                        generatedAt,
-                        evidencePackId: generatedEvidencePack?.id || '',
-                    }),
+            await logOrgActivity(tx, {
+                organizationId,
+                actorMemberId: actorMembership.id,
+                actionType: 'report_generated',
+                targetType: 'organization_report',
+                targetId: reportType,
+                metadata: {
+                    reportType,
+                    rangeDays,
+                    roleFilter,
+                    actionFilter,
+                    targetTypeFilter,
+                    rowCount: rows.length,
+                    generatedAt,
+                    evidencePackId: generatedEvidencePack?.id || '',
                 },
             });
             if (generatedEvidencePack) {
@@ -13283,12 +12746,19 @@ router.post('/:orgId/invites/:inviteId/cancel', auth, async (req, res) => {
         }
 
         await prisma.$transaction(async (tx) => {
-            await tx.organizationInvite.update({
-                where: { id: invite.id },
+            await lockOrganizationMembershipChanges(tx, organizationId);
+            const actor = await tx.organizationMember.findFirst({
+                where: { id: actorMembership.id, organizationId, status: 'active', role: actorMembership.role },
+                select: { id: true },
+            });
+            if (!actor) throw createOrgValidationError('Your organization membership has changed.', 'ORG_FORBIDDEN', 403);
+            const revoked = await tx.organizationInvite.updateMany({
+                where: { id: invite.id, organizationId, status: 'pending', role: invite.role, createdByMemberId: invite.createdByMemberId },
                 data: {
                     status: 'revoked',
                 },
             });
+            if (revoked.count !== 1) throw createOrgValidationError('Invite changed. Refresh and try again.', 'ORG_INVITE_INVALID', 409);
 
             await logOrgActivity(tx, {
                 organizationId,
@@ -13314,25 +12784,15 @@ router.post('/:orgId/invites/:inviteId/cancel', auth, async (req, res) => {
 
 router.get('/invites/incoming', auth, async (req, res) => {
     try {
-        const emailLookupHash = await resolveCurrentUserEmailLookupHash(req.user.user.id);
-        if (!emailLookupHash) {
+        const account = await readInviteAccount(prisma, req.user.user.id);
+        const lookups = accountEmailLookups(account);
+        if (!lookups.length) {
             return res.json({ invites: [] });
         }
 
-        await prisma.organizationInvite.updateMany({
-            where: {
-                emailLookupHash,
-                status: 'pending',
-                expiresAt: { lte: new Date() },
-            },
-            data: {
-                status: 'expired',
-            },
-        }).catch(() => null);
-
         const invites = await prisma.organizationInvite.findMany({
             where: {
-                emailLookupHash,
+                emailLookupHash: { in: lookups },
                 status: 'pending',
                 expiresAt: { gt: new Date() },
             },
@@ -13360,7 +12820,7 @@ router.get('/invites/incoming', auth, async (req, res) => {
         });
 
         return res.json({
-            invites: invites.map((invite) => {
+            invites: invites.filter(invite => accountOwnsInvitation(account, invite)).map((invite) => {
                 const scopeSummary = summarizeInviteScope(invite.scopeJson || '');
                 return {
                     inviteId: invite.id,
@@ -13396,19 +12856,6 @@ router.post('/invites/:inviteId/accept', auth, async (req, res) => {
         if (invite.status !== 'pending') {
             return errorResponse(res, 409, 'Invite is no longer pending.', 'ORG_INVITE_INVALID');
         }
-        if (invite.expiresAt.getTime() <= Date.now()) {
-            await prisma.organizationInvite.update({
-                where: { id: invite.id },
-                data: { status: 'expired' },
-            }).catch(() => null);
-            return errorResponse(res, 410, 'Invite expired.', 'ORG_INVITE_EXPIRED');
-        }
-
-        const currentEmailLookupHash = await resolveCurrentUserEmailLookupHash(req.user.user.id);
-        if (!currentEmailLookupHash || currentEmailLookupHash !== String(invite.emailLookupHash || '').trim()) {
-            return errorResponse(res, 403, 'Invite does not belong to current account.', 'ORG_INVITE_FORBIDDEN');
-        }
-
         const result = await acceptOrganizationInviteForUser(invite, req.user.user.id);
         return res.json({
             organizationId: invite.organizationId,
@@ -13438,15 +12885,13 @@ router.post('/invites/:inviteId/reject', auth, async (req, res) => {
             return errorResponse(res, 409, 'Invite is no longer pending.', 'ORG_INVITE_INVALID');
         }
 
-        const currentEmailLookupHash = await resolveCurrentUserEmailLookupHash(req.user.user.id);
-        if (!currentEmailLookupHash || currentEmailLookupHash !== String(invite.emailLookupHash || '').trim()) {
-            return errorResponse(res, 403, 'Invite does not belong to current account.', 'ORG_INVITE_FORBIDDEN');
-        }
-
         const isExpired = invite.expiresAt.getTime() <= Date.now();
         const nextStatus = isExpired ? 'expired' : 'rejected';
 
         await prisma.$transaction(async (tx) => {
+            if (!accountOwnsInvitation(await readInviteAccount(tx, req.user.user.id), invite)) {
+                throw createOrgValidationError('Invite does not belong to current account.', 'ORG_INVITE_FORBIDDEN', 403);
+            }
             const actorMembership = await tx.organizationMember.findFirst({
                 where: {
                     organizationId: invite.organizationId,
@@ -13455,12 +12900,16 @@ router.post('/invites/:inviteId/reject', auth, async (req, res) => {
                 },
                 select: { id: true },
             });
-            await tx.organizationInvite.update({
-                where: { id: invite.id },
+            const rejected = await tx.organizationInvite.updateMany({
+                where: {
+                    id: invite.id, organizationId: invite.organizationId, status: 'pending',
+                    email: invite.email, emailLookupHash: invite.emailLookupHash, expiresAt: invite.expiresAt,
+                },
                 data: {
                     status: nextStatus,
                 },
             });
+            if (rejected.count !== 1) throw createOrgValidationError('Invite changed. Refresh and try again.', 'ORG_INVITE_INVALID', 409);
             await logOrgActivity(tx, {
                 organizationId: invite.organizationId,
                 actorMemberId: actorMembership?.id || null,
@@ -13555,19 +13004,6 @@ router.post('/invites/accept', auth, async (req, res) => {
         if (invite.status !== 'pending') {
             return errorResponse(res, 409, 'Invite is no longer pending.', 'ORG_INVITE_INVALID');
         }
-        if (invite.expiresAt.getTime() <= Date.now()) {
-            await prisma.organizationInvite.update({
-                where: { id: invite.id },
-                data: { status: 'expired' },
-            }).catch(() => null);
-            return errorResponse(res, 410, 'Invite expired.', 'ORG_INVITE_EXPIRED');
-        }
-
-        const currentEmailLookupHash = await resolveCurrentUserEmailLookupHash(req.user.user.id);
-        if (!currentEmailLookupHash || currentEmailLookupHash !== String(invite.emailLookupHash || '').trim()) {
-            return errorResponse(res, 403, 'Invite does not belong to current account.', 'ORG_INVITE_FORBIDDEN');
-        }
-
         const result = await acceptOrganizationInviteForUser(invite, req.user.user.id);
         return res.json({
             organizationId: invite.organizationId,
@@ -13575,6 +13011,83 @@ router.post('/invites/accept', auth, async (req, res) => {
             appliedGroupIds: result.appliedGroupIds,
             appliedVaultPermissionCount: result.appliedVaultPermissionCount,
             grantFetchEligible: true,
+        });
+    } catch (error) {
+        return handleOrgRouteError(res, error);
+    }
+});
+
+router.get('/:orgId/vaults/:vaultId/grants/me', auth, async (req, res) => {
+    const organizationId = String(req.params.orgId || '').trim();
+    const vaultId = String(req.params.vaultId || '').trim();
+    res.set('Cache-Control', 'no-store');
+
+    try {
+        const membership = await requireActiveMembership(req, res, organizationId);
+        if (!membership) return null;
+        const vault = await prisma.organizationVault.findFirst({
+            where: { id: vaultId, organizationId, status: 'active', deletedAt: null },
+            select: { id: true, organization: { select: { encryptedPrivateMetadata: true } } },
+        });
+        if (!vault) return errorResponse(res, 404, 'Vault not found.', 'ORG_NOT_FOUND');
+
+        const permissions = await resolveVaultPermissions(organizationId, vault.id, membership);
+        if (!(permissions.canRead || permissions.canManage)) {
+            return errorResponse(res, 403, 'Vault grant retrieval requires read or manage permission.', 'ORG_FORBIDDEN');
+        }
+
+        const grant = await prisma.organizationAccessGrant.findFirst({
+            where: {
+                organizationId,
+                vaultId: vault.id,
+                organizationMemberId: membership.id,
+                organizationMember: { status: 'active' },
+                vault: { status: 'active', deletedAt: null },
+            },
+            orderBy: { grantVersion: 'desc' },
+            select: { status: true, revokedAt: true, grantVersion: true, grantCiphertext: true },
+        });
+        if (!grant || grant.status !== 'active' || grant.revokedAt) {
+            return errorResponse(res, 404, 'No active vault grant for this membership.', 'ORG_NOT_FOUND');
+        }
+
+        const metadata = parseOrganizationPrivateMetadata(vault.organization.encryptedPrivateMetadata);
+        const hierarchy = resolveOrganizationKeyHierarchyFromMetadata(metadata, { knownVaultIds: [vault.id] });
+        const vaultKeyState = normalizeVaultKeyStateEntry(hierarchy.vaultKeys[vault.id], { keyVersion: 1 });
+        const grantCiphertext = revealAtRest(grant.grantCiphertext, 'access_grant_ciphertext');
+        const validation = validateOrganizationGrantEnvelopeV3(grantCiphertext, {
+            requireSecureWrap: true,
+            organizationId,
+            vaultId: vault.id,
+            memberId: membership.id,
+            grantVersion: grant.grantVersion,
+            vaultKeyVersion: vaultKeyState.keyVersion,
+            hierarchySchemaVersion: hierarchy.schemaVersion,
+            organizationRootKeyVersion: hierarchy.organizationRootKey.keyVersion,
+        });
+        if (!validation.ok) {
+            return errorResponse(res, 409, 'A current v3 vault grant is required.', 'ORG_GRANT_REISSUE_REQUIRED');
+        }
+
+        const transparencyState = resolveOrganizationKeyTransparencyFromMetadata(metadata);
+        const signingKey = resolveMemberPublicKey(transparencyState, validation.runtimeContext.issuerMemberId, 'signing');
+        const verification = verifyOrganizationGrantEnvelopeSignatureV3({
+            parsedEnvelope: validation.parsed,
+            publicKeyBase64: signingKey?.status === 'active' ? signingKey.publicKey : '',
+        });
+        if (!verification.ok) {
+            return errorResponse(res, 409, 'A vault grant signed by the issuerâ€™s current signing key is required.', 'ORG_GRANT_REISSUE_REQUIRED');
+        }
+
+        return res.json({
+            organizationId,
+            vaultId: vault.id,
+            memberId: membership.id,
+            grantVersion: grant.grantVersion,
+            vaultKeyVersion: vaultKeyState.keyVersion,
+            grantCiphertext,
+            issuerMemberId: validation.runtimeContext.issuerMemberId,
+            issuerSigningPublicKey: signingKey.publicKey,
         });
     } catch (error) {
         return handleOrgRouteError(res, error);
@@ -15629,6 +15142,7 @@ router.post('/:orgId/security/public-keys', auth, requireStepUp('org_member_key_
     const publicKey = String(req.body?.publicKey || '').trim();
     const fingerprint = sanitizeText(req.body?.fingerprint, 256);
     const signature = String(req.body?.signature || '').trim();
+    const previousFingerprint = sanitizeText(req.body?.previousFingerprint, 256);
     const reason = sanitizeText(req.body?.reason, 180) || 'manual_registration';
     if (requestedPurpose && !ORG_KEY_PURPOSES.has(requestedPurpose)) {
         return errorResponse(res, 400, 'keyPurpose must be one of: encryption, signing, device.', 'ORG_VALIDATION_FAILED');
@@ -15641,8 +15155,8 @@ router.post('/:orgId/security/public-keys', auth, requireStepUp('org_member_key_
         const actorMembership = await requireActiveMembership(req, res, organizationId);
         if (!actorMembership) return null;
         const memberId = requestedMemberId || actorMembership.id;
-        if (memberId !== actorMembership.id && !hasPrivilegedRole(actorMembership)) {
-            return errorResponse(res, 403, 'Only owner/admin can register keys for another member.', 'ORG_FORBIDDEN');
+        if (memberId !== actorMembership.id) {
+            return errorResponse(res, 403, 'Members can register only their own public keys.', 'ORG_FORBIDDEN');
         }
 
         const result = await prisma.$transaction(async (tx) => {
@@ -15678,12 +15192,29 @@ router.post('/:orgId/security/public-keys', auth, requireStepUp('org_member_key_
             const transparencyState = resolveOrganizationKeyTransparencyFromMetadata(metadata, {
                 nowIso: toIsoDateOrEmpty(organization.updatedAt) || nowIso,
             });
+            const currentKey = resolveMemberPublicKey(transparencyState, memberId, keyPurpose);
+            if (currentKey?.publicKey !== publicKey && previousFingerprint !== (currentKey?.fingerprint || '')) {
+                throw createOrgValidationError('Public key registration conflicts with the current key fingerprint.', 'ORG_CONFLICT', 409);
+            }
+            const signingKey = resolveMemberPublicKey(transparencyState, memberId, 'signing');
+            const proof = verifyOrganizationMemberKeyRegistration({
+                organizationId,
+                memberId,
+                keyPurpose,
+                publicKey,
+                previousFingerprint,
+                signature,
+                signingPublicKey: signingKey?.status === 'active' ? signingKey.publicKey : '',
+            });
+            if (!proof.ok || (fingerprint && fingerprint !== proof.fingerprint)) {
+                throw createOrgValidationError(proof.error || 'Public key fingerprint does not match the signed key.', 'ORG_VALIDATION_FAILED', 400);
+            }
             const registration = registerMemberPublicKeyInTransparency(transparencyState, {
                 memberId: targetMember.id,
                 actorMemberId: actorMembership.id,
                 keyPurpose,
                 publicKey,
-                fingerprint,
+                fingerprint: proof.fingerprint,
                 signature,
                 reason,
                 nowIso,
@@ -17423,30 +16954,25 @@ router.delete('/:orgId/vaults/:vaultId/permissions/:subjectType/:subjectId', aut
             }
         }
 
-        const deleted = await prisma.organizationVaultPermission.deleteMany({
-            where: {
-                vaultId: vault.id,
-                subjectType,
-                subjectId,
-            },
+        const deleted = await prisma.$transaction(async (tx) => {
+            const result = await tx.organizationVaultPermission.deleteMany({
+                where: { vaultId: vault.id, subjectType, subjectId },
+            });
+            if (result.count > 0) {
+                await logOrgActivity(tx, {
+                    organizationId,
+                    actorMemberId: actorMembership.id,
+                    actionType: 'vault_permission_removed',
+                    targetType: 'organization_vault',
+                    targetId: vault.id,
+                    metadata: { subjectType, subjectId },
+                });
+            }
+            return result;
         });
         if (deleted.count < 1) {
             return errorResponse(res, 404, 'Vault permission mapping not found.', 'ORG_NOT_FOUND');
         }
-
-        await prisma.organizationActivityLog.create({
-            data: {
-                organizationId,
-                actorMemberId: actorMembership.id,
-                actionType: 'vault_permission_removed',
-                targetType: 'organization_vault',
-                targetId: vault.id,
-                metadataJson: safeJsonString({
-                    subjectType,
-                    subjectId,
-                }),
-            },
-        });
 
         return res.json({
             vaultId: vault.id,
@@ -17758,6 +17284,10 @@ router.post('/:orgId/vaults/:vaultId/items', auth, async (req, res) => {
                             status: 403,
                             code: 'ORG_FORBIDDEN',
                         });
+                        assert(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i.test(validation.binding?.itemId || ''), 'Item create requires a UUID v4 in the v3 envelope.', {
+                            status: 400,
+                            code: 'ORG_VALIDATION_FAILED',
+                        });
                         const versionGuard = enforceMonotonicVersionProgress(0, validation.binding?.itemVersion, 'itemVersion');
                         assert(versionGuard.ok, versionGuard.error, {
                             status: 400,
@@ -17790,6 +17320,7 @@ router.post('/:orgId/vaults/:vaultId/items', auth, async (req, res) => {
         const created = await prisma.$transaction(async (tx) => {
             const row = await tx.organizationItem.create({
                 data: {
+                    ...(ciphertextValidation.envelopeFamily === 'v3' ? { id: ciphertextValidation.binding.itemId } : {}),
                     organizationId,
                     vaultId,
                     type,
@@ -18268,18 +17799,16 @@ router.put('/:orgId/items/:itemId', auth, async (req, res) => {
                             status: 409,
                             code: 'ORG_CONFLICT',
                         });
+                        assert(resolvedNextVersion === source.itemVersion + 1, 'Item update must advance exactly one version.', {
+                            status: 409,
+                            code: 'ORG_CONFLICT',
+                        });
                         const expectedPreviousHash = sha256Base64UrlV3(revealAtRest(source.ciphertext || '', 'item_ciphertext'));
                         const safePreviousHash = String(validation.replay?.previousEnvelopeHash || '').trim();
-                        if (Number(validation.replay?.sequenceNumber || 0) > 1) {
-                            assert(Boolean(safePreviousHash), 'Item replay previous hash is required.', {
-                                status: 400,
-                                code: 'ORG_VALIDATION_FAILED',
-                            });
-                            assert(safePreviousHash === expectedPreviousHash, 'Item replay previous hash mismatch.', {
-                                status: 409,
-                                code: 'ORG_CONFLICT',
-                            });
-                        }
+                        assert(safePreviousHash === expectedPreviousHash, 'Item replay previous hash mismatch.', {
+                            status: 409,
+                            code: 'ORG_CONFLICT',
+                        });
                     },
                 ],
             });
@@ -18866,18 +18395,16 @@ router.post('/:orgId/items/:itemId/move', auth, async (req, res) => {
                                 status: 409,
                                 code: 'ORG_CONFLICT',
                             });
+                            assert(resolvedNextVersion === source.itemVersion + 1, 'Item move must advance exactly one version.', {
+                                status: 409,
+                                code: 'ORG_CONFLICT',
+                            });
                             const expectedPreviousHash = sha256Base64UrlV3(existingCiphertext);
                             const safePreviousHash = String(validation.replay?.previousEnvelopeHash || '').trim();
-                            if (Number(validation.replay?.sequenceNumber || 0) > 1) {
-                                assert(Boolean(safePreviousHash), 'Move replay previous hash is required.', {
-                                    status: 400,
-                                    code: 'ORG_VALIDATION_FAILED',
-                                });
-                                assert(safePreviousHash === expectedPreviousHash, 'Move replay previous hash mismatch.', {
-                                    status: 409,
-                                    code: 'ORG_CONFLICT',
-                                });
-                            }
+                            assert(safePreviousHash === expectedPreviousHash, 'Move replay previous hash mismatch.', {
+                                status: 409,
+                                code: 'ORG_CONFLICT',
+                            });
                         },
                     ],
                 });
@@ -19071,11 +18598,16 @@ router.post('/:orgId/members/:memberId/offboard', auth, requireStepUp('org_membe
         if (!targetMember) {
             return errorResponse(res, 404, 'Member not found.', 'ORG_NOT_FOUND');
         }
-        if (targetMember.role === 'owner' && actorMembership.role !== 'owner') {
-            return errorResponse(res, 403, 'Only owner can offboard another owner.', 'ORG_FORBIDDEN');
+        if (!canAssignRole(actorMembership.role, targetMember.role)) {
+            return errorResponse(res, 403, 'Target role is outside your member management scope.', 'ORG_FORBIDDEN');
         }
 
         const offboardResult = await prisma.$transaction(async (tx) => {
+            await lockOrganizationMembershipChanges(tx, organizationId);
+            await assertCurrentMembershipRoles(tx, organizationId, actorMembership, targetMember);
+            await assertAnotherActiveOwner(tx, organizationId, targetMember);
+            await revokePendingMemberInvites(tx, organizationId, targetMember.userId);
+
             const activeGrants = await tx.organizationAccessGrant.findMany({
                 where: {
                     organizationId,
@@ -19124,19 +18656,6 @@ router.post('/:orgId/members/:memberId/offboard', auth, requireStepUp('org_membe
                 },
             });
 
-            const revokedUserSessions = await tx.userSession.updateMany({
-                where: {
-                    userId: targetMember.userId,
-                    revokedAt: null,
-                    expiresAt: {
-                        gt: new Date(),
-                    },
-                },
-                data: {
-                    revokedAt: new Date(),
-                },
-            });
-
             await tx.organizationMember.update({
                 where: { id: memberId },
                 data: {
@@ -19158,7 +18677,7 @@ router.post('/:orgId/members/:memberId/offboard', auth, requireStepUp('org_membe
                     removedGroupMembershipCount: removedGroupMemberships.count,
                     removedDirectVaultPermissionCount: removedDirectVaultPermissions.count,
                     revokedOrgSessionCount: revokedOrgSessions.count,
-                    revokedUserSessionCount: revokedUserSessions.count,
+                    revokedUserSessionCount: 0,
                 },
             });
 
@@ -19254,7 +18773,7 @@ router.post('/:orgId/members/:memberId/offboard', auth, requireStepUp('org_membe
                 removedGroupMembershipCount: removedGroupMemberships.count,
                 removedDirectVaultPermissionCount: removedDirectVaultPermissions.count,
                 revokedOrgSessionCount: revokedOrgSessions.count,
-                revokedUserSessionCount: revokedUserSessions.count,
+                revokedUserSessionCount: 0,
                 revokedTransparencyKeyCount,
                 revokedTransparencyRootAnchoring,
             };
@@ -19298,20 +18817,12 @@ router.post('/:orgId/members/leave', auth, requireStepUp('org_member_offboard'),
         const actorMembership = await requireActiveMembership(req, res, organizationId);
         if (!actorMembership) return null;
 
-        if (String(actorMembership.role || '').toLowerCase() === 'owner') {
-            const ownerCount = await prisma.organizationMember.count({
-                where: {
-                    organizationId,
-                    role: 'owner',
-                    status: 'active',
-                },
-            });
-            if (ownerCount <= 1) {
-                return errorResponse(res, 409, 'At least one active owner is required.', 'ORG_LAST_OWNER');
-            }
-        }
-
         const leaveResult = await prisma.$transaction(async (tx) => {
+            await lockOrganizationMembershipChanges(tx, organizationId);
+            await assertCurrentMembershipRoles(tx, organizationId, actorMembership);
+            await assertAnotherActiveOwner(tx, organizationId, actorMembership);
+            await revokePendingMemberInvites(tx, organizationId, actorMembership.userId);
+
             const activeGrants = await tx.organizationAccessGrant.findMany({
                 where: {
                     organizationId,
@@ -19508,7 +19019,7 @@ router.post('/:orgId/members/leave', auth, requireStepUp('org_member_offboard'),
     }
 });
 
-router.put('/:orgId/policies', auth, requireStepUp('org_policy_update'), async (req, res) => {
+router.put('/:orgId/policies', auth, ...requireOrganizationGovernance('ADMIN_POLICY_UPDATE', 'org_policy_update'), async (req, res) => {
     const organizationId = String(req.params.orgId || '').trim();
     if (!organizationId) {
         return errorResponse(res, 400, 'orgId is required.', 'ORG_VALIDATION_FAILED');
@@ -19526,7 +19037,7 @@ router.put('/:orgId/policies', auth, requireStepUp('org_policy_update'), async (
         }
         const scopeMetadata = parseOrganizationPrivateMetadata(organizationScope.encryptedPrivateMetadata);
         const canWritePolicy = hasPrivilegedRole(actorMembership)
-            || hasMembershipAdminCapability(actorMembership, scopeMetadata, 'policy_write');
+            || await hasMembershipAdminCapability(actorMembership, scopeMetadata, 'policy_write');
         if (!canWritePolicy) {
             return errorResponse(res, 403, 'Policy update requires delegated policy-write scope.', 'ORG_FORBIDDEN');
         }
@@ -19677,6 +19188,7 @@ async function processDueIntegrationDeliveryQueues(options = {}) {
             .map((value) => sanitizeText(value, 120))
             .filter(Boolean)
     )].slice(0, organizationLimit);
+    const afterId = sanitizeText(options.organizationAfterId, 120);
     const summary = {
         scannedOrganizations: 0,
         eligibleOrganizations: 0,
@@ -19700,24 +19212,21 @@ async function processDueIntegrationDeliveryQueues(options = {}) {
     };
 
     const where = filteredOrganizationIds.length > 0
-        ? {
-            id: {
-                in: filteredOrganizationIds,
-            },
-        }
-        : undefined;
+        ? { id: { in: filteredOrganizationIds } }
+        : afterId ? { id: { gt: afterId } } : undefined;
     const organizations = await prisma.organization.findMany({
         ...(where ? { where } : {}),
         select: {
             id: true,
             encryptedPrivateMetadata: true,
         },
-        orderBy: {
-            createdAt: 'asc',
-        },
+        orderBy: { id: 'asc' },
         take: organizationLimit,
     });
     summary.scannedOrganizations = organizations.length;
+    summary.nextOrganizationAfterId = !filteredOrganizationIds.length && organizations.length === organizationLimit
+        ? organizations.at(-1).id
+        : null;
 
     for (const organization of organizations) {
         let activeLease = null;
@@ -20114,6 +19623,7 @@ async function processDueVaultRotationJobs(options = {}) {
             .map((value) => sanitizeText(value, 120))
             .filter(Boolean)
     )].slice(0, organizationLimit);
+    const afterId = sanitizeText(options.organizationAfterId, 120);
 
     const summary = {
         mode,
@@ -20140,12 +19650,8 @@ async function processDueVaultRotationJobs(options = {}) {
     };
 
     const where = filteredOrganizationIds.length > 0
-        ? {
-            id: {
-                in: filteredOrganizationIds,
-            },
-        }
-        : undefined;
+        ? { id: { in: filteredOrganizationIds } }
+        : afterId ? { id: { gt: afterId } } : undefined;
     const organizations = await prisma.organization.findMany({
         ...(where ? { where } : {}),
         select: {
@@ -20153,12 +19659,13 @@ async function processDueVaultRotationJobs(options = {}) {
             encryptedPrivateMetadata: true,
             updatedAt: true,
         },
-        orderBy: {
-            createdAt: 'asc',
-        },
+        orderBy: { id: 'asc' },
         take: organizationLimit,
     });
     summary.scannedOrganizations = organizations.length;
+    summary.nextOrganizationAfterId = !filteredOrganizationIds.length && organizations.length === organizationLimit
+        ? organizations.at(-1).id
+        : null;
 
     for (const organization of organizations) {
         try {

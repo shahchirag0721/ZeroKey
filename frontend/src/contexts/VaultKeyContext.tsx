@@ -1,6 +1,10 @@
 /* eslint-disable react-refresh/only-export-components */
+import { withLocalVaultAttempt } from '@/lib/localVaultThrottle';
+import { getAuthSessionGeneration } from '@/lib/authToken';
+import { cancelBrowserArgon2Work } from '@/lib/crypto/browserArgon2';
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useRef,
@@ -15,6 +19,8 @@ import {
   getStoredVaultKdfMaterial,
   hasStoredVaultKdfMaterial,
   importVaultKeyFromRawBytes,
+  parsePersonalItemEnvelope,
+  PERSONAL_ITEM_ENVELOPE_LEGACY,
   storeVaultKdfMaterial,
   type VaultItemEnvelope,
   type VaultKdfMaterial,
@@ -22,8 +28,11 @@ import {
   unwrapVaultKeyBytesWithMaster,
 } from '@/lib/vaultCrypto';
 import { clearClipboardPurgeTimer, purgeTrackedClipboardImmediately } from '@/lib/clipboardSecurity';
+import { isDocsPreviewEnabled } from '@/lib/docsPreview';
 import { appendLocalActivityEvent } from '@/lib/activityLocal';
+import { watchGeneratorHistoryExpiry } from '@/lib/generatorHistory';
 import { clearPwnedPasswordRuntimeCache } from '@/lib/pwnedPasswords';
+import { installScopedVaultKey, runGuardedVaultOperation } from '@/lib/vaultOperationGuard';
 import {
   MAX_QUICK_UNLOCK_FAILURES,
   clearQuickUnlockSessionBinding,
@@ -54,9 +63,9 @@ type VaultKeyContextValue = {
   canQuickUnlockWithPin: boolean;
   quickUnlockNeedsFullUnlock: boolean;
   quickUnlockBlockedByHighSecurity: boolean;
-  getSessionMasterPassphrase: () => string | null;
+  rememberVaultCredentials: (material: VaultKdfMaterial) => void;
   setupVault: (masterPassword: string, material: VaultKdfMaterial, accountKey?: string) => Promise<boolean>;
-  unlock: (masterPassword: string, material?: VaultKdfMaterial, accountKey?: string) => Promise<boolean>;
+  unlock: (masterPassword: string, material?: VaultKdfMaterial, accountKey?: string, attemptAccount?: string) => Promise<boolean>;
   unlockWithPin: (pin: string) => Promise<boolean>;
   configureQuickUnlockPin: (pin: string) => Promise<boolean>;
   clearQuickUnlockPin: () => void;
@@ -70,6 +79,7 @@ type VaultKeyContextValue = {
     nonce: string,
     additionalData?: string | Uint8Array | null
   ) => Promise<string>;
+  withLegacyOrganizationKey: <T>(operation: (key: CryptoKey, isCurrent: () => boolean) => Promise<T>) => Promise<T>;
   getItemEncryptor: (item?: VaultItemEnvelopeInput | null) => Promise<VaultItemEncryptor>;
   decryptItemSecret: (
     item: VaultItemEnvelopeInput | null | undefined,
@@ -99,6 +109,7 @@ type VaultItemEncryptor = {
   wrappedItemKey: string;
   itemKeyWrapNonce: string;
   itemEncVersion: number;
+  rootGeneration: number;
 };
 
 const VaultKeyContext = createContext<VaultKeyContextValue | null>(null);
@@ -106,12 +117,6 @@ const VaultKeyContext = createContext<VaultKeyContextValue | null>(null);
 function isHighSecurityQuickUnlockProfile(material?: VaultKdfMaterial | null): boolean {
   const effective = material ?? getStoredVaultKdfMaterial();
   return effective?.kdfAlgorithm === DUAL_SECRET_KDF_ALGORITHM;
-}
-
-function isDocsPreviewEnabled() {
-  if (typeof window === 'undefined') return false;
-  const params = new URLSearchParams(window.location.search);
-  return params.get('docsPreview') === '1';
 }
 
 function setSessionFlag(key: string, value: string) {
@@ -130,10 +135,30 @@ function removeSessionFlag(key: string) {
   }
 }
 
+function importLegacyOrganizationKey(masterPassword: string) {
+  const encoder = new TextEncoder();
+  const input = encoder.encode(`zerokey:org-runtime-master:v3:${masterPassword.trim()}`);
+  return crypto.subtle.digest('SHA-256', input).then(async digest => {
+    const bytes = new Uint8Array(digest);
+    const encoded = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+    const raw = encoder.encode(encoded);
+    try {
+      return await crypto.subtle.importKey('raw', raw, 'HKDF', false, ['deriveBits']);
+    } finally {
+      raw.fill(0);
+      bytes.fill(0);
+    }
+  }).finally(() => input.fill(0));
+}
+
 export function VaultKeyProvider({ children }: { children: ReactNode }) {
-  const docsPreviewMode = isDocsPreviewEnabled();
+  const [docsPreviewMode] = useState(isDocsPreviewEnabled);
   const [vaultKey, setVaultKey] = useState<CryptoKey | null>(null);
-  const [vaultKeyBytes, setVaultKeyBytes] = useState<Uint8Array | null>(null);
+  const vaultKeyBytesRef = useRef<Uint8Array | null>(null);
+  const vaultKeyRef = useRef<CryptoKey | null>(null);
+  const rootGenerationRef = useRef<number | null>(null);
+  const legacyOrganizationKeyRef = useRef<CryptoKey | null>(null);
+  const unlockGeneration = useRef(0);
   const [hasCredentials, setHasCredentials] = useState<boolean>(() => hasStoredVaultKdfMaterial());
   const [hasQuickUnlockPin, setHasQuickUnlockPin] = useState<boolean>(() =>
     isWebQuickUnlockAllowed() && hasStoredQuickUnlockPayload()
@@ -142,33 +167,64 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
   const [quickUnlockBlockedByHighSecurity, setQuickUnlockBlockedByHighSecurity] = useState<boolean>(() =>
     isHighSecurityQuickUnlockProfile()
   );
-  const itemKeyCacheRef = useRef<Map<string, CryptoKey>>(new Map());
-  const sessionMasterPassphraseRef = useRef<string | null>(null);
+  const itemKeyCacheRef = useRef<Map<string, Promise<CryptoKey>>>(new Map());
+
+  const installVaultKey = useCallback((
+    bytes: Uint8Array, isCurrent: () => boolean, rootGeneration = 1, legacyKey: CryptoKey | null = null,
+  ) => installScopedVaultKey(bytes, isCurrent, importVaultKeyFromRawBytes, key => {
+    vaultKeyBytesRef.current?.fill(0);
+    vaultKeyBytesRef.current = bytes;
+    vaultKeyRef.current = key;
+    rootGenerationRef.current = rootGeneration;
+    legacyOrganizationKeyRef.current = legacyKey;
+    itemKeyCacheRef.current.clear();
+    setVaultKey(key);
+  }), []);
+
+  const captureVaultScope = useCallback(() => {
+    const generation = unlockGeneration.current;
+    const session = getAuthSessionGeneration();
+    return () => generation === unlockGeneration.current && session === getAuthSessionGeneration();
+  }, []);
+
+  const beginUnlock = () => {
+    unlockGeneration.current += 1;
+    return captureVaultScope();
+  };
+
+  const retireVaultKey = useCallback(() => {
+    unlockGeneration.current += 1;
+    vaultKeyBytesRef.current?.fill(0);
+    vaultKeyBytesRef.current = null;
+    vaultKeyRef.current = null;
+    rootGenerationRef.current = null;
+    legacyOrganizationKeyRef.current = null;
+    itemKeyCacheRef.current.clear();
+  }, []);
+
+  useEffect(() => retireVaultKey, [retireVaultKey]);
+  useEffect(watchGeneratorHistoryExpiry, []);
 
   const normalizeItemEnvelope = (item?: VaultItemEnvelopeInput | null): VaultItemEnvelope | null => {
     if (!item) return null;
-    const wrappedItemKey = typeof item.wrappedItemKey === 'string' ? item.wrappedItemKey : '';
-    const itemKeyWrapNonce = typeof item.itemKeyWrapNonce === 'string' ? item.itemKeyWrapNonce : '';
-    if (!wrappedItemKey || !itemKeyWrapNonce) return null;
-    const itemEncVersion =
-      Number.isInteger(item.itemEncVersion) && Number(item.itemEncVersion) > 0
-        ? Number(item.itemEncVersion)
-        : 1;
-    return {
-      wrappedItemKey,
-      itemKeyWrapNonce,
-      itemEncVersion,
-    };
+    const { wrappedItemKey, itemKeyWrapNonce, itemEncVersion } = item;
+    if (wrappedItemKey == null && itemKeyWrapNonce == null && itemEncVersion == null) return null;
+    const envelope = parsePersonalItemEnvelope({
+      wrappedItemKey, itemKeyWrapNonce, itemEncVersion: itemEncVersion ?? PERSONAL_ITEM_ENVELOPE_LEGACY,
+    });
+    if (!envelope) throw new Error('Unsupported vault item key envelope.');
+    return envelope;
   };
 
   const getItemEnvelopeCacheKey = (envelope: Pick<VaultItemEnvelope, 'wrappedItemKey' | 'itemKeyWrapNonce'>) =>
     `${envelope.wrappedItemKey}:${envelope.itemKeyWrapNonce}`;
 
-  const resolveItemCryptoKey = async (item?: VaultItemEnvelopeInput | null): Promise<CryptoKey> => {
+  const resolveItemCryptoKey = async (envelope: VaultItemEnvelope | null): Promise<CryptoKey> => {
+    const vaultKey = vaultKeyRef.current;
+    const vaultKeyBytes = vaultKeyBytesRef.current;
     if (!vaultKey) {
       throw new Error('Vault is locked.');
     }
-    const envelope = normalizeItemEnvelope(item);
     if (!envelope) {
       return vaultKey;
     }
@@ -177,22 +233,28 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
     }
 
     const cacheKey = getItemEnvelopeCacheKey(envelope);
-    const cached = itemKeyCacheRef.current.get(cacheKey);
-    if (cached) {
-      return cached;
+    const cache = itemKeyCacheRef.current;
+    let pendingKey = cache.get(cacheKey);
+    if (!pendingKey) {
+      pendingKey = unwrapVaultItemKeyFromEnvelope(vaultKeyBytes, envelope);
+      cache.set(cacheKey, pendingKey);
     }
-
-    const itemKey = await unwrapVaultItemKeyFromEnvelope(vaultKeyBytes, envelope);
-    itemKeyCacheRef.current.set(cacheKey, itemKey);
-    return itemKey;
+    try {
+      const itemKey = await pendingKey;
+      if (vaultKey !== vaultKeyRef.current) throw new Error('Vault is locked.');
+      return itemKey;
+    } catch (error) {
+      if (cache.get(cacheKey) === pendingKey) cache.delete(cacheKey);
+      throw error;
+    }
   };
 
-  const clearQuickUnlockPin = () => {
+  const clearQuickUnlockPin = useCallback(() => {
     clearStoredQuickUnlockPayload();
     clearQuickUnlockSessionBinding();
     resetQuickUnlockFailures();
     setHasQuickUnlockPin(false);
-  };
+  }, []);
 
   const recordVaultUnlockedActivity = (method: 'setup' | 'master_password' | 'quick_pin') => {
     appendLocalActivityEvent({
@@ -208,7 +270,7 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
     });
   };
 
-  const refreshQuickUnlockPolicy = (prefs = readSecurityPreferences()) => {
+  const refreshQuickUnlockPolicy = useCallback((prefs = readSecurityPreferences()) => {
     const highSecurity = isHighSecurityQuickUnlockProfile();
     setQuickUnlockBlockedByHighSecurity(highSecurity);
     if (highSecurity) {
@@ -228,15 +290,18 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
       return;
     }
     setHasQuickUnlockPin(true);
-  };
+  }, [clearQuickUnlockPin]);
 
   useEffect(() => onSecurityPreferencesUpdated((prefs) => {
     refreshQuickUnlockPolicy(prefs);
-  }), []);
+  }), [refreshQuickUnlockPolicy]);
 
   useEffect(() => {
-    refreshQuickUnlockPolicy(readSecurityPreferences());
-  }, []);
+    const refreshTimerId = window.setTimeout(() => {
+      refreshQuickUnlockPolicy(readSecurityPreferences());
+    }, 0);
+    return () => window.clearTimeout(refreshTimerId);
+  }, [refreshQuickUnlockPolicy]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -268,24 +333,19 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
       window.removeEventListener('focus', clearQuickUnlockOnBindingMismatch);
       document.removeEventListener('visibilitychange', onVisibility);
     };
-  }, []);
+  }, [clearQuickUnlockPin]);
 
   useEffect(() => {
     if (!docsPreviewMode) return;
-    let cancelled = false;
+    const generation = ++unlockGeneration.current;
 
     const bootstrapPreviewVault = async () => {
       try {
         const seed = new Uint8Array(32);
         crypto.getRandomValues(seed);
-        const key = await importVaultKeyFromRawBytes(seed);
-        if (cancelled) return;
-        setVaultKey(key);
-        setVaultKeyBytes(seed);
-        itemKeyCacheRef.current.clear();
+        if (!await installVaultKey(seed, () => generation === unlockGeneration.current)) return;
         setHasCredentials(true);
         setHasFullMasterUnlockThisRuntime(true);
-        setSessionFlag('zerokey_vault_unlocked', 'true');
       } catch {
         // Ignore preview bootstrap failures.
       }
@@ -293,27 +353,24 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
 
     void bootstrapPreviewVault();
     return () => {
-      cancelled = true;
+      unlockGeneration.current += 1;
     };
-  }, [docsPreviewMode]);
+  }, [docsPreviewMode, installVaultKey]);
 
   const setupVault = async (
     masterPassword: string,
     material: VaultKdfMaterial,
     accountKey?: string,
   ): Promise<boolean> => {
+    const isCurrent = beginUnlock();
     try {
       const keyBytes = await unwrapVaultKeyBytesWithMaster(masterPassword, material, accountKey);
-      const key = await importVaultKeyFromRawBytes(keyBytes);
-      setVaultKey(key);
-      setVaultKeyBytes(keyBytes);
-      itemKeyCacheRef.current.clear();
+      if (!await installVaultKey(keyBytes, isCurrent, material.rootGeneration ?? 1) || !isCurrent()) return false;
       storeVaultKdfMaterial(material);
       setHasCredentials(true);
       setHasFullMasterUnlockThisRuntime(true);
       setQuickUnlockBlockedByHighSecurity(isHighSecurityQuickUnlockProfile(material));
       setSessionFlag('zerokey_vault_unlocked', 'true');
-      sessionMasterPassphraseRef.current = masterPassword;
       refreshQuickUnlockPolicy();
       recordVaultUnlockedActivity('setup');
       return true;
@@ -322,31 +379,50 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const rememberVaultCredentials = useCallback((material: VaultKdfMaterial) => {
+    storeVaultKdfMaterial(material);
+    setHasCredentials(true);
+    setQuickUnlockBlockedByHighSecurity(isHighSecurityQuickUnlockProfile(material));
+    refreshQuickUnlockPolicy();
+  }, [refreshQuickUnlockPolicy]);
+
   const unlock = async (
     masterPassword: string,
     material?: VaultKdfMaterial,
     accountKey?: string,
+    attemptAccount = '',
   ): Promise<boolean> => {
+    const isCurrent = beginUnlock();
+    let keyBytes: Uint8Array | undefined;
     try {
       const kdfMaterial = material ?? getStoredVaultKdfMaterial();
       if (!kdfMaterial) return false;
-
-      const keyBytes = await unwrapVaultKeyBytesWithMaster(masterPassword, kdfMaterial, accountKey);
-      const key = await importVaultKeyFromRawBytes(keyBytes);
-      setVaultKey(key);
-      setVaultKeyBytes(keyBytes);
-      itemKeyCacheRef.current.clear();
+      const valid = await withLocalVaultAttempt(attemptAccount, async () => {
+        if (!isCurrent()) return false;
+        try {
+          keyBytes = await unwrapVaultKeyBytesWithMaster(masterPassword, kdfMaterial, accountKey);
+          return isCurrent();
+        } catch {
+          return false;
+        }
+      });
+      if (!valid || !keyBytes || !isCurrent()) return false;
+      const legacyKey = await importLegacyOrganizationKey(masterPassword).catch(() => null);
+      const root = keyBytes;
+      keyBytes = undefined; // The installer now owns the root.
+      if (!await installVaultKey(root, isCurrent, kdfMaterial.rootGeneration ?? 1, legacyKey) || !isCurrent()) return false;
       storeVaultKdfMaterial(kdfMaterial);
       setHasCredentials(true);
       setHasFullMasterUnlockThisRuntime(true);
       setQuickUnlockBlockedByHighSecurity(isHighSecurityQuickUnlockProfile(kdfMaterial));
       setSessionFlag('zerokey_vault_unlocked', 'true');
-      sessionMasterPassphraseRef.current = masterPassword;
       refreshQuickUnlockPolicy();
       recordVaultUnlockedActivity('master_password');
       return true;
     } catch {
       return false;
+    } finally {
+      keyBytes?.fill(0);
     }
   };
 
@@ -357,9 +433,12 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
       clearQuickUnlockPin();
       return false;
     }
-    if (!vaultKeyBytes || !isValidQuickUnlockPin(pin)) return false;
+    const vaultKeyBytes = vaultKeyBytesRef.current;
+    const rootGeneration = rootGenerationRef.current;
+    if (!vaultKeyBytes || rootGeneration === null || !isValidQuickUnlockPin(pin)) return false;
     try {
-      const payload = await createQuickUnlockPayload(pin, vaultKeyBytes);
+      const payload = await createQuickUnlockPayload(pin, vaultKeyBytes, rootGeneration);
+      if (vaultKeyBytes !== vaultKeyBytesRef.current) return false;
       storeQuickUnlockPayload(payload);
       resetQuickUnlockFailures();
       setHasQuickUnlockPin(true);
@@ -390,22 +469,24 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
       setHasQuickUnlockPin(false);
       return false;
     }
-    if (!isQuickUnlockPayloadBoundToCurrentContext(payload)) {
+    const material = getStoredVaultKdfMaterial();
+    const rootGeneration = payload.version === 2 ? payload.rootGeneration ?? 1 : 1;
+    if (!material || rootGeneration !== (material.rootGeneration ?? 1)
+      || !isQuickUnlockPayloadBoundToCurrentContext(payload)) {
       clearQuickUnlockPin();
       return false;
     }
 
+    const isCurrent = beginUnlock();
     try {
       const keyBytes = await unwrapVaultKeyBytesWithQuickPin(pin, payload);
-      const key = await importVaultKeyFromRawBytes(keyBytes);
-      setVaultKey(key);
-      setVaultKeyBytes(keyBytes);
-      itemKeyCacheRef.current.clear();
+      if (!await installVaultKey(keyBytes, isCurrent, rootGeneration) || !isCurrent()) return false;
       setSessionFlag('zerokey_vault_unlocked', 'true');
       resetQuickUnlockFailures();
       setHasQuickUnlockPin(true);
       return true;
     } catch (error) {
+      if (!isCurrent()) return false;
       if (isQuickUnlockPolicyError(error)) {
         clearQuickUnlockPin();
         return false;
@@ -418,12 +499,11 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
     }
   };
 
-  const lock = (options?: { clearQuickUnlock?: boolean }) => {
+  const lock = useCallback((options?: { clearQuickUnlock?: boolean }) => {
+    retireVaultKey();
+    cancelBrowserArgon2Work();
     setVaultKey(null);
-    setVaultKeyBytes(null);
-    itemKeyCacheRef.current.clear();
     clearPwnedPasswordRuntimeCache();
-    sessionMasterPassphraseRef.current = null;
     removeSessionFlag('zerokey_vault_unlocked');
     clearClipboardPurgeTimer();
     void purgeTrackedClipboardImmediately();
@@ -434,42 +514,56 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
       clearQuickUnlockPin();
       setHasFullMasterUnlockThisRuntime(false);
     }
-  };
+  }, [clearQuickUnlockPin, retireVaultKey]);
 
-  const encryptSecret = async (value: string, additionalData?: string | Uint8Array | null) => {
-    if (!vaultKey) {
+  const encryptSecret = useCallback(async (value: string, additionalData?: string | Uint8Array | null) => {
+    if (!vaultKey || vaultKey !== vaultKeyRef.current) {
       throw new Error('Vault is locked.');
     }
-    return encryptSecretWithKey(value, vaultKey, additionalData);
-  };
+    const isCurrent = captureVaultScope();
+    return runGuardedVaultOperation(
+      () => vaultKey === vaultKeyRef.current && isCurrent(),
+      () => encryptSecretWithKey(value, vaultKey, additionalData),
+    );
+  }, [captureVaultScope, vaultKey]);
 
-  const decryptSecret = async (
+  const decryptSecret = useCallback(async (
     ciphertext: string,
     nonce: string,
     additionalData?: string | Uint8Array | null
   ) => {
-    if (!vaultKey) {
+    if (!vaultKey || vaultKey !== vaultKeyRef.current) {
       throw new Error('Vault is locked.');
     }
-    return decryptSecretWithKey(ciphertext, nonce, vaultKey, additionalData);
-  };
+    const isCurrent = captureVaultScope();
+    return runGuardedVaultOperation(
+      () => vaultKey === vaultKeyRef.current && isCurrent(),
+      () => decryptSecretWithKey(ciphertext, nonce, vaultKey, additionalData),
+    );
+  }, [captureVaultScope, vaultKey]);
 
   const getItemEncryptor = async (item?: VaultItemEnvelopeInput | null): Promise<VaultItemEncryptor> => {
-    if (!vaultKey) {
+    const vaultKey = vaultKeyRef.current;
+    const vaultKeyBytes = vaultKeyBytesRef.current;
+    const rootGeneration = rootGenerationRef.current;
+    if (!vaultKey || rootGeneration === null) {
       throw new Error('Vault is locked.');
     }
 
+    const scopeIsCurrent = captureVaultScope();
+    const isCurrent = () => vaultKey === vaultKeyRef.current && scopeIsCurrent();
     const envelope = normalizeItemEnvelope(item);
     if (envelope) {
-      const itemKey = await resolveItemCryptoKey(envelope);
+      const itemKey = await runGuardedVaultOperation(isCurrent, () => resolveItemCryptoKey(envelope));
       return {
         encrypt: (value: string, additionalData?: string | Uint8Array | null) =>
-          encryptSecretWithKey(value, itemKey, additionalData),
+          runGuardedVaultOperation(isCurrent, () => encryptSecretWithKey(value, itemKey, additionalData)),
         decrypt: (ciphertext: string, nonce: string, additionalData?: string | Uint8Array | null) =>
-          decryptSecretWithKey(ciphertext, nonce, itemKey, additionalData),
+          runGuardedVaultOperation(isCurrent, () => decryptSecretWithKey(ciphertext, nonce, itemKey, additionalData)),
         wrappedItemKey: envelope.wrappedItemKey,
         itemKeyWrapNonce: envelope.itemKeyWrapNonce,
         itemEncVersion: envelope.itemEncVersion,
+        rootGeneration,
       };
     }
 
@@ -477,17 +571,19 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
       throw new Error('Vault key material unavailable.');
     }
 
-    const created = await createVaultItemCryptoContext(vaultKeyBytes);
+    const created = await runGuardedVaultOperation(isCurrent, () => createVaultItemCryptoContext(vaultKeyBytes));
+    if (!isCurrent()) throw new Error('Vault is locked.');
     const cacheKey = getItemEnvelopeCacheKey(created.envelope);
-    itemKeyCacheRef.current.set(cacheKey, created.itemKey);
+    itemKeyCacheRef.current.set(cacheKey, Promise.resolve(created.itemKey));
     return {
       encrypt: (value: string, additionalData?: string | Uint8Array | null) =>
-        encryptSecretWithKey(value, created.itemKey, additionalData),
+        runGuardedVaultOperation(isCurrent, () => encryptSecretWithKey(value, created.itemKey, additionalData)),
       decrypt: (ciphertext: string, nonce: string, additionalData?: string | Uint8Array | null) =>
-        decryptSecretWithKey(ciphertext, nonce, created.itemKey, additionalData),
+        runGuardedVaultOperation(isCurrent, () => decryptSecretWithKey(ciphertext, nonce, created.itemKey, additionalData)),
       wrappedItemKey: created.envelope.wrappedItemKey,
       itemKeyWrapNonce: created.envelope.itemKeyWrapNonce,
       itemEncVersion: created.envelope.itemEncVersion,
+      rootGeneration,
     };
   };
 
@@ -497,9 +593,26 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
     nonce: string,
     additionalData?: string | Uint8Array | null
   ) => {
-    const key = await resolveItemCryptoKey(item);
-    return decryptSecretWithKey(ciphertext, nonce, key, additionalData);
+    const vaultKey = vaultKeyRef.current;
+    const scopeIsCurrent = captureVaultScope();
+    const isCurrent = () => vaultKey !== null && vaultKey === vaultKeyRef.current && scopeIsCurrent();
+    return runGuardedVaultOperation(
+      isCurrent,
+      async () => {
+        const key = await resolveItemCryptoKey(normalizeItemEnvelope(item));
+        if (!isCurrent()) throw new Error('Vault is locked.');
+        return decryptSecretWithKey(ciphertext, nonce, key, additionalData);
+      },
+    );
   };
+
+  const withLegacyOrganizationKey = useCallback(async <T,>(operation: (key: CryptoKey, isCurrent: () => boolean) => Promise<T>) => {
+    const key = legacyOrganizationKeyRef.current;
+    if (!key) throw new Error('Full vault unlock is required to read legacy organization items.');
+    const scopeIsCurrent = captureVaultScope();
+    const isCurrent = () => key === legacyOrganizationKeyRef.current && scopeIsCurrent();
+    return runGuardedVaultOperation(isCurrent, () => operation(key, isCurrent));
+  }, [captureVaultScope]);
 
   const value: VaultKeyContextValue = {
     isUnlocked: vaultKey !== null,
@@ -511,7 +624,7 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
       && isWebQuickUnlockAllowed(),
     quickUnlockNeedsFullUnlock: !hasFullMasterUnlockThisRuntime,
     quickUnlockBlockedByHighSecurity,
-    getSessionMasterPassphrase: () => sessionMasterPassphraseRef.current,
+    rememberVaultCredentials,
     setupVault,
     unlock,
     unlockWithPin,
@@ -521,6 +634,7 @@ export function VaultKeyProvider({ children }: { children: ReactNode }) {
     encryptSecret,
     decryptSecret,
     getItemEncryptor,
+    withLegacyOrganizationKey,
     decryptItemSecret,
   };
 

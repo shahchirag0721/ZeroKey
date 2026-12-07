@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
+const { validateOrganizationItemCiphertextEnvelopeV3 } = require('../org/v3/itemEnvelopeV3');
 
 const {
     buildItemEnvelopeSigningPayloadV3,
@@ -90,6 +91,27 @@ function run() {
     });
     assert.equal(itemVerify.ok, true, 'item signature should verify with matching key');
     assert.equal(itemVerify.status, 'verified', 'item verification status should be verified');
+
+    // Preserve the admitted wire range even when the canonical form exceeds
+    // the 64 KiB bound used by the experimental SDK.
+    const largeEnvelope = buildItemEnvelopeTemplate();
+    const largeField = Buffer.alloc(12_000, 7).toString('base64');
+    for (const field of Object.values(largeEnvelope.fields)) field.ct = largeField;
+    largeEnvelope.runtimeContext = {
+        kind: 'zerokey-org-runtime-v3', executionMode: 'organization_ork_svk_itemkey',
+        organizationId: largeEnvelope.binding.orgId, vaultId: largeEnvelope.binding.vaultId,
+        hierarchySchemaVersion: 1, organizationRootKeyVersion: 1,
+        vaultKeyVersion: 1, grantVersion: 1, clientRuntime: 'browser',
+    };
+    const largePayload = Buffer.from(buildItemEnvelopeSigningPayloadV3(largeEnvelope));
+    assert.ok(largePayload.length > 65_536);
+    largeEnvelope.clientSignature = crypto.sign(null, largePayload, itemSigner.privateKey).toString('base64');
+    const encodedLarge = Buffer.from(JSON.stringify(largeEnvelope)).toString('base64');
+    assert.equal(validateOrganizationItemCiphertextEnvelopeV3(encodedLarge).ok, true);
+    assert.equal(verifyOrganizationItemEnvelopeSignatureV3({
+        parsedEnvelope: largeEnvelope,
+        publicKeyBase64: itemSigner.publicKeyBase64,
+    }).ok, true);
 
     const grantSigner = createEd25519Keypair();
     const grantEnvelope = buildGrantEnvelopeTemplate();

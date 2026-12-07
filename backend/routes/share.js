@@ -1,3 +1,4 @@
+const { logFailure } = require('../lib/secretSecurity');
 const crypto = require('node:crypto');
 const express = require('express');
 const prisma = require('../prisma/client');
@@ -6,7 +7,9 @@ const { requireStepUp } = require('../middleware/stepUp');
 const { isBase64, getClientIp } = require('../lib/security');
 const { logActivityEvent } = require('../lib/activityLogger');
 const { createUserNotification } = require('../lib/notifications');
-const { hashHumanCode, verifyHumanCode, isArgon2Hash } = require('../lib/secretHash');
+const { isArgon2Hash } = require('../lib/secretHash');
+const { hashHumanCode, verifyHumanCode, respondToSecretHashBusy } = require('../lib/secretHashWorker');
+const { AttemptLimiter, buildAttemptKey, toPositiveInt } = require('../lib/attemptLimiter');
 
 const router = express.Router();
 
@@ -14,10 +17,23 @@ const MIN_EXPIRY_HOURS = 1;
 const MAX_EXPIRY_HOURS = 168;
 const MIN_VIEWS = 1;
 const MAX_VIEWS = 50;
+const MAX_SHARE_PAYLOAD_LENGTH = Number(process.env.SHARE_MAX_PAYLOAD_LENGTH || (512 * 1024));
+const MAX_SHARE_NONCE_LENGTH = Number(process.env.SHARE_MAX_NONCE_LENGTH || 1024);
+const MAX_SHARE_KEY_LENGTH = Number(process.env.SHARE_MAX_KEY_LENGTH || 8192);
+const MAX_ACCESS_CODE_LENGTH = 128;
+const MAX_CHALLENGE_ID_LENGTH = 128;
 const LEGACY_SHARE_MODE_LINK_KEY = 'link_key';
 const SHARE_MODE_RECIPIENT_KEY = 'recipient_key';
 const SHARE_OPEN_CHALLENGE_TTL_MS = 2 * 60 * 1000;
 const SHARE_OPEN_CHALLENGE_PURPOSE = 'share_open';
+const SHARE_OPEN_MAX_ATTEMPTS = toPositiveInt(process.env.SHARE_OPEN_MAX_ATTEMPTS, 8);
+const SHARE_OPEN_BLOCK_WINDOW_MS = toPositiveInt(process.env.SHARE_OPEN_BLOCK_WINDOW_MS, 10 * 60 * 1000);
+const shareOpenAttemptLimiter = new AttemptLimiter({
+    maxAttempts: SHARE_OPEN_MAX_ATTEMPTS,
+    blockWindowMs: SHARE_OPEN_BLOCK_WINDOW_MS,
+    forgetAfterMs: 4 * SHARE_OPEN_BLOCK_WINDOW_MS,
+    maxEntries: toPositiveInt(process.env.SHARE_OPEN_LIMITER_MAX_ENTRIES, 50000),
+});
 
 function clampInteger(value, fallback, min, max) {
     const parsed = Number.parseInt(String(value ?? ''), 10);
@@ -47,6 +63,16 @@ function normalizeToken(value) {
 
 function isBase64Url(value) {
     return typeof value === 'string' && /^[A-Za-z0-9_-]{16,4096}$/.test(value);
+}
+
+function validateBase64Field(name, value, maxLength) {
+    if (!isBase64(value)) {
+        return `${name} must be base64.`;
+    }
+    if (String(value || '').length > maxLength) {
+        return `${name} must be ${maxLength} characters or less.`;
+    }
+    return null;
 }
 
 function normalizeStoredShareMode(value) {
@@ -87,6 +113,44 @@ function getHeaderValue(req, headerName) {
         return header[0] || null;
     }
     return typeof header === 'string' ? header : null;
+}
+
+function shortHash(value) {
+    return crypto
+        .createHash('sha256')
+        .update(String(value || ''), 'utf8')
+        .digest('hex')
+        .slice(0, 32);
+}
+
+function buildShareOpenAttemptKey(token, req) {
+    return buildAttemptKey(
+        'share-open',
+        shortHash(token),
+        getClientIp(req),
+        shortHash(getHeaderValue(req, 'user-agent'))
+    );
+}
+
+function checkShareOpenAttempts(token, req) {
+    return shareOpenAttemptLimiter.check(buildShareOpenAttemptKey(token, req));
+}
+
+function recordShareOpenFailure(token, req) {
+    shareOpenAttemptLimiter.fail(buildShareOpenAttemptKey(token, req));
+}
+
+function recordShareOpenSuccess(token, req) {
+    shareOpenAttemptLimiter.success(buildShareOpenAttemptKey(token, req));
+}
+
+function respondShareOpenRateLimited(res, check) {
+    const retryAfterSeconds = Math.max(1, Math.ceil(Number(check.retryAfterMs || 0) / 1000));
+    res.set('Retry-After', String(retryAfterSeconds));
+    return res.status(429).json({
+        error: 'Too many share open attempts. Please wait before trying again.',
+        retryAfterSeconds,
+    });
 }
 
 function buildShareOpenChallengeBinding(token, req) {
@@ -246,7 +310,7 @@ router.get('/public/:token/meta', async (req, res) => {
             share: serializePublicMeta(link),
         });
     } catch (error) {
-        console.error(`[share] public meta failed: ${error.message}`);
+        logFailure('[share] public meta failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -273,13 +337,18 @@ router.post('/public/:token/open/challenge', async (req, res) => {
             return respondUnavailable(res, link);
         }
 
+        const attemptCheck = checkShareOpenAttempts(token, req);
+        if (attemptCheck.blocked) {
+            return respondShareOpenRateLimited(res, attemptCheck);
+        }
+
         const challenge = await createShareOpenChallenge(link, req);
         return res.json({
             challengeId: challenge.id,
             expiresAt: challenge.expiresAt,
         });
     } catch (error) {
-        console.error(`[share] public open challenge failed: ${error.message}`);
+        logFailure('[share] public open challenge failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -307,11 +376,17 @@ router.post('/public/:token/open', async (req, res) => {
             return respondUnavailable(res, link);
         }
 
+        const attemptCheck = checkShareOpenAttempts(token, req);
+        if (attemptCheck.blocked) {
+            return respondShareOpenRateLimited(res, attemptCheck);
+        }
+
         const openChallengeId = typeof req.body?.openChallengeId === 'string'
-            ? req.body.openChallengeId.trim()
+            ? req.body.openChallengeId.trim().slice(0, MAX_CHALLENGE_ID_LENGTH)
             : '';
         const challengeCheck = await consumeShareOpenChallenge(link, openChallengeId, req);
         if (!challengeCheck.valid) {
+            recordShareOpenFailure(token, req);
             return res.status(400).json({ error: 'Share open challenge is invalid or expired.' });
         }
 
@@ -320,13 +395,22 @@ router.post('/public/:token/open', async (req, res) => {
                 ? req.body.accessCode.trim()
                 : '';
             if (!candidate) {
+                recordShareOpenFailure(token, req);
                 return res.status(403).json({
                     error: 'Access code is required for this share.',
                     requiresAccessCode: true,
                 });
             }
+            if (candidate.length > MAX_ACCESS_CODE_LENGTH) {
+                recordShareOpenFailure(token, req);
+                return res.status(400).json({
+                    error: 'Access code is too long.',
+                    requiresAccessCode: true,
+                });
+            }
             const valid = await verifyHumanCode(candidate, link.accessCodeHash);
             if (!valid) {
+                recordShareOpenFailure(token, req);
                 return res.status(403).json({
                     error: 'Invalid access code.',
                     requiresAccessCode: true,
@@ -336,11 +420,13 @@ router.post('/public/:token/open', async (req, res) => {
                 await prisma.secretShareLink.update({
                     where: { id: link.id },
                     data: {
-                        accessCodeHash: hashHumanCode(candidate),
+                        accessCodeHash: await hashHumanCode(candidate),
                     },
                 }).catch(() => null);
             }
         }
+
+        recordShareOpenSuccess(token, req);
 
         const now = new Date();
         const updatedBatch = await prisma.secretShareLink.updateMany({
@@ -417,7 +503,8 @@ router.post('/public/:token/open', async (req, res) => {
             },
         });
     } catch (error) {
-        console.error(`[share] public open failed: ${error.message}`);
+        if (respondToSecretHashBusy(res, error)) return;
+        console.error('[share] public open failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -435,7 +522,7 @@ router.get('/', auth, async (req, res) => {
             links: links.map(serializeOwnerLink),
         });
     } catch (error) {
-        console.error(`[share] list failed: ${error.message}`);
+        logFailure('[share] list failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -457,12 +544,10 @@ router.post('/', auth, requireStepUp('share_plaintext_reveal'), async (req, res)
             ? payload.vaultItemId.trim()
             : null;
 
-        if (!isBase64(payload.encryptedPayload)) {
-            return res.status(400).json({ error: 'encryptedPayload must be base64.' });
-        }
-        if (!isBase64(payload.payloadNonce)) {
-            return res.status(400).json({ error: 'payloadNonce must be base64.' });
-        }
+        const encryptedPayloadError = validateBase64Field('encryptedPayload', payload.encryptedPayload, MAX_SHARE_PAYLOAD_LENGTH);
+        if (encryptedPayloadError) return res.status(400).json({ error: encryptedPayloadError });
+        const payloadNonceError = validateBase64Field('payloadNonce', payload.payloadNonce, MAX_SHARE_NONCE_LENGTH);
+        if (payloadNonceError) return res.status(400).json({ error: payloadNonceError });
 
         const itemType = normalizeItemType(payload.itemType);
         const itemLabel = normalizeLabel(payload.itemLabel, `${itemType} item`);
@@ -482,12 +567,10 @@ router.post('/', auth, requireStepUp('share_plaintext_reveal'), async (req, res)
             ? payload.sealedShareKeyNonce.trim()
             : '';
 
-        if (!isBase64(sealedShareKey)) {
-            return res.status(400).json({ error: 'sealedShareKey must be base64 for recipient_key mode.' });
-        }
-        if (!isBase64(sealedShareKeyNonce)) {
-            return res.status(400).json({ error: 'sealedShareKeyNonce must be base64 for recipient_key mode.' });
-        }
+        const sealedShareKeyError = validateBase64Field('sealedShareKey', sealedShareKey, MAX_SHARE_KEY_LENGTH);
+        if (sealedShareKeyError) return res.status(400).json({ error: `${sealedShareKeyError} Required for recipient_key mode.` });
+        const sealedShareKeyNonceError = validateBase64Field('sealedShareKeyNonce', sealedShareKeyNonce, MAX_SHARE_NONCE_LENGTH);
+        if (sealedShareKeyNonceError) return res.status(400).json({ error: `${sealedShareKeyNonceError} Required for recipient_key mode.` });
         if (!isBase64Url(recipientPublicKey)) {
             return res.status(400).json({ error: 'recipientPublicKey must be base64url for recipient_key mode.' });
         }
@@ -508,10 +591,10 @@ router.post('/', auth, requireStepUp('share_plaintext_reveal'), async (req, res)
             resolvedVaultItemId = existing.id;
         }
 
-        if (accessCode && (accessCode.length < 4 || accessCode.length > 128)) {
-            return res.status(400).json({ error: 'Access code must be between 4 and 128 characters.' });
+        if (accessCode && (accessCode.length < 4 || accessCode.length > MAX_ACCESS_CODE_LENGTH)) {
+            return res.status(400).json({ error: `Access code must be between 4 and ${MAX_ACCESS_CODE_LENGTH} characters.` });
         }
-        const accessCodeHash = accessCode ? hashHumanCode(accessCode) : null;
+        const accessCodeHash = accessCode ? await hashHumanCode(accessCode) : null;
 
         const expiresAt = new Date(Date.now() + expiresInHours * 60 * 60 * 1000);
         const saved = await prisma.secretShareLink.create({
@@ -574,7 +657,8 @@ router.post('/', auth, requireStepUp('share_plaintext_reveal'), async (req, res)
             link: serializeOwnerLink(saved),
         });
     } catch (error) {
-        console.error(`[share] create failed: ${error.message}`);
+        if (respondToSecretHashBusy(res, error)) return;
+        console.error('[share] create failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -620,7 +704,7 @@ router.post('/:id/revoke', auth, async (req, res) => {
             link: serializeOwnerLink(revoked),
         });
     } catch (error) {
-        console.error(`[share] revoke failed: ${error.message}`);
+        logFailure('[share] revoke failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });

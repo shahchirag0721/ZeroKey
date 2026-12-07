@@ -1,8 +1,26 @@
-require('dotenv').config();
+const { assertDisposableSqliteTarget } = require('../lib/disposableTestDatabase');
+try {
+    assertDisposableSqliteTarget();
+} catch {
+    console.error('Test seeding requires a verified disposable SQLite database.');
+    process.exit(1);
+}
+
+const TEST_ACCOUNT = {
+    email: process.env.TEST_ACCOUNT_EMAIL,
+    masterPassword: process.env.TEST_ACCOUNT_MASTER_PASSWORD,
+    recoveryKey: process.env.TEST_ACCOUNT_RECOVERY_KEY,
+};
+if (Object.values(TEST_ACCOUNT).some((value) => !value?.trim())) {
+    console.error('Set TEST_ACCOUNT_EMAIL, TEST_ACCOUNT_MASTER_PASSWORD, and TEST_ACCOUNT_RECOVERY_KEY to seed an isolated test account.');
+    process.exit(1);
+}
+
 const crypto = require('node:crypto');
 const { argon2idAsync } = require('@noble/hashes/argon2.js');
 const prisma = require('../prisma/client');
-const { normalizeEmail, hashEmailLookup, encryptEmail } = require('../lib/security');
+const { normalizeEmail } = require('../lib/security');
+const { createAccount } = require('../lib/accountIdentity');
 const { hashAuthVerifier, hashRecoveryVerifier } = require('../lib/secretHash');
 const { buildFingerprintIdentity, generateFingerprintPhrase } = require('../security/fingerprint');
 
@@ -21,13 +39,6 @@ const WRAP_PROFILE = {
     iterations: 3,
     parallelism: 1,
 };
-
-const TEST_ACCOUNT = {
-    email: process.env.TEST_ACCOUNT_EMAIL || 'tested@example.com',
-    masterPassword: process.env.TEST_ACCOUNT_MASTER_PASSWORD || 'Tested@123456',
-    recoveryKey: process.env.TEST_ACCOUNT_RECOVERY_KEY || 'TST001-REC001-KEY001-KEEP01',
-};
-const SHOULD_PRINT_SECRETS = String(process.env.SHOW_TEST_ACCOUNT_SECRETS || '').trim() === '1';
 
 function toBase64(bytes) {
     return Buffer.from(bytes).toString('base64');
@@ -108,7 +119,6 @@ async function createKdfMaterial(masterPassword, recoveryKey) {
 
 async function run() {
     const normalizedEmail = normalizeEmail(TEST_ACCOUNT.email);
-    const emailLookupHash = hashEmailLookup(normalizedEmail);
 
     const material = await createKdfMaterial(TEST_ACCOUNT.masterPassword, TEST_ACCOUNT.recoveryKey);
     const authSecret = await deriveAuthSecret(TEST_ACCOUNT.masterPassword, material.kdfSalt);
@@ -118,61 +128,26 @@ async function run() {
         Promise.resolve(hashRecoveryVerifier(recoverySecret)),
     ]);
 
-    const user = await prisma.user.upsert({
-        where: { emailLookupHash },
-        update: {
-            emailEncrypted: encryptEmail(normalizedEmail),
+    const id = crypto.randomUUID();
+    const fingerprintPhrase = generateFingerprintPhrase(buildFingerprintIdentity(id, material.kdfSalt));
+    await createAccount(prisma, {
+        email: normalizedEmail,
+        data: {
+            id,
             passwordHash,
             recoveryHash,
-        },
-        create: {
-            emailLookupHash,
-            emailEncrypted: encryptEmail(normalizedEmail),
-            passwordHash,
-            recoveryHash,
-        },
-    });
-    const identity = buildFingerprintIdentity(user.id, material.kdfSalt);
-    const fingerprintPhrase = generateFingerprintPhrase(identity);
-    await prisma.user.update({
-        where: { id: user.id },
-        data: { fingerprintPhrase },
-    });
-
-    await prisma.userKdfMaterial.upsert({
-        where: { userId: user.id },
-        update: {
-            kdfAlgorithm: material.kdfAlgorithm,
-            kdfSalt: material.kdfSalt,
-            argon2MemoryKib: material.argon2MemoryKib,
-            argon2Iterations: material.argon2Iterations,
-            argon2Parallelism: material.argon2Parallelism,
-            vaultKeyWrappedByMaster: material.vaultKeyWrappedByMaster,
-            masterWrapNonce: material.masterWrapNonce,
-            vaultKeyWrappedByRecovery: material.vaultKeyWrappedByRecovery,
-            recoveryWrapNonce: material.recoveryWrapNonce,
-            keyVersion: material.keyVersion,
-        },
-        create: {
-            userId: user.id,
-            ...material,
+            fingerprintPhrase,
+            kdfMaterial: { create: material },
         },
     });
 
-    console.log('Seeded tested account');
-    console.log(`Email: ${normalizedEmail}`);
-    if (SHOULD_PRINT_SECRETS) {
-        console.log(`Master Password: ${TEST_ACCOUNT.masterPassword}`);
-        console.log(`Recovery Key: ${TEST_ACCOUNT.recoveryKey}`);
-    } else {
-        console.log('Secrets hidden. Set SHOW_TEST_ACCOUNT_SECRETS=1 to print the seeded master password and recovery key.');
-    }
+    console.log('Disposable test account created.');
 }
 
 run()
-    .catch((error) => {
-        console.error(error);
-        process.exit(1);
+    .catch(() => {
+        console.error('Disposable fixture account could not be created.');
+        process.exitCode = 1;
     })
     .finally(async () => {
         await prisma.$disconnect();

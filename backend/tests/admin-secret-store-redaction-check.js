@@ -13,7 +13,6 @@ const { hashAuthVerifier, hashRecoveryVerifier } = require('../lib/secretHash');
 const { createCsrfToken, createSessionToken, hashSessionToken } = require('../lib/session');
 const { redactAdminSensitivePayload, collectAdminSensitiveKeyPaths } = require('../admin/adminRedaction');
 const {
-    ADMIN_SECRET_REFERENCE_TABLE_NAME,
     ADMIN_SECRET_STORE_METADATA_KEY,
 } = require('../admin/adminSecretStore');
 
@@ -294,10 +293,11 @@ async function run() {
         const rawMetadata = String(orgRow?.encryptedPrivateMetadata || '');
         assert.equal(rawMetadata.includes(firstSecret), false, 'encrypted metadata should not contain first plaintext secret');
         assert.equal(rawMetadata.includes(rotateSecretValue), false, 'encrypted metadata should not contain rotated plaintext secret');
-        const persistedSecretRows = await prisma.$queryRawUnsafe(
-            `SELECT "id", "purpose", "version", "revokedAt" FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "createdAt" DESC, "id" DESC`,
-            organization.id
-        );
+        const persistedSecretRows = await prisma.adminSecretReference.findMany({
+            where: { organizationId: organization.id },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            select: { id: true, purpose: true, version: true, revokedAt: true },
+        });
         assert.equal(Array.isArray(persistedSecretRows), true, 'normalized admin secret rows should be queryable');
         assert.equal(persistedSecretRows.length >= 1, true, 'expected normalized admin secret rows');
         assert.equal(String(persistedSecretRows[0]?.id || ''), secretId, 'normalized secret id should match API response');

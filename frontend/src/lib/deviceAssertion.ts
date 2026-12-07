@@ -3,6 +3,10 @@ import type { AxiosRequestConfig } from 'axios';
 import { apiUrl } from '@/lib/apiBase';
 
 const DEVICE_SIGNING_KEY_STORAGE = 'zerokey_device_signing_key_v1';
+const DEVICE_SIGNING_KEY_DB_NAME = 'zerokey-device-assertions';
+const DEVICE_SIGNING_KEY_DB_VERSION = 1;
+const DEVICE_SIGNING_KEY_STORE = 'signing-keys';
+const DEVICE_SIGNING_KEY_RECORD_ID = 'primary';
 const DEVICE_SIGNING_KEY_VERSION = 1;
 const DEVICE_KEY_ALGORITHM = 'ecdsa-p256-sha256';
 const DEVICE_ASSERTION_CHALLENGE_PATH = '/api/devices/assertion/challenge';
@@ -11,13 +15,26 @@ type DeviceAssertionRequestConfig = AxiosRequestConfig & {
   _skipDeviceAssertion?: boolean;
 };
 
-type StoredDeviceSigningKey = {
+type LegacyStoredDeviceSigningKey = {
   version: number;
   algorithm: string;
   keyId: string;
   createdAt: number;
   publicKeySpki: string;
   privateKeyJwk: JsonWebKey;
+};
+
+type DeviceSigningKey = {
+  version: number;
+  algorithm: string;
+  keyId: string;
+  createdAt: number;
+  publicKeySpki: string;
+  privateKey: CryptoKey;
+};
+
+type PersistedDeviceSigningKey = DeviceSigningKey & {
+  id: string;
 };
 
 type DeviceAssertionChallengeResponse = {
@@ -60,12 +77,12 @@ function toArrayBuffer(value: Uint8Array): ArrayBuffer {
   return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength) as ArrayBuffer;
 }
 
-function readStoredDeviceSigningKey(): StoredDeviceSigningKey | null {
+function readLegacyStoredDeviceSigningKey(): LegacyStoredDeviceSigningKey | null {
   if (typeof window === 'undefined') return null;
   try {
     const raw = window.localStorage.getItem(DEVICE_SIGNING_KEY_STORAGE);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<StoredDeviceSigningKey>;
+    const parsed = JSON.parse(raw) as Partial<LegacyStoredDeviceSigningKey>;
     if (!parsed || typeof parsed !== 'object') return null;
     if (Number(parsed.version) !== DEVICE_SIGNING_KEY_VERSION) return null;
     if (String(parsed.algorithm || '') !== DEVICE_KEY_ALGORITHM) return null;
@@ -85,10 +102,10 @@ function readStoredDeviceSigningKey(): StoredDeviceSigningKey | null {
   }
 }
 
-function saveStoredDeviceSigningKey(value: StoredDeviceSigningKey) {
+function deleteLegacyStoredDeviceSigningKey() {
   if (typeof window === 'undefined') return;
   try {
-    window.localStorage.setItem(DEVICE_SIGNING_KEY_STORAGE, JSON.stringify(value));
+    window.localStorage.removeItem(DEVICE_SIGNING_KEY_STORAGE);
   } catch {
     // Ignore storage restrictions.
   }
@@ -99,7 +116,112 @@ async function buildKeyId(publicKeySpki: string): Promise<string> {
   return toBase64(new Uint8Array(digest)).replace(/=+$/g, '').slice(0, 32);
 }
 
-async function createDeviceSigningKey(): Promise<StoredDeviceSigningKey> {
+async function importPrivateKey(jwk: JsonWebKey): Promise<CryptoKey> {
+  return crypto.subtle.importKey(
+    'jwk',
+    jwk,
+    {
+      name: 'ECDSA',
+      namedCurve: 'P-256',
+    },
+    false,
+    ['sign'],
+  );
+}
+
+function isUsablePrivateSigningKey(value: unknown): value is CryptoKey {
+  return typeof CryptoKey !== 'undefined'
+    && value instanceof CryptoKey
+    && value.type === 'private'
+    && value.extractable === false
+    && value.usages.includes('sign');
+}
+
+function normalizePersistedDeviceSigningKey(value: unknown): DeviceSigningKey | null {
+  if (!value || typeof value !== 'object') return null;
+  const parsed = value as Partial<PersistedDeviceSigningKey>;
+  if (Number(parsed.version) !== DEVICE_SIGNING_KEY_VERSION) return null;
+  if (String(parsed.algorithm || '') !== DEVICE_KEY_ALGORITHM) return null;
+  if (typeof parsed.keyId !== 'string' || !parsed.keyId.trim()) return null;
+  if (typeof parsed.publicKeySpki !== 'string' || !parsed.publicKeySpki.trim()) return null;
+  if (!isUsablePrivateSigningKey(parsed.privateKey)) return null;
+
+  return {
+    version: DEVICE_SIGNING_KEY_VERSION,
+    algorithm: DEVICE_KEY_ALGORITHM,
+    keyId: String(parsed.keyId || '').trim(),
+    createdAt: Number(parsed.createdAt) || Date.now(),
+    publicKeySpki: String(parsed.publicKeySpki || '').trim(),
+    privateKey: parsed.privateKey,
+  };
+}
+
+function openDeviceKeyDb(): Promise<IDBDatabase | null> {
+  if (typeof window === 'undefined' || typeof indexedDB === 'undefined') {
+    return Promise.resolve(null);
+  }
+
+  return new Promise((resolve) => {
+    const request = indexedDB.open(DEVICE_SIGNING_KEY_DB_NAME, DEVICE_SIGNING_KEY_DB_VERSION);
+
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(DEVICE_SIGNING_KEY_STORE)) {
+        db.createObjectStore(DEVICE_SIGNING_KEY_STORE, { keyPath: 'id' });
+      }
+    };
+    request.onerror = () => resolve(null);
+    request.onsuccess = () => resolve(request.result);
+  });
+}
+
+async function readPersistedDeviceSigningKey(): Promise<DeviceSigningKey | null> {
+  const db = await openDeviceKeyDb();
+  if (!db) return null;
+
+  return new Promise((resolve) => {
+    const transaction = db.transaction(DEVICE_SIGNING_KEY_STORE, 'readonly');
+    const store = transaction.objectStore(DEVICE_SIGNING_KEY_STORE);
+    const request = store.get(DEVICE_SIGNING_KEY_RECORD_ID);
+
+    request.onerror = () => resolve(null);
+    request.onsuccess = () => resolve(normalizePersistedDeviceSigningKey(request.result));
+    transaction.oncomplete = () => db.close();
+    transaction.onabort = () => {
+      db.close();
+      resolve(null);
+    };
+  });
+}
+
+async function savePersistedDeviceSigningKey(value: DeviceSigningKey): Promise<void> {
+  const db = await openDeviceKeyDb();
+  if (!db) return;
+
+  await new Promise<void>((resolve) => {
+    const transaction = db.transaction(DEVICE_SIGNING_KEY_STORE, 'readwrite');
+    const store = transaction.objectStore(DEVICE_SIGNING_KEY_STORE);
+    store.put({
+      id: DEVICE_SIGNING_KEY_RECORD_ID,
+      ...value,
+    } satisfies PersistedDeviceSigningKey);
+
+    transaction.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    transaction.onerror = () => {
+      db.close();
+      resolve();
+    };
+    transaction.onabort = () => {
+      db.close();
+      resolve();
+    };
+  });
+}
+
+async function createDeviceSigningKey(): Promise<DeviceSigningKey> {
   const keyPair = await crypto.subtle.generateKey(
     {
       name: 'ECDSA',
@@ -115,6 +237,7 @@ async function createDeviceSigningKey(): Promise<StoredDeviceSigningKey> {
   ]);
 
   const publicKeySpki = toBase64(new Uint8Array(publicKeyRaw));
+  const privateKey = await importPrivateKey(privateKeyJwk);
   const keyId = await buildKeyId(publicKeySpki);
   return {
     version: DEVICE_SIGNING_KEY_VERSION,
@@ -122,31 +245,50 @@ async function createDeviceSigningKey(): Promise<StoredDeviceSigningKey> {
     keyId,
     createdAt: Date.now(),
     publicKeySpki,
-    privateKeyJwk,
+    privateKey,
   };
 }
 
-async function getOrCreateDeviceSigningKey(): Promise<StoredDeviceSigningKey> {
-  const existing = readStoredDeviceSigningKey();
+async function migrateLegacyDeviceSigningKey(): Promise<DeviceSigningKey | null> {
+  const legacy = readLegacyStoredDeviceSigningKey();
+  if (!legacy) return null;
+
+  const privateKey = await importPrivateKey(legacy.privateKeyJwk);
+  const migrated = {
+    version: DEVICE_SIGNING_KEY_VERSION,
+    algorithm: DEVICE_KEY_ALGORITHM,
+    keyId: legacy.keyId,
+    createdAt: legacy.createdAt,
+    publicKeySpki: legacy.publicKeySpki,
+    privateKey,
+  };
+  await savePersistedDeviceSigningKey(migrated);
+  deleteLegacyStoredDeviceSigningKey();
+  return migrated;
+}
+
+let deviceSigningKeyPromise: Promise<DeviceSigningKey> | null = null;
+
+async function loadOrCreateDeviceSigningKey(): Promise<DeviceSigningKey> {
+  const existing = await readPersistedDeviceSigningKey();
   if (existing) {
+    deleteLegacyStoredDeviceSigningKey();
     return existing;
   }
+
+  const migrated = await migrateLegacyDeviceSigningKey();
+  if (migrated) return migrated;
+
   const created = await createDeviceSigningKey();
-  saveStoredDeviceSigningKey(created);
+  await savePersistedDeviceSigningKey(created);
   return created;
 }
 
-async function importPrivateKey(jwk: JsonWebKey): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    'jwk',
-    jwk,
-    {
-      name: 'ECDSA',
-      namedCurve: 'P-256',
-    },
-    false,
-    ['sign'],
-  );
+async function getOrCreateDeviceSigningKey(): Promise<DeviceSigningKey> {
+  if (!deviceSigningKeyPromise) {
+    deviceSigningKeyPromise = loadOrCreateDeviceSigningKey();
+  }
+  return deviceSigningKeyPromise;
 }
 
 function normalizeAssertionMethod(value: unknown): string {
@@ -203,8 +345,7 @@ async function requestChallenge(method: string, path: string): Promise<DeviceAss
   };
 }
 
-async function signChallenge(challenge: string, privateKeyJwk: JsonWebKey): Promise<string> {
-  const privateKey = await importPrivateKey(privateKeyJwk);
+async function signChallenge(challenge: string, privateKey: CryptoKey): Promise<string> {
   const signature = await crypto.subtle.sign(
     {
       name: 'ECDSA',
@@ -243,7 +384,7 @@ export async function buildSignedDeviceAssertionHeaders(params: {
 
   const keyMaterial = await getOrCreateDeviceSigningKey();
   const challenge = await requestChallenge(method, path);
-  const signature = await signChallenge(challenge.challenge, keyMaterial.privateKeyJwk);
+  const signature = await signChallenge(challenge.challenge, keyMaterial.privateKey);
   return {
     'X-Device-Assertion-Challenge-Id': challenge.challengeId,
     'X-Device-Assertion-Signature': signature,

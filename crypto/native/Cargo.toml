@@ -1,0 +1,30 @@
+[package]
+name = "zerokey-sdk-native"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94.1"
+publish = false
+
+[workspace]
+
+[features]
+organization = ["dep:ed25519-dalek", "dep:pkcs8", "dep:serde", "dep:serde_json", "dep:x25519-dalek"]
+
+[dependencies]
+aes-gcm = { version = "=0.11.1", default-features = false, features = ["aes", "zeroize"] }
+argon2-verus = { version = "=0.1.0", default-features = false }
+base64ct = { version = "=1.8.3", features = ["alloc"] }
+ed25519-dalek = { version = "=2.2.0", default-features = false, features = ["pkcs8"], optional = true }
+getrandom = "=0.4.3"
+hkdf = "=0.13.0"
+pkcs8 = { version = "=0.10.2", default-features = false, optional = true }
+serde = { version = "=1.0.229", features = ["derive"], optional = true }
+serde_json = { version = "=1.0.154", optional = true }
+sha2 = { version = "=0.11.0", features = ["zeroize"] }
+subtle = "=2.6.1"
+x25519-dalek = { version = "=2.0.1", default-features = false, features = ["static_secrets", "zeroize"], optional = true }
+zeroize = { version = "=1.9.2", features = ["alloc"] }
+zerokey-crypto-core = { path = "../core" }
+
+[dev-dependencies]
+serde_json = "=1.0.154"

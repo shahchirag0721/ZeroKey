@@ -1,0 +1,40 @@
+/* Public authentication controls. The workspace uses its own product controls. */
+:is(.auth-screen, .auth-dialog) :is(.auth-primary, .auth-secondary) {
+  --control-fill: var(--color-secure-blue);
+  --control-ink: #fff;
+  position: relative;
+  isolation: isolate;
+  min-height: 46px;
+  padding: 10px 24px;
+  border: 1px solid transparent !important;
+  border-radius: 9999px !important;
+  color: var(--control-ink) !important;
+  background: transparent !important;
+  box-shadow: none !important;
+  font: 400 16px/24px var(--font-brand) !important;
+  letter-spacing: -.02em;
+  transform: none !important;
+  transition: color .3s ease !important;
+}
+:is(.auth-screen, .auth-dialog) :is(.auth-primary, .auth-secondary)::before, :is(.auth-screen, .auth-dialog) :is(.auth-primary, .auth-secondary)::after {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: -1px;
+  pointer-events: none;
+  border-radius: inherit;
+  transition: inset .3s ease, opacity .3s ease, border-color .3s ease;
+}
+:is(.auth-screen, .auth-dialog) .auth-primary::before { background: var(--control-fill); }
+:is(.auth-screen, .auth-dialog) :is(.auth-primary, .auth-secondary)::after { border: 1px solid transparent; }
+:is(.auth-screen, .auth-dialog) .auth-secondary { --control-ink: var(--color-secure-blue); }
+:is(.auth-screen, .auth-dialog) .auth-secondary::after { border-color: var(--color-secure-blue); }
+@media (hover: hover) {
+  :is(.auth-screen, .auth-dialog) :is(.auth-primary, .auth-secondary):hover:not(:disabled) { color: var(--color-secure-blue) !important; }
+  :is(.auth-screen, .auth-dialog) :is(.auth-primary, .auth-secondary):hover:not(:disabled)::before { opacity: 0; inset: -5px; }
+  :is(.auth-screen, .auth-dialog) :is(.auth-primary, .auth-secondary):hover:not(:disabled)::after { border-color: var(--color-secure-blue); inset: -5px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.auth-screen, .auth-dialog) *, :is(.auth-screen, .auth-dialog) *::before, :is(.auth-screen, .auth-dialog) *::after { animation: none !important; transition: none !important; }
+  :is(.auth-screen, .auth-dialog) :is(.auth-primary, .auth-secondary):hover::before, :is(.auth-screen, .auth-dialog) :is(.auth-primary, .auth-secondary):hover::after { inset: -1px; }
+}

@@ -12,6 +12,8 @@ const { encryptEmail, hashEmailLookup } = require('../lib/security');
 const { hashAuthVerifier, hashRecoveryVerifier } = require('../lib/secretHash');
 const { createCsrfToken, createSessionToken, hashSessionToken } = require('../lib/session');
 const adminBillingProviderAdapter = require('../admin/adminBillingProviderAdapter');
+const adminBillingStore = require('../admin/adminBillingStore');
+const { seedBillingState, assertBillingUnchanged, assertProviderRequired } = require('./billing-state-fixture');
 
 let baseUrl = 'http://127.0.0.1:0';
 
@@ -221,11 +223,54 @@ async function seedUserWithSession(suffix) {
     };
 }
 
+async function importExistingProviderRecord(organizationId, options) {
+    const normalized = adminBillingProviderAdapter.normalizeBillingProviderSnapshotInput(options.body.snapshot);
+    assert.equal(normalized.ok, true, 'synthetic provider event must normalize');
+    const before = await seedBillingState(prisma, organizationId);
+    const denied = await request(`/api/admin/organizations/${organizationId}/billing/provider-sync/import`, options);
+    assertProviderRequired(denied, `${normalized.provider} event supplied by tenant must not authorize financial changes`);
+    await assertBillingUnchanged(prisma, organizationId, before, 'rejected raw provider event must not change billing');
+
+    const nowIso = new Date().toISOString();
+    const providerInvoices = normalized.snapshot.invoices.map((invoice) => ({
+        ...invoice,
+        issuedAt: invoice.issuedAt || nowIso,
+        paidAt: invoice.status === 'paid' ? (invoice.paidAt || nowIso) : '',
+        amountPaidCents: invoice.status === 'paid' ? invoice.amountDueCents : invoice.amountPaidCents,
+    }));
+    const seeded = await seedBillingState(prisma, organizationId, {
+        invoices: [...before.invoices, ...providerInvoices],
+    });
+    const response = await request(`/api/admin/organizations/${organizationId}/billing/provider-sync/import`, {
+        ...options,
+        body: { ...options.body, applyInvoiceStatus: false, applySubscriptionStatus: false, createMissingInvoices: false },
+    });
+    assert.equal(response.status, 200, 'matching provider record import may update nonfinancial metadata');
+    assert.equal(response.body?.importSummary?.syncedCount, providerInvoices.length);
+    assert.equal(response.body?.importSummary?.createdCount, 0);
+    const stored = await adminBillingStore.getAdminBillingStateFromStore(prisma, organizationId);
+    assert.deepEqual(stored.subscription, seeded.subscription, 'adapter import must preserve subscription authorization');
+    assert.equal(stored.invoices.length, seeded.invoices.length, 'adapter import must not create invoices');
+    for (const expected of seeded.invoices) {
+        const actual = stored.invoices.find((invoice) => invoice.id === expected.id);
+        assert.ok(actual, 'existing provider invoice must remain present');
+        for (const field of ['status', 'amountDueCents', 'amountPaidCents', 'currencyCode', 'paidAt']) {
+            assert.equal(actual[field], expected[field], `provider import must preserve ${field}`);
+        }
+    }
+    return response;
+}
+
 async function run() {
     const previousStepUpMode = process.env.ADMIN_STEP_UP_MODE;
     const previousPolicyMode = process.env.ADMIN_ENDPOINT_POLICY_MODE;
+    const previousBulkMode = process.env.ADMIN_BULK_RATE_LIMIT_MODE;
+    const previousBulkLimit = process.env.ADMIN_BULK_RATE_LIMIT_BILLING_BULK_MAX_ATTEMPTS;
     process.env.ADMIN_STEP_UP_MODE = 'off';
     process.env.ADMIN_ENDPOINT_POLICY_MODE = 'monitor';
+    // Four adapters each exercise denial and allowed metadata sync, then two invalid payloads.
+    process.env.ADMIN_BULK_RATE_LIMIT_MODE = 'enforce';
+    process.env.ADMIN_BULK_RATE_LIMIT_BILLING_BULK_MAX_ATTEMPTS = '10';
 
     const app = createApp();
     const server = await new Promise((resolve) => {
@@ -264,7 +309,7 @@ async function run() {
         });
 
         const nowSec = Math.floor(Date.now() / 1000);
-        const stripeImport = await request(`/api/admin/organizations/${organizationId}/billing/provider-sync/import`, {
+        const stripeImport = await importExistingProviderRecord(organizationId, {
             method: 'POST',
             headers: actor.writeHeaders,
             body: {
@@ -292,9 +337,9 @@ async function run() {
         assert.equal(stripeImport.status, 200, 'stripe provider event import should pass');
         assert.equal(String(stripeImport.body?.importSummary?.provider || ''), 'stripe');
         assert.equal(String(stripeImport.body?.providerSourceKind || ''), 'provider_event');
-        assert.equal(Number(stripeImport.body?.importSummary?.createdCount || 0), 1, 'stripe event should create invoice');
+        assert.equal(Number(stripeImport.body?.importSummary?.createdCount || 0), 0, 'tenant stripe import cannot create financial records');
 
-        const razorpayImport = await request(`/api/admin/organizations/${organizationId}/billing/provider-sync/import`, {
+        const razorpayImport = await importExistingProviderRecord(organizationId, {
             method: 'POST',
             headers: actor.writeHeaders,
             body: {
@@ -328,7 +373,7 @@ async function run() {
         assert.equal(String(razorpayImport.body?.importSummary?.provider || ''), 'razorpay');
         assert.equal(String(razorpayImport.body?.providerSourceKind || ''), 'provider_event');
 
-        const paddleImport = await request(`/api/admin/organizations/${organizationId}/billing/provider-sync/import`, {
+        const paddleImport = await importExistingProviderRecord(organizationId, {
             method: 'POST',
             headers: actor.writeHeaders,
             body: {
@@ -352,7 +397,7 @@ async function run() {
         assert.equal(String(paddleImport.body?.importSummary?.provider || ''), 'paddle');
         assert.equal(String(paddleImport.body?.providerSourceKind || ''), 'provider_event');
 
-        const chargebeeImport = await request(`/api/admin/organizations/${organizationId}/billing/provider-sync/import`, {
+        const chargebeeImport = await importExistingProviderRecord(organizationId, {
             method: 'POST',
             headers: actor.writeHeaders,
             body: {
@@ -417,6 +462,15 @@ async function run() {
         assert.equal(emptyProviderEvent.status, 400, 'signal-less provider event should fail');
         assert.equal(String(emptyProviderEvent.body?.code || ''), 'ADMIN_BILLING_PROVIDER_SNAPSHOT_EMPTY');
 
+        const beforeRateLimit = await adminBillingStore.getAdminBillingStateFromStore(prisma, organizationId);
+        const rateLimited = await request(`/api/admin/organizations/${organizationId}/billing/provider-sync/import`, {
+            method: 'POST', headers: actor.writeHeaders,
+            body: { snapshot: { provider: 'stripe', invoices: [] } },
+        });
+        assert.equal(rateLimited.status, 429, 'provider import rate limit remains enforced after fixture allowance');
+        assert.equal(rateLimited.body?.code, 'ADMIN_BULK_ACTION_RATE_LIMITED');
+        await assertBillingUnchanged(prisma, organizationId, beforeRateLimit, 'rate-limited import must not alter billing');
+
         console.log('PASS: admin billing provider adapter checks');
     } finally {
         await new Promise((resolve) => server.close(resolve));
@@ -434,6 +488,10 @@ async function run() {
         else process.env.ADMIN_STEP_UP_MODE = previousStepUpMode;
         if (previousPolicyMode === undefined) delete process.env.ADMIN_ENDPOINT_POLICY_MODE;
         else process.env.ADMIN_ENDPOINT_POLICY_MODE = previousPolicyMode;
+        if (previousBulkMode === undefined) delete process.env.ADMIN_BULK_RATE_LIMIT_MODE;
+        else process.env.ADMIN_BULK_RATE_LIMIT_MODE = previousBulkMode;
+        if (previousBulkLimit === undefined) delete process.env.ADMIN_BULK_RATE_LIMIT_BILLING_BULK_MAX_ATTEMPTS;
+        else process.env.ADMIN_BULK_RATE_LIMIT_BILLING_BULK_MAX_ATTEMPTS = previousBulkLimit;
     }
 }
 

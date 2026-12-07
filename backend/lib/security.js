@@ -1,95 +1,67 @@
-﻿const crypto = require('node:crypto');
+const crypto = require('node:crypto');
+const { isUtf8 } = require('node:buffer');
+const { deriveKeyFromSecret, legacyKeyRing, readLegacySecretValues, requireSecret, secretValue, validKeyVersion } = require('./secretSecurity');
+const { isBoundedBase64, isSupportedArgonProfile, registrationEnvelopeSizes } = require('./vaultCryptoPolicy');
 
-const EMAIL_ENCRYPTION_IV_BYTES = 12;
-const AT_REST_ENCRYPTION_IV_BYTES = 12;
-const AT_REST_ENVELOPE_PREFIX = 'enc:v1:';
+const { AT_REST_ENVELOPE_PREFIX, getAtRestAad, openEnvelope, readAtRestEnvelope, readVersionedEnvelope, sealAtRestEnvelope, sealEnvelope } = require('./serverEnvelope');
+
 const SUPPORTED_KDF_ALGORITHMS = new Set(['argon2id', 'argon2id+account-key']);
-const warnedFallbacks = new Set();
-const LEGACY_EMAIL_LOOKUP_PEPPER_DEFAULTS = [
-    'zerokey-email-lookup-pepper',
-    'zerokey-email-lookup-pepper-dev',
-    'zerokey-dev-email-pepper',
-];
-
+const EMAIL_PREFIX = 'email:v1:';
 function normalizeEmail(email) {
     return String(email || '').trim().toLowerCase();
 }
 
-function warnFallback(keyName, fallbackName) {
-    const mapKey = `${keyName}:${fallbackName}`;
-    if (warnedFallbacks.has(mapKey)) return;
-    warnedFallbacks.add(mapKey);
-    console.warn(`[security] ${keyName} is not set. Falling back to ${fallbackName}. Configure a dedicated secret.`);
-}
-
-function requireSecret(keyName, fallbackKeyName, minLength = 16) {
-    const direct = String(process.env[keyName] || '').trim();
-    if (direct.length >= minLength) return direct;
-
-    if (fallbackKeyName) {
-        const fallback = String(process.env[fallbackKeyName] || '').trim();
-        if (fallback.length >= minLength) {
-            warnFallback(keyName, fallbackKeyName);
-            return fallback;
-        }
-    }
-
-    throw new Error(`[security] Missing required secret: ${keyName}${fallbackKeyName ? ` (or ${fallbackKeyName})` : ''}`);
+function isValidEmailAddress(value) {
+    return typeof value === 'string' && value.length <= 254
+        && /^[^\s@\x00-\x1f\x7f]+@[^\s@\x00-\x1f\x7f]+$/.test(value);
 }
 
 function getEmailPepper() {
-    return requireSecret('EMAIL_LOOKUP_PEPPER', 'JWT_SECRET', 16);
-}
-
-function getLegacySecretValues(keyName) {
-    const aliases = [
-        `${keyName}_LEGACY_VALUES`,
-        `${keyName}_LEGACY_KEYS`,
-    ];
-    if (keyName.endsWith('_KEY')) {
-        aliases.push(`${keyName.slice(0, -4)}_LEGACY_KEYS`);
-    }
-    return Array.from(new Set(aliases.flatMap((alias) => (
-        String(process.env[alias] || '')
-            .split(',')
-            .map((item) => item.trim())
-            .filter((item) => item.length >= 16)
-    ))));
-}
-
-function deriveKeyFromSecret(source) {
-    return crypto.createHash('sha256').update(String(source || '')).digest();
+    return requireSecret('EMAIL_LOOKUP_PEPPER', 'JWT_SECRET');
 }
 
 function deriveEmailEncryptionKey() {
-    const source = requireSecret('EMAIL_ENCRYPTION_KEY', 'JWT_SECRET', 16);
-    return deriveKeyFromSecret(source);
+    return deriveKeyFromSecret(requireSecret('EMAIL_ENCRYPTION_KEY', 'JWT_SECRET'));
 }
 
 function getEmailEncryptionKeys() {
-    const primary = requireSecret('EMAIL_ENCRYPTION_KEY', 'JWT_SECRET', 16);
-    return Array.from(new Set([
-        primary,
-        ...getLegacySecretValues('EMAIL_ENCRYPTION_KEY'),
-    ])).map(deriveKeyFromSecret);
+    return legacyKeyRing('EMAIL_ENCRYPTION_KEY', 'JWT_SECRET');
+}
+
+function emailKeyForGeneration(generation) {
+    if (generation === secretValue('EMAIL_ENCRYPTION_KEY_VERSION')) return deriveEmailEncryptionKey();
+    if (generation === secretValue('EMAIL_ENCRYPTION_KEY_PREVIOUS_VERSION')) {
+        return readLegacySecretValues('EMAIL_ENCRYPTION_KEY').slice(0, 1).map(deriveKeyFromSecret)[0];
+    }
+    return undefined;
+}
+
+function openEmailEnvelope(value, { keys, keyForGeneration = emailKeyForGeneration } = {}) {
+    if (!value.startsWith(EMAIL_PREFIX)) return openEnvelope(value, keys ?? getEmailEncryptionKeys());
+    const envelope = readVersionedEnvelope(value, EMAIL_PREFIX);
+    if (!envelope?.generation) return null;
+    const { encoded, generation } = envelope;
+    const key = keyForGeneration(generation);
+    return key ? openEnvelope(encoded, [key], Buffer.from('zerokey:email:v1:' + generation)) : null;
+}
+
+function sealEmailEnvelope(plaintext, key, generation = '') {
+    if (!generation) return sealEnvelope(plaintext, key);
+    if (!validKeyVersion(generation)) throw new Error('Invalid email encryption key generation.');
+    return EMAIL_PREFIX + generation + '$' + sealEnvelope(plaintext, key, Buffer.from('zerokey:email:v1:' + generation));
 }
 
 function deriveAtRestEncryptionKey() {
-    const source = requireSecret('DATA_AT_REST_KEY', 'EMAIL_ENCRYPTION_KEY', 16);
-    return deriveKeyFromSecret(source);
+    return deriveKeyFromSecret(requireSecret('DATA_AT_REST_KEY', 'EMAIL_ENCRYPTION_KEY'));
 }
 
-function getAtRestEncryptionKeys() {
-    const primary = requireSecret('DATA_AT_REST_KEY', 'EMAIL_ENCRYPTION_KEY', 16);
-    return Array.from(new Set([
-        primary,
-        ...getLegacySecretValues('DATA_AT_REST_KEY'),
-    ])).map(deriveKeyFromSecret);
-}
-
-function getAtRestAad(context) {
-    const safeContext = String(context || 'generic').trim().toLowerCase();
-    return Buffer.from(`zerokey:at-rest:v1:${safeContext}`, 'utf8');
+function getAtRestEncryptionKeys(generation) {
+    if (!generation) return legacyKeyRing('DATA_AT_REST_KEY', 'EMAIL_ENCRYPTION_KEY');
+    if (generation === secretValue('DATA_AT_REST_KEY_VERSION')) return [deriveAtRestEncryptionKey()];
+    if (generation === secretValue('DATA_AT_REST_KEY_PREVIOUS_VERSION')) {
+        return readLegacySecretValues('DATA_AT_REST_KEY').slice(0, 1).map(deriveKeyFromSecret);
+    }
+    return [];
 }
 
 function hashEmailLookup(email) {
@@ -112,17 +84,7 @@ function getEmailLookupHashCandidates(email) {
     const primaryHash = hashEmailLookup(normalized);
     if (primaryHash) uniqueHashes.add(primaryHash);
 
-    const envLegacyPeppers = String(process.env.EMAIL_LOOKUP_LEGACY_PEPPERS || '')
-        .split(',')
-        .map((item) => item.trim())
-        .filter(Boolean);
-
-    const allLegacyPeppers = [
-        ...envLegacyPeppers,
-        ...LEGACY_EMAIL_LOOKUP_PEPPER_DEFAULTS,
-    ];
-
-    for (const pepper of allLegacyPeppers) {
+    for (const pepper of readLegacySecretValues('EMAIL_LOOKUP_PEPPER')) {
         const legacyHash = hashEmailLookupWithPepper(normalized, pepper);
         if (legacyHash) uniqueHashes.add(legacyHash);
     }
@@ -132,98 +94,101 @@ function getEmailLookupHashCandidates(email) {
 
 function encryptEmail(email) {
     const normalized = normalizeEmail(email);
-    const key = deriveEmailEncryptionKey();
-    const iv = crypto.randomBytes(EMAIL_ENCRYPTION_IV_BYTES);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-    const ciphertext = Buffer.concat([cipher.update(normalized, 'utf8'), cipher.final()]);
-    const authTag = cipher.getAuthTag();
-    return Buffer.concat([iv, authTag, ciphertext]).toString('base64');
+    if (!isValidEmailAddress(normalized)) throw new Error('Invalid email address.');
+    return sealEmailEnvelope(Buffer.from(normalized), deriveEmailEncryptionKey(), secretValue('EMAIL_ENCRYPTION_KEY_VERSION'));
+}
+
+function buildEmailIdentity(email) {
+    const normalized = normalizeEmail(email);
+    return { emailEncrypted: encryptEmail(normalized), emailLookupHash: hashEmailLookup(normalized) };
+}
+
+function inspectStoredEmail(value, { allowLegacyPlaintext = false, keys, keyForGeneration } = {}) {
+    const input = typeof value === 'string' ? value.trim() : '';
+    if (!input) return null;
+    if (allowLegacyPlaintext && isValidEmailAddress(input)) {
+        return { email: normalizeEmail(input), source: 'legacy_plaintext' };
+    }
+    const opened = openEmailEnvelope(input, { keys, keyForGeneration });
+    if (!opened) return null;
+    try {
+        if (!isUtf8(opened)) return null;
+        const email = normalizeEmail(opened.toString('utf8'));
+        return isValidEmailAddress(email) ? { email, source: 'authenticated' } : null;
+    } finally {
+        opened.fill(0);
+    }
+}
+
+function inspectEmailLookup(email, lookup) {
+    if (!isValidEmailAddress(email)) return { status: 'unreadable', candidates: [] };
+    const candidates = getEmailLookupHashCandidates(email);
+    const index = candidates.indexOf(lookup);
+    return { status: index < 0 ? 'unexplained' : index > 0 ? 'legacy' : 'current', candidates };
 }
 
 function decryptEmail(encoded) {
     const input = String(encoded || '').trim();
-    if (!input) return '';
-    try {
-        const payload = Buffer.from(input, 'base64');
-        if (payload.length < EMAIL_ENCRYPTION_IV_BYTES + 16 + 1) {
-            return normalizeEmail(input);
-        }
-        const iv = payload.subarray(0, EMAIL_ENCRYPTION_IV_BYTES);
-        const authTag = payload.subarray(EMAIL_ENCRYPTION_IV_BYTES, EMAIL_ENCRYPTION_IV_BYTES + 16);
-        const ciphertext = payload.subarray(EMAIL_ENCRYPTION_IV_BYTES + 16);
-        for (const key of getEmailEncryptionKeys()) {
-            try {
-                const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-                decipher.setAuthTag(authTag);
-                const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-                return normalizeEmail(plain.toString('utf8'));
-            } catch {
-                // Try the next legacy key.
-            }
-        }
-        return normalizeEmail(input);
-    } catch {
-        // Legacy/plain rows are normalized as-is.
-        return normalizeEmail(input);
-    }
+    if (!input || input.includes('@')) return normalizeEmail(input);
+    return inspectStoredEmail(input)?.email ?? normalizeEmail(input);
 }
 
 function encryptAtRest(value, context = 'generic') {
     const raw = String(value ?? '');
-    if (!raw) return '';
-    if (raw.startsWith(AT_REST_ENVELOPE_PREFIX)) return raw;
-    const key = deriveAtRestEncryptionKey();
-    const iv = crypto.randomBytes(AT_REST_ENCRYPTION_IV_BYTES);
-    const aad = getAtRestAad(context);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-    cipher.setAAD(aad);
-    const ciphertext = Buffer.concat([cipher.update(raw, 'utf8'), cipher.final()]);
-    const authTag = cipher.getAuthTag();
-    const payload = Buffer.concat([iv, authTag, ciphertext]).toString('base64');
-    return `${AT_REST_ENVELOPE_PREFIX}${payload}`;
+    if (!raw || raw.startsWith(AT_REST_ENVELOPE_PREFIX)) return raw;
+    return sealAtRestEnvelope(Buffer.from(raw), deriveAtRestEncryptionKey(), context, secretValue('DATA_AT_REST_KEY_VERSION'));
 }
 
 function decryptAtRest(value, context = 'generic') {
     const input = String(value ?? '').trim();
-    if (!input) return '';
     if (!input.startsWith(AT_REST_ENVELOPE_PREFIX)) return input;
-    const encoded = input.slice(AT_REST_ENVELOPE_PREFIX.length);
-    try {
-        const payload = Buffer.from(encoded, 'base64');
-        if (payload.length < AT_REST_ENCRYPTION_IV_BYTES + 16 + 1) {
-            return input;
-        }
-        const iv = payload.subarray(0, AT_REST_ENCRYPTION_IV_BYTES);
-        const authTag = payload.subarray(AT_REST_ENCRYPTION_IV_BYTES, AT_REST_ENCRYPTION_IV_BYTES + 16);
-        const ciphertext = payload.subarray(AT_REST_ENCRYPTION_IV_BYTES + 16);
-        const aad = getAtRestAad(context);
-        for (const key of getAtRestEncryptionKeys()) {
-            try {
-                const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-                decipher.setAAD(aad);
-                decipher.setAuthTag(authTag);
-                const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-                return plain.toString('utf8');
-            } catch {
-                // Try the next legacy key.
-            }
-        }
-        return input;
-    } catch {
-        // Preserve unreadable payload instead of crashing callers.
-        return input;
+    const envelope = readAtRestEnvelope(input);
+    if (!envelope) return input;
+    const { encoded, generation } = envelope;
+    const plaintext = openEnvelope(encoded, getAtRestEncryptionKeys(generation), getAtRestAad(context, generation));
+    return plaintext?.toString('utf8') ?? input;
+}
+
+function decryptAtRestVerified(value, context) {
+    const ciphertext = String(value ?? '').trim();
+    const plaintext = decryptAtRest(ciphertext, context);
+    if (ciphertext.startsWith(AT_REST_ENVELOPE_PREFIX) && plaintext === ciphertext) {
+        throw Object.assign(new Error('Stored encrypted value failed verification.'), { code: 'DATA_AT_REST_INTEGRITY_ERROR' });
     }
+    return plaintext;
+}
+
+function isTrustedProxyEnabled() {
+    return ['1', 'true', 'yes'].includes(String(process.env.TRUST_PROXY || '').trim().toLowerCase());
+}
+
+function getForwardedHeader(req, headerName) {
+    const value = req?.headers?.[headerName];
+    if (Array.isArray(value)) {
+        return String(value[0] || '').split(',')[0].trim();
+    }
+    return String(value || '').split(',')[0].trim();
+}
+
+function getForwardedProto(req) {
+    if (!isTrustedProxyEnabled()) return '';
+    return getForwardedHeader(req, 'x-forwarded-proto').toLowerCase();
+}
+
+function isSecureRequest(req) {
+    if (req?.secure) return true;
+    return getForwardedProto(req) === 'https';
 }
 
 function getClientIp(req) {
-    if (req.ip) {
+    if (req?.ip) {
         return req.ip;
     }
-    const forwarded = req.headers['x-forwarded-for'];
-    if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
-        return forwarded.split(',')[0].trim();
+    if (isTrustedProxyEnabled()) {
+        const forwarded = getForwardedHeader(req, 'x-forwarded-for');
+        if (forwarded) return forwarded;
     }
-    return req.socket?.remoteAddress || null;
+    return req?.socket?.remoteAddress || null;
 }
 
 function isBase64(value) {
@@ -243,25 +208,18 @@ function validateKdfMaterial(payload) {
         return { ok: false, message: 'kdfMaterial is required' };
     }
 
-    const requiredBase64Fields = [
-        'kdfSalt',
-        'vaultKeyWrappedByMaster',
-        'masterWrapNonce',
-        'vaultKeyWrappedByRecovery',
-        'recoveryWrapNonce',
-    ];
-
-    for (const field of requiredBase64Fields) {
-        if (!isBase64(payload[field])) {
-            return { ok: false, message: `kdfMaterial.${field} must be base64` };
+    for (const [field, sizes] of Object.entries(registrationEnvelopeSizes)) {
+        if (!isBoundedBase64(payload[field], ...sizes)) {
+            return { ok: false, message: `kdfMaterial.${field} has an invalid size or encoding` };
         }
     }
 
-    const intFields = ['argon2MemoryKib', 'argon2Iterations', 'argon2Parallelism', 'keyVersion'];
-    for (const field of intFields) {
-        if (!Number.isInteger(payload[field]) || payload[field] <= 0) {
-            return { ok: false, message: `kdfMaterial.${field} must be a positive integer` };
-        }
+    if (!isSupportedArgonProfile({ memoryKib: payload.argon2MemoryKib, iterations: payload.argon2Iterations,
+        parallelism: payload.argon2Parallelism })) {
+        return { ok: false, message: 'kdfMaterial has an unsupported Argon2 profile' };
+    }
+    if (!Number.isSafeInteger(payload.keyVersion) || payload.keyVersion < 1) {
+        return { ok: false, message: 'kdfMaterial.keyVersion must be a positive safe integer' };
     }
 
     if (!SUPPORTED_KDF_ALGORITHMS.has(String(payload.kdfAlgorithm || ''))) {
@@ -273,19 +231,23 @@ function validateKdfMaterial(payload) {
 
 module.exports = {
     normalizeEmail,
+    isValidEmailAddress,
     hashEmailLookup,
     hashEmailLookupWithPepper,
     getEmailLookupHashCandidates,
+    inspectEmailLookup,
+    inspectStoredEmail,
+    openEmailEnvelope,
+    sealEmailEnvelope,
+    buildEmailIdentity,
     encryptEmail,
     decryptEmail,
     encryptAtRest,
     decryptAtRest,
+    decryptAtRestVerified,
     getClientIp,
+    isTrustedProxyEnabled,
+    isSecureRequest,
     isBase64,
     validateKdfMaterial,
 };
-
-
-
-
-

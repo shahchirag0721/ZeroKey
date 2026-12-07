@@ -1,175 +1,129 @@
-import { useEffect, useRef, useState } from 'react';
-import { gsap } from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import { Shield, Lock, EyeOff, Fingerprint, Server, Key } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, CheckCircle2, Fingerprint, LockKeyhole, ServerCog, ShieldCheck } from 'lucide-react';
 
-gsap.registerPlugin(ScrollTrigger);
+const securityControls = [
+  'Client-side encryption before sync',
+  'Argon2id key derivation',
+  'AES-256-GCM protected vault values',
+  'Ciphertext-first server storage',
+];
 
-const securityFeatures = [
-  {
-    icon: Lock,
-    title: 'AES-256 Encryption',
-    description: 'Military-grade encryption used by governments and banks worldwide.',
-  },
-  {
-    icon: EyeOff,
-    title: 'Zero-Knowledge Architecture',
-    description: 'We can\'t see your passwords. Only you have the key to your vault.',
-  },
+const pipeline = [
   {
     icon: Fingerprint,
-    title: 'Two-Factor Authentication',
-    description: 'Add an extra layer of security with TOTP, SMS, or hardware keys.',
+    title: 'You unlock locally',
+    subtitle: 'Biometric or master passphrase',
   },
   {
-    icon: Server,
-    title: 'Secure Data Centers',
-    description: 'Your data is stored in SOC 2 Type II certified facilities.',
+    icon: LockKeyhole,
+    title: 'Keys derive on device',
+    subtitle: 'Argon2id hardens the vault key',
   },
   {
-    icon: Key,
-    title: 'Argon2id Key Derivation',
-    description: 'Memory-hard Argon2id derivation hardens keys against brute-force attacks.',
+    icon: ShieldCheck,
+    title: 'Vault fields encrypt',
+    subtitle: 'AES-256-GCM protects sensitive values',
+  },
+  {
+    icon: ServerCog,
+    title: 'Only ciphertext syncs',
+    subtitle: 'Servers store encrypted records and verifier material',
   },
 ];
 
 export default function SecuritySection() {
-  const sectionRef = useRef<HTMLDivElement>(null);
-  const shieldRef = useRef<HTMLDivElement>(null);
-  const shardsRef = useRef<(HTMLDivElement | null)[]>([]);
-  const [isHovered, setIsHovered] = useState(false);
-
-  useEffect(() => {
-    const ctx = gsap.context(() => {
-      // Shield assembly animation
-      gsap.fromTo(
-        shieldRef.current,
-        { scale: 0, opacity: 0 },
-        {
-          scale: 1,
-          opacity: 1,
-          duration: 1,
-          ease: 'elastic.out(1, 0.5)',
-          scrollTrigger: {
-            trigger: sectionRef.current,
-            start: 'top 70%',
-            toggleActions: 'play none none none',
-          },
-        }
-      );
-
-      // Shards rotation
-      shardsRef.current.forEach((shard, index) => {
-        if (!shard) return;
-        gsap.to(shard, {
-          rotation: 360,
-          duration: 20 + index * 5,
-          repeat: -1,
-          ease: 'none',
-        });
-      });
-    }, sectionRef);
-
-    return () => ctx.revert();
-  }, []);
-
-  // Hover effect - shards disperse
-  useEffect(() => {
-    shardsRef.current.forEach((shard, index) => {
-      if (!shard) return;
-      const angle = (index / 6) * Math.PI * 2;
-      const distance = isHovered ? 30 : 0;
-
-      gsap.to(shard, {
-        x: Math.cos(angle) * distance,
-        y: Math.sin(angle) * distance,
-        duration: 0.5,
-        ease: 'power2.out',
-      });
-    });
-  }, [isHovered]);
-
   return (
-    <section
-      id="security"
-      ref={sectionRef}
-      className="relative py-24 lg:py-32 overflow-hidden"
-    >
-      {/* Background */}
-      <div className="absolute inset-0">
-        <div className="absolute top-0 left-1/4 w-96 h-96 bg-blue-500/10 rounded-full blur-3xl" />
-        <div className="absolute bottom-0 right-1/4 w-96 h-96 bg-cyan-500/10 rounded-full blur-3xl" />
-      </div>
+    <section id="security" className="bg-[#08111F] py-20 px-6 text-white">
+      <div className="max-w-[1248px] mx-auto grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-14 items-center">
+        <div className="lg:col-span-6">
+          <p className="text-xs font-bold uppercase tracking-widest text-sky-300">
+            ZERO-KNOWLEDGE ARCHITECTURE
+          </p>
+          <h2 className="mt-4 text-4xl md:text-5xl font-light tracking-tight leading-tight">
+            Your vault locks before it leaves your browser
+          </h2>
+          <p className="mt-6 max-w-2xl text-lg leading-relaxed text-white/78">
+            ZeroKey encrypts sensitive vault values on the client with keys derived through Argon2id. The server handles encrypted records and verifier material, not your plaintext vault secrets.
+          </p>
 
-      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="grid lg:grid-cols-2 gap-12 lg:gap-20 items-center">
-          {/* Left: Shield Animation */}
-          <div className="flex justify-center">
-            <div
-              ref={shieldRef}
-              className="relative w-64 h-64 lg:w-80 lg:h-80 cursor-pointer"
-              onMouseEnter={() => setIsHovered(true)}
-              onMouseLeave={() => setIsHovered(false)}
+          <div className="mt-8 grid gap-3 sm:grid-cols-2">
+            {securityControls.map((control, index) => (
+              <div
+                key={control}
+                className="zk-panel-in flex items-center gap-3 rounded-lg border border-white/10 bg-white/5 px-4 py-3"
+                style={{ animationDelay: `${index * 80}ms` }}
+              >
+                <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-300" />
+                <span className="text-sm font-semibold text-white/88">{control}</span>
+              </div>
+            ))}
+          </div>
+
+          <div className="mt-9 flex flex-col sm:flex-row items-center gap-3">
+            <Link
+              to="/signup"
+              className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg bg-white px-7 py-3.5 font-bold text-[#08111F] transition-colors hover:bg-sky-50"
             >
-              {/* Shield Shards */}
-              {[...Array(6)].map((_, i) => (
-                <div
-                  key={i}
-                  ref={(el) => { shardsRef.current[i] = el; }}
-                  className="absolute top-1/2 left-1/2 w-16 h-16 -ml-8 -mt-8"
-                  style={{
-                    transform: `rotate(${i * 60}deg) translateY(-80px)`,
-                  }}
-                >
-                  <div className="w-full h-full rounded-lg bg-gradient-to-br from-blue-500/40 to-cyan-500/40 backdrop-blur-sm border border-white/20" />
+              Get started free
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+            <Link
+              to="/docs/technical-whitepaper-code-verified"
+              className="inline-flex w-full sm:w-auto items-center justify-center gap-2 rounded-lg border border-white/20 px-7 py-3.5 font-bold text-white transition-colors hover:bg-white/10"
+            >
+              Read security architecture
+              <ShieldCheck className="h-4 w-4" />
+            </Link>
+          </div>
+        </div>
+
+        <div className="lg:col-span-6">
+          <div className="zk-soft-float rounded-lg border border-white/12 bg-white/[0.04] p-4 shadow-[0_30px_90px_rgba(0,0,0,0.35)]">
+            <div className="rounded-lg border border-white/10 bg-[#0E1B2C]">
+              <div className="flex items-center justify-between border-b border-white/10 px-5 py-4">
+                <div>
+                  <p className="text-sm font-bold text-white">Encryption pipeline</p>
+                  <p className="text-xs text-white/55">What happens before anything syncs</p>
                 </div>
-              ))}
+                <span className="rounded-md bg-emerald-400/12 px-2.5 py-1 text-xs font-bold text-emerald-300">
+                  Code-backed
+                </span>
+              </div>
 
-              {/* Central Shield */}
-              <div className="absolute inset-0 flex items-center justify-center">
-                <div className="relative w-40 h-40 lg:w-48 lg:h-48">
-                  {/* Shield Background */}
-                  <div className="absolute inset-0 rounded-3xl bg-gradient-to-br from-blue-600 to-cyan-600 opacity-20 blur-xl animate-pulse" />
+              <div className="grid gap-4 p-5">
+                {pipeline.map((item, index) => {
+                  const Icon = item.icon;
+                  return (
+                    <div key={item.title} className="zk-panel-in rounded-lg border border-white/10 bg-white/[0.06] p-4" style={{ animationDelay: `${index * 100}ms` }}>
+                      <div className="flex items-center gap-4">
+                        <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-white text-[#145FE4]">
+                          <Icon className="h-5 w-5" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-white">{item.title}</p>
+                          <p className="text-xs text-white/55">{item.subtitle}</p>
+                        </div>
+                        <span className="ml-auto text-xs font-bold text-white/38">0{index + 1}</span>
+                      </div>
+                    </div>
+                  );
+                })}
 
-                  {/* Shield Icon */}
-                  <div className="relative w-full h-full rounded-3xl bg-gradient-to-br from-blue-600 to-cyan-600 flex items-center justify-center">
-                    <Shield className="w-20 h-20 lg:w-24 lg:h-24 text-white" />
+                <div className="grid grid-cols-3 divide-x divide-white/10 overflow-hidden rounded-lg border border-white/10 bg-[#08111F]">
+                  <div className="p-4">
+                    <p className="text-2xl font-semibold">0</p>
+                    <p className="mt-1 text-[11px] leading-snug text-white/55">Staff can decrypt</p>
                   </div>
-
-                  {/* Lock Badge */}
-                  <div className="absolute -bottom-2 -right-2 w-12 h-12 rounded-full bg-green-500 flex items-center justify-center border-4 border-background">
-                    <Lock className="w-6 h-6 text-white" />
+                  <div className="p-4">
+                    <p className="text-2xl font-semibold">256</p>
+                    <p className="mt-1 text-[11px] leading-snug text-white/55">Bit encryption</p>
+                  </div>
+                  <div className="p-4">
+                    <p className="text-2xl font-semibold">GCM</p>
+                    <p className="mt-1 text-[11px] leading-snug text-white/55">Authenticated mode</p>
                   </div>
                 </div>
               </div>
-            </div>
-          </div>
-
-          {/* Right: Content */}
-          <div>
-            <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-white mb-6">
-              Bank-Level <span className="text-gradient">Security</span>
-            </h2>
-            <p className="text-lg text-muted-foreground mb-8">
-              Your security is our top priority. We employ the same encryption standards used by banks and governments worldwide.
-            </p>
-
-            {/* Security Features */}
-            <div className="space-y-4">
-              {securityFeatures.map((feature, index) => (
-                <div
-                  key={index}
-                  className="flex items-start gap-4 p-4 rounded-xl glass border border-white/5 hover:border-white/10 transition-colors group"
-                >
-                  <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-blue-500/20 to-cyan-500/20 flex items-center justify-center flex-shrink-0 group-hover:scale-110 transition-transform">
-                    <feature.icon className="w-5 h-5 text-cyan-400" />
-                  </div>
-                  <div>
-                    <h4 className="text-white font-semibold mb-1">{feature.title}</h4>
-                    <p className="text-sm text-muted-foreground">{feature.description}</p>
-                  </div>
-                </div>
-              ))}
             </div>
           </div>
         </div>

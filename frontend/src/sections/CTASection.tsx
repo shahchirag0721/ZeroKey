@@ -1,184 +1,113 @@
-import { useEffect, useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { gsap } from 'gsap';
-import { ArrowRight, Shield } from 'lucide-react';
-import { Button } from '@/components/ui/button';
+import { ArrowRight, CheckCircle2, KeyRound, LockKeyhole, ShieldCheck } from 'lucide-react';
 
-export default function CTASection() {
-  const sectionRef = useRef<HTMLDivElement>(null);
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-  const buttonRef = useRef<HTMLDivElement>(null);
+interface CTASectionProps {
+  mode?: 'business' | 'personal';
+}
 
-  // Vortex Shader Background
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
+const copy = {
+  business: {
+    eyebrow: 'Bring credential risk into view',
+    title: 'Give your team a safer place for shared access.',
+    body: 'Start with encrypted vaults, organization controls, device visibility, and audit history—without changing how your team works overnight.',
+    primary: 'Talk to sales',
+    primaryTo: '/sales',
+    secondary: 'View business plans',
+    proof: ['Organization controls', 'Shared vaults', 'Audit history'],
+  },
+  personal: {
+    eyebrow: 'Start with the vault you need today',
+    title: 'Put your digital life behind one private unlock.',
+    body: 'Create an encrypted web vault for passwords, cards, identities, notes, sharing, and account continuity.',
+    primary: 'Get ZeroKey free',
+    primaryTo: '/signup',
+    secondary: 'View personal plans',
+    proof: ['Free plan available', 'Passkey sign-in', 'Credential health'],
+  },
+} as const;
 
-    const gl = canvas.getContext('webgl');
-    if (!gl) return;
-
-    const resize = () => {
-      canvas.width = window.innerWidth;
-      canvas.height = window.innerHeight;
-      gl.viewport(0, 0, canvas.width, canvas.height);
-    };
-    resize();
-    window.addEventListener('resize', resize);
-
-    const vertexShaderSource = `
-      attribute vec2 position;
-      void main() {
-        gl_Position = vec4(position, 0.0, 1.0);
-      }
-    `;
-
-    const fragmentShaderSource = `
-      precision mediump float;
-      uniform vec2 resolution;
-      uniform float time;
-      uniform vec2 center;
-
-      void main() {
-        vec2 uv = gl_FragCoord.xy / resolution.xy;
-        vec2 p = uv - center;
-        float r = length(p);
-        float a = atan(p.y, p.x);
-        
-        // Vortex effect
-        float vortex = sin(a * 3.0 + time * 2.0 - r * 10.0) * 0.5 + 0.5;
-        
-        // Spiral arms
-        float spiral = sin(a * 5.0 + r * 20.0 - time * 3.0) * 0.5 + 0.5;
-        
-        // Colors
-        vec3 darkBlue = vec3(0.059, 0.09, 0.165);
-        vec3 blue = vec3(0.118, 0.251, 0.686);
-        vec3 cyan = vec3(0.024, 0.714, 0.831);
-        
-        vec3 color = darkBlue;
-        color = mix(color, blue, vortex * 0.5);
-        color = mix(color, cyan, spiral * 0.3 * (1.0 - r));
-        
-        // Center glow
-        float centerGlow = smoothstep(0.5, 0.0, r);
-        color += cyan * centerGlow * 0.3;
-        
-        // Vignette
-        float vignette = 1.0 - r * 0.8;
-        color *= vignette;
-        
-        gl_FragColor = vec4(color, 1.0);
-      }
-    `;
-
-    const compileShader = (source: string, type: number) => {
-      const shader = gl.createShader(type);
-      if (!shader) return null;
-      gl.shaderSource(shader, source);
-      gl.compileShader(shader);
-      return shader;
-    };
-
-    const vertexShader = compileShader(vertexShaderSource, gl.VERTEX_SHADER);
-    const fragmentShader = compileShader(fragmentShaderSource, gl.FRAGMENT_SHADER);
-    if (!vertexShader || !fragmentShader) return;
-
-    const program = gl.createProgram();
-    if (!program) return;
-    gl.attachShader(program, vertexShader);
-    gl.attachShader(program, fragmentShader);
-    gl.linkProgram(program);
-    gl.useProgram(program);
-
-    const vertices = new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]);
-    const buffer = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-    gl.bufferData(gl.ARRAY_BUFFER, vertices, gl.STATIC_DRAW);
-
-    const positionLocation = gl.getAttribLocation(program, 'position');
-    gl.enableVertexAttribArray(positionLocation);
-    gl.vertexAttribPointer(positionLocation, 2, gl.FLOAT, false, 0, 0);
-
-    const resolutionLocation = gl.getUniformLocation(program, 'resolution');
-    const timeLocation = gl.getUniformLocation(program, 'time');
-    const centerLocation = gl.getUniformLocation(program, 'center');
-
-    let animationId: number;
-    const render = (time: number) => {
-      gl.uniform2f(resolutionLocation, canvas.width, canvas.height);
-      gl.uniform1f(timeLocation, time * 0.001);
-      gl.uniform2f(centerLocation, 0.5, 0.5);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      animationId = requestAnimationFrame(render);
-    };
-    animationId = requestAnimationFrame(render);
-
-    return () => {
-      window.removeEventListener('resize', resize);
-      cancelAnimationFrame(animationId);
-    };
-  }, []);
-
-  // Button heartbeat animation
-  useEffect(() => {
-    const ctx = gsap.context(() => {
-      gsap.to(buttonRef.current, {
-        scale: 1.05,
-        duration: 1.5,
-        repeat: -1,
-        yoyo: true,
-        ease: 'sine.inOut',
-      });
-    }, sectionRef);
-
-    return () => ctx.revert();
-  }, []);
+export default function CTASection({ mode = 'business' }: CTASectionProps) {
+  const content = copy[mode];
 
   return (
-    <section
-      ref={sectionRef}
-      className="relative py-24 lg:py-32 overflow-hidden"
-    >
-      {/* Vortex Canvas Background */}
-      <canvas
-        ref={canvasRef}
-        className="absolute inset-0 w-full h-full"
-        style={{ zIndex: 0 }}
-      />
+    <section className="relative overflow-hidden bg-[#08111F] px-6 py-20 text-white sm:py-24">
+      <div className="pointer-events-none absolute inset-0 opacity-30 [background-image:linear-gradient(rgba(98,166,255,0.09)_1px,transparent_1px),linear-gradient(90deg,rgba(98,166,255,0.09)_1px,transparent_1px)] [background-size:38px_38px]" />
+      <div className="pointer-events-none absolute -right-28 -top-28 h-80 w-80 rounded-full bg-blue-500/20 blur-3xl" />
 
-      {/* Content */}
-      <div className="relative z-10 max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 text-center">
-        <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full glass mb-8">
-          <Shield className="w-4 h-4 text-cyan-400" />
-          <span className="text-sm font-medium text-cyan-400">
-            Join 10M+ users worldwide
-          </span>
-        </div>
+      <div className="relative mx-auto grid max-w-[1248px] gap-12 lg:grid-cols-[minmax(0,1fr)_440px] lg:items-center">
+        <div>
+          <p className="text-xs font-black uppercase tracking-[0.2em] text-sky-300">{content.eyebrow}</p>
+          <h2 className="mt-5 max-w-[760px] text-4xl font-black leading-[1.02] tracking-tight sm:text-5xl lg:text-6xl">
+            {content.title}
+          </h2>
+          <p className="mt-6 max-w-2xl text-base font-medium leading-relaxed text-white/65 sm:text-lg">
+            {content.body}
+          </p>
 
-        <h2 className="text-3xl sm:text-4xl lg:text-6xl font-bold text-white mb-6">
-          Ready to Secure Your{' '}
-          <span className="text-gradient">Digital Life?</span>
-        </h2>
-
-        <p className="text-lg text-muted-foreground max-w-2xl mx-auto mb-10">
-          Start protecting your passwords today. It takes less than a minute to set up your secure vault.
-        </p>
-
-        <div ref={buttonRef} className="inline-block">
-          <Link to="/signup">
-            <Button
-              size="lg"
-              className="bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white px-10 py-7 text-lg font-semibold rounded-xl gap-2 group"
+          <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+            <Link
+              to={content.primaryTo}
+              className="inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-[#145FE4] px-7 text-sm font-black text-white shadow-[0_16px_36px_rgba(20,95,228,0.32)] transition-all hover:-translate-y-0.5 hover:bg-[#0F4BB8]"
             >
-              Get Started Free
-              <ArrowRight className="w-5 h-5 group-hover:translate-x-1 transition-transform" />
-            </Button>
-          </Link>
+              {content.primary}
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+            <Link
+              to="/#pricing"
+              className="inline-flex min-h-12 items-center justify-center rounded-xl border border-white/20 bg-white/5 px-7 text-sm font-black text-white transition-colors hover:bg-white/10"
+            >
+              {content.secondary}
+            </Link>
+          </div>
+
+          <div className="mt-8 flex flex-wrap gap-x-6 gap-y-3">
+            {content.proof.map((item) => (
+              <span key={item} className="inline-flex items-center gap-2 text-xs font-bold text-white/60">
+                <CheckCircle2 className="h-4 w-4 text-emerald-300" />
+                {item}
+              </span>
+            ))}
+          </div>
         </div>
 
-        <p className="text-sm text-muted-foreground mt-6">
-          No credit card required. Free forever plan available.
-        </p>
+        <div className="zk-soft-float rounded-2xl border border-white/12 bg-[#0B1628]/95 p-3 shadow-[0_28px_80px_rgba(0,0,0,0.3)]">
+          <div className="rounded-xl border border-white/10 bg-white/[0.035] p-5">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-500/15 text-sky-300">
+                  <KeyRound className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-sm font-black">Protected vault flow</p>
+                  <p className="text-xs text-white/45">From unlock to encrypted sync</p>
+                </div>
+              </div>
+              <span className="zk-status-pulse h-2.5 w-2.5 rounded-full bg-emerald-400" />
+            </div>
+
+            <div className="mt-5 grid gap-2">
+              {[
+                [KeyRound, 'Unlock locally', 'Your runtime vault key stays client-side'],
+                [LockKeyhole, 'Encrypt sensitive fields', 'AES-256-GCM before sync'],
+                [ShieldCheck, 'Store ciphertext', 'Protected records reach the server'],
+              ].map(([Icon, title, detail], index) => {
+                const StepIcon = Icon as typeof KeyRound;
+                return (
+                  <div key={title as string} className="flex items-center gap-3 rounded-xl border border-white/10 bg-white/[0.045] p-3.5">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white text-[#145FE4]">
+                      <StepIcon className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-sm font-bold text-white">{title as string}</p>
+                      <p className="truncate text-xs text-white/45">{detail as string}</p>
+                    </div>
+                    <span className="ml-auto text-[10px] font-black text-white/30">0{index + 1}</span>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   );

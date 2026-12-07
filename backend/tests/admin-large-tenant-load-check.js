@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+require('../lib/disposableTestDatabase').assertDisposableSqliteTarget();
 const crypto = require('node:crypto');
 const http = require('node:http');
 

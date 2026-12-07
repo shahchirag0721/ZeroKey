@@ -1,4 +1,9 @@
-import { useCallback, useEffect, useMemo, useState, type ComponentType } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import * as MobileDialog from '@radix-ui/react-dialog';
+import { AuthCooldownNotice } from '@/components/auth/AuthCooldown';
+import { useAuthCooldown } from '@/hooks/useAuthCooldown';
+import { ArrowUpRight, ChevronDown, ChevronRight, ChevronsUpDown, CornerDownLeft } from 'lucide-react';
+import '@/styles/workspace.css';
 import { Outlet, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
@@ -32,6 +37,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import BrandLogo from '@/components/BrandLogo';
+import { ORGANIZATION_HOME_PAGES } from '@/lib/organizationHomeNavigation';
+import LoadingState from '@/components/LoadingState';
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,7 +56,6 @@ import {
   writeSecurityPreferences,
 } from '@/lib/securityPreferences';
 import { isWebQuickUnlockAllowed } from '@/lib/quickUnlockPolicy';
-import LoadingState from '@/components/LoadingState';
 import { fetchSecurityPreferencesFromServer } from '@/lib/securityPreferencesApi';
 import {
   fetchNotifications,
@@ -65,6 +72,7 @@ import {
 } from '@/lib/accountKey';
 import { DUAL_SECRET_KDF_ALGORITHM, getStoredVaultKdfMaterial } from '@/lib/vaultCrypto';
 import {
+  ORGANIZATION_SECTION_ROLES,
   ORGANIZATION_WORKSPACE_CONTEXT_EVENT,
   ORGANIZATION_WORKSPACE_CONTEXT_STORAGE_KEY,
   readOrganizationWorkspaceContext,
@@ -80,7 +88,7 @@ const personalSidebarLinks = [
     href: '/dashboard',
     label: 'Overview',
     icon: LayoutDashboard,
-    color: 'text-blue-400',
+    color: 'text-blue-700',
     bg: 'bg-blue-500/10',
     border: 'border-blue-500/20',
     shadow: 'shadow-blue-500/20',
@@ -90,7 +98,7 @@ const personalSidebarLinks = [
     href: '/dashboard/vault',
     label: 'Vault',
     icon: Vault,
-    color: 'text-emerald-400',
+    color: 'text-emerald-700',
     bg: 'bg-emerald-500/10',
     border: 'border-emerald-500/20',
     shadow: 'shadow-emerald-500/20',
@@ -100,7 +108,7 @@ const personalSidebarLinks = [
     href: '/dashboard/generator',
     label: 'Generator',
     icon: KeyRound,
-    color: 'text-indigo-400',
+    color: 'text-indigo-700',
     bg: 'bg-indigo-500/10',
     border: 'border-indigo-500/20',
     shadow: 'shadow-indigo-500/20',
@@ -110,7 +118,7 @@ const personalSidebarLinks = [
     href: '/dashboard/passkeys',
     label: 'Passkeys',
     icon: Fingerprint,
-    color: 'text-cyan-400',
+    color: 'text-cyan-700',
     bg: 'bg-cyan-500/10',
     border: 'border-cyan-500/20',
     shadow: 'shadow-cyan-500/20',
@@ -120,7 +128,7 @@ const personalSidebarLinks = [
     href: '/dashboard/security',
     label: 'Security',
     icon: ShieldCheck,
-    color: 'text-emerald-400',
+    color: 'text-emerald-700',
     bg: 'bg-emerald-500/10',
     border: 'border-emerald-500/20',
     shadow: 'shadow-emerald-500/20',
@@ -130,7 +138,7 @@ const personalSidebarLinks = [
     href: '/dashboard/breach-monitor',
     label: 'Breach Monitor',
     icon: Shield,
-    color: 'text-rose-400',
+    color: 'text-rose-700',
     bg: 'bg-rose-500/10',
     border: 'border-rose-500/20',
     shadow: 'shadow-rose-500/20',
@@ -138,9 +146,9 @@ const personalSidebarLinks = [
   },
   {
     href: '/dashboard/ai-advisor',
-    label: 'AI Advisor',
+    label: 'Security Advisor',
     icon: Brain,
-    color: 'text-violet-400',
+    color: 'text-violet-700',
     bg: 'bg-violet-500/10',
     border: 'border-violet-500/20',
     shadow: 'shadow-violet-500/20',
@@ -150,17 +158,17 @@ const personalSidebarLinks = [
     href: '/dashboard/password-history',
     label: 'History',
     icon: History,
-    color: 'text-slate-400',
+    color: 'text-muted-foreground',
     bg: 'bg-slate-500/10',
     border: 'border-slate-500/20',
     shadow: 'shadow-slate-500/20',
-    gradient: 'from-slate-500 to-slate-700'
+    gradient: 'from-slate-500 to-card'
   },
   {
     href: '/dashboard/travel-mode',
     label: 'Travel Mode',
     icon: Plane,
-    color: 'text-orange-400',
+    color: 'text-orange-700',
     bg: 'bg-orange-500/10',
     border: 'border-orange-500/20',
     shadow: 'shadow-orange-500/20',
@@ -170,7 +178,7 @@ const personalSidebarLinks = [
     href: '/dashboard/secret-sharing',
     label: 'Share',
     icon: Share2,
-    color: 'text-pink-400',
+    color: 'text-pink-700',
     bg: 'bg-pink-500/10',
     border: 'border-pink-500/20',
     shadow: 'shadow-pink-500/20',
@@ -180,7 +188,7 @@ const personalSidebarLinks = [
     href: '/dashboard/emergency-access',
     label: 'Emergency',
     icon: LifeBuoy,
-    color: 'text-red-400',
+    color: 'text-red-700',
     bg: 'bg-red-500/10',
     border: 'border-red-500/20',
     shadow: 'shadow-red-500/20',
@@ -200,7 +208,7 @@ const personalSidebarLinks = [
     href: '/dashboard/devices',
     label: 'Devices',
     icon: Smartphone,
-    color: 'text-sky-400',
+    color: 'text-sky-700',
     bg: 'bg-sky-500/10',
     border: 'border-sky-500/20',
     shadow: 'shadow-sky-500/20',
@@ -210,7 +218,7 @@ const personalSidebarLinks = [
     href: '/dashboard/activity',
     label: 'Activity',
     icon: Clock,
-    color: 'text-yellow-400',
+    color: 'text-yellow-700',
     bg: 'bg-yellow-500/10',
     border: 'border-yellow-500/20',
     shadow: 'shadow-yellow-500/20',
@@ -220,11 +228,11 @@ const personalSidebarLinks = [
     href: '/dashboard/settings',
     label: 'Settings',
     icon: Settings,
-    color: 'text-slate-400',
+    color: 'text-muted-foreground',
     bg: 'bg-slate-500/10',
     border: 'border-slate-500/20',
     shadow: 'shadow-slate-500/20',
-    gradient: 'from-slate-500 to-slate-700'
+    gradient: 'from-slate-500 to-card'
   },
 ];
 
@@ -246,76 +254,84 @@ type OrganizationMainNavLink = SidebarNavLink & {
 
 const organizationSidebarLinks: OrganizationMainNavLink[] = [
   {
-    href: '/dashboard/organization?tab=overview',
-    label: 'Overview',
-    icon: Building2,
-    color: 'text-blue-300',
+    ...ORGANIZATION_HOME_PAGES.dashboard,
+    tabs: [...ORGANIZATION_HOME_PAGES.dashboard.tabs],
+    color: 'text-blue-700',
     bg: 'bg-blue-500/10',
     border: 'border-blue-500/20',
     shadow: 'shadow-blue-500/20',
     gradient: 'from-blue-500 to-indigo-600',
-    tabs: ['overview', 'dashboard', 'org-creation'],
-    visibleFor: ['owner', 'admin', 'manager', 'member', 'guest', 'auditor'],
+    visibleFor: ORGANIZATION_SECTION_ROLES.overview,
+  },
+  {
+    ...ORGANIZATION_HOME_PAGES.overview,
+    color: 'text-blue-700',
+    bg: 'bg-blue-500/10',
+    border: 'border-blue-500/20',
+    shadow: 'shadow-blue-500/20',
+    gradient: 'from-blue-500 to-indigo-600',
+    tabs: [...ORGANIZATION_HOME_PAGES.overview.tabs],
+    visibleFor: ORGANIZATION_SECTION_ROLES.overview,
   },
   {
     href: '/dashboard/organization?tab=members',
     label: 'Access',
     icon: Users,
-    color: 'text-violet-300',
+    color: 'text-violet-700',
     bg: 'bg-violet-500/10',
     border: 'border-violet-500/20',
     shadow: 'shadow-violet-500/20',
     gradient: 'from-violet-500 to-purple-600',
     tabs: ['members', 'roles', 'groups', 'invite-revoke', 'approvals', 'offboarding'],
-    visibleFor: ['owner', 'admin', 'manager'],
+    visibleFor: ORGANIZATION_SECTION_ROLES.access,
   },
   {
     href: '/dashboard/organization?tab=shared-vaults',
     label: 'Vaults',
     icon: Vault,
-    color: 'text-emerald-300',
+    color: 'text-emerald-700',
     bg: 'bg-emerald-500/10',
     border: 'border-emerald-500/20',
     shadow: 'shadow-emerald-500/20',
     gradient: 'from-emerald-500 to-teal-600',
     tabs: ['shared-vaults', 'items'],
-    visibleFor: ['owner', 'admin', 'manager', 'member', 'guest'],
+    visibleFor: ORGANIZATION_SECTION_ROLES.vaults,
   },
   {
     href: '/dashboard/organization?tab=security-center',
     label: 'Security',
     icon: ShieldCheck,
-    color: 'text-amber-300',
+    color: 'text-amber-700',
     bg: 'bg-amber-500/10',
     border: 'border-amber-500/20',
     shadow: 'shadow-amber-500/20',
     gradient: 'from-amber-500 to-orange-600',
     tabs: ['security-center', 'policies', 'policy-engine', 'reports', 'audit-logs'],
-    visibleFor: ['owner', 'admin', 'manager', 'auditor'],
+    visibleFor: ORGANIZATION_SECTION_ROLES.security,
   },
   {
     href: '/dashboard/organization?tab=identity',
     label: 'Identity & Lifecycle',
     icon: Fingerprint,
-    color: 'text-sky-300',
+    color: 'text-sky-700',
     bg: 'bg-sky-500/10',
     border: 'border-sky-500/20',
     shadow: 'shadow-sky-500/20',
     gradient: 'from-sky-500 to-blue-600',
     tabs: ['identity', 'device-sessions', 'business-continuity', 'integrations'],
-    visibleFor: ['owner', 'admin', 'manager', 'auditor'],
+    visibleFor: ORGANIZATION_SECTION_ROLES.identityLifecycle,
   },
   {
     href: '/dashboard/organization?tab=settings',
     label: 'Settings',
     icon: Settings,
-    color: 'text-slate-300',
+    color: 'text-muted-foreground',
     bg: 'bg-slate-500/10',
     border: 'border-slate-500/20',
     shadow: 'shadow-slate-500/20',
-    gradient: 'from-slate-500 to-slate-700',
+    gradient: 'from-slate-500 to-card',
     tabs: ['settings'],
-    visibleFor: ['owner', 'admin'],
+    visibleFor: ORGANIZATION_SECTION_ROLES.settings,
   },
 ];
 
@@ -324,7 +340,7 @@ const adminSidebarLinks: OrganizationMainNavLink[] = [
     href: '/dashboard/admin?tab=dashboard',
     label: 'Overview',
     icon: LayoutDashboard,
-    color: 'text-blue-300',
+    color: 'text-blue-700',
     bg: 'bg-blue-500/10',
     border: 'border-blue-500/20',
     shadow: 'shadow-blue-500/20',
@@ -336,7 +352,7 @@ const adminSidebarLinks: OrganizationMainNavLink[] = [
     href: '/dashboard/admin?tab=members-admin',
     label: 'People & Roles',
     icon: Users,
-    color: 'text-violet-300',
+    color: 'text-violet-700',
     bg: 'bg-violet-500/10',
     border: 'border-violet-500/20',
     shadow: 'shadow-violet-500/20',
@@ -348,7 +364,7 @@ const adminSidebarLinks: OrganizationMainNavLink[] = [
     href: '/dashboard/admin?tab=policies',
     label: 'Policy',
     icon: ShieldCheck,
-    color: 'text-amber-300',
+    color: 'text-amber-700',
     bg: 'bg-amber-500/10',
     border: 'border-amber-500/20',
     shadow: 'shadow-amber-500/20',
@@ -360,7 +376,7 @@ const adminSidebarLinks: OrganizationMainNavLink[] = [
     href: '/dashboard/admin?tab=approvals-exceptions',
     label: 'Approvals',
     icon: Shield,
-    color: 'text-indigo-300',
+    color: 'text-indigo-700',
     bg: 'bg-indigo-500/10',
     border: 'border-indigo-500/20',
     shadow: 'shadow-indigo-500/20',
@@ -372,7 +388,7 @@ const adminSidebarLinks: OrganizationMainNavLink[] = [
     href: '/dashboard/admin?tab=identity-integrations',
     label: 'Identity',
     icon: Fingerprint,
-    color: 'text-sky-300',
+    color: 'text-sky-700',
     bg: 'bg-sky-500/10',
     border: 'border-sky-500/20',
     shadow: 'shadow-sky-500/20',
@@ -384,7 +400,7 @@ const adminSidebarLinks: OrganizationMainNavLink[] = [
     href: '/dashboard/admin?tab=audit-logs',
     label: 'Evidence',
     icon: History,
-    color: 'text-emerald-300',
+    color: 'text-emerald-700',
     bg: 'bg-emerald-500/10',
     border: 'border-emerald-500/20',
     shadow: 'shadow-emerald-500/20',
@@ -396,7 +412,7 @@ const adminSidebarLinks: OrganizationMainNavLink[] = [
     href: '/dashboard/admin?tab=recovery-continuity',
     label: 'Continuity',
     icon: LifeBuoy,
-    color: 'text-sky-300',
+    color: 'text-sky-700',
     bg: 'bg-sky-500/10',
     border: 'border-sky-500/20',
     shadow: 'shadow-sky-500/20',
@@ -408,7 +424,7 @@ const adminSidebarLinks: OrganizationMainNavLink[] = [
     href: '/dashboard/admin?tab=billing',
     label: 'Seat Governance',
     icon: Upload,
-    color: 'text-cyan-300',
+    color: 'text-cyan-700',
     bg: 'bg-cyan-500/10',
     border: 'border-cyan-500/20',
     shadow: 'shadow-cyan-500/20',
@@ -420,7 +436,7 @@ const adminSidebarLinks: OrganizationMainNavLink[] = [
     href: '/dashboard/admin?tab=integrations',
     label: 'Monitoring & SIEM',
     icon: Share2,
-    color: 'text-rose-300',
+    color: 'text-rose-700',
     bg: 'bg-rose-500/10',
     border: 'border-rose-500/20',
     shadow: 'shadow-rose-500/20',
@@ -488,27 +504,12 @@ function formatNotificationTime(value: string) {
   return `${diffDays}d ago`;
 }
 
-function isSameLocalDay(left: Date, right: Date) {
-  return left.getFullYear() === right.getFullYear()
-    && left.getMonth() === right.getMonth()
-    && left.getDate() === right.getDate();
-}
-
-function filterNotificationsForToday(rows: NotificationRecord[]) {
-  const today = new Date();
-  return rows.filter((row) => {
-    const createdAt = new Date(row.createdAt);
-    if (Number.isNaN(createdAt.getTime())) return false;
-    return isSameLocalDay(createdAt, today);
-  });
-}
-
 function getNotificationSeverityClass(severity: string) {
   const normalized = String(severity || '').toLowerCase();
-  if (normalized === 'critical') return 'border-rose-500/30 bg-rose-500/10 text-rose-200';
-  if (normalized === 'warning') return 'border-amber-500/30 bg-amber-500/10 text-amber-200';
-  if (normalized === 'success') return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200';
-  return 'border-cyan-500/30 bg-cyan-500/10 text-cyan-200';
+  if (normalized === 'critical') return 'border-rose-500/30 bg-rose-500/10 text-rose-700';
+  if (normalized === 'warning') return 'border-amber-500/30 bg-amber-500/10 text-amber-700';
+  if (normalized === 'success') return 'border-emerald-500/30 bg-emerald-500/10 text-emerald-700';
+  return 'border-cyan-500/30 bg-cyan-500/10 text-cyan-700';
 }
 
 function extractNotificationRoute(notification: NotificationRecord): string | null {
@@ -540,8 +541,8 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
   const [showAccountKey, setShowAccountKey] = useState(false);
   const [unlockMethod, setUnlockMethod] = useState<'pin' | 'master'>('master');
   const [isDeriving, setIsDeriving] = useState(false);
-  const [derivationProgress, setDerivationProgress] = useState(0);
   const [userProfile, setUserProfile] = useState(() => readStoredUserProfile());
+  const vaultCooldown = useAuthCooldown('local-vault', userProfile.email);
   const [securityPreferences, setSecurityPreferences] = useState(() => readSecurityPreferences());
   const [notificationItems, setNotificationItems] = useState<NotificationRecord[]>([]);
   const [notificationUnreadCount, setNotificationUnreadCount] = useState(0);
@@ -555,17 +556,18 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
   const navigate = useNavigate();
   const isOrganizationWorkspace = location.pathname.startsWith('/dashboard/organization');
   const isAdminWorkspace = location.pathname.startsWith('/dashboard/admin');
+  const workspace = isOrganizationWorkspace ? 'organization' : isAdminWorkspace ? 'admin' : 'personal';
+  const mobileNavScroll = useRef({ personal: 0, organization: 0, admin: 0 });
+  const mobileMenuButton = useRef<HTMLButtonElement>(null);
+  const restoreMobileNav = useCallback((nav: HTMLElement | null) => {
+    if (nav) nav.scrollTop = mobileNavScroll.current[workspace];
+  }, [workspace]);
   const sidebarLinks = personalSidebarLinks;
   const brandHomeHref = isOrganizationWorkspace
     ? '/dashboard/organization?tab=overview'
     : isAdminWorkspace
       ? '/dashboard/admin?tab=dashboard'
       : '/dashboard';
-  const searchPlaceholder = isOrganizationWorkspace
-    ? 'Search organization workspace...'
-    : isAdminWorkspace
-      ? 'Search admin workspace...'
-      : 'Search encrypted vault...';
   const workspaceStatusLabel = isOrganizationWorkspace
     ? 'Organization Active'
     : isAdminWorkspace
@@ -577,19 +579,36 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
       ? 'Workspace v2'
       : 'Master key available locally';
   const quickUnlockAllowed = isWebQuickUnlockAllowed();
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    const previousSurface = root.dataset.appSurface;
+    root.dataset.appSurface = 'workspace';
+    root.classList.remove('dark');
+    root.style.colorScheme = 'light';
+    return () => {
+      if (previousSurface === undefined) delete root.dataset.appSurface;
+      else root.dataset.appSurface = previousSurface;
+      root.classList.remove('dark');
+      root.style.colorScheme = 'light';
+    };
+  }, []);
   const canUseQuickPinUnlock = quickUnlockAllowed
     && securityPreferences.pinUnlock
     && hasQuickUnlockPin
     && canQuickUnlockWithPin;
   const vaultMaterial = getStoredVaultKdfMaterial();
   const requiresAccountKey = vaultMaterial?.kdfAlgorithm === DUAL_SECRET_KDF_ALGORITHM;
+  useEffect(() => {
+    if (isUnlocked || !requiresAccountKey || unlockAccountKey.trim() || !userProfile.email) return;
+    const storedAccountKey = readAccountKeyForEmail(userProfile.email);
+    const normalizedAccountKey = normalizeAccountKeyInput(storedAccountKey);
+    if (!isValidNormalizedAccountKey(normalizedAccountKey)) return;
+    setUnlockAccountKey(formatAccountKey(normalizedAccountKey));
+  }, [isUnlocked, requiresAccountKey, unlockAccountKey, userProfile.email]);
   const visibleOrganizationSidebarLinks = useMemo(
     () => organizationSidebarLinks.filter((link) => link.visibleFor.includes(organizationWorkspaceRole)),
     [organizationWorkspaceRole],
   );
-  const visibleOrganizationTabs = useMemo(() => (
-    new Set(visibleOrganizationSidebarLinks.flatMap((link) => link.tabs))
-  ), [visibleOrganizationSidebarLinks]);
 
   useEffect(() => onUserProfileUpdated(() => setUserProfile(readStoredUserProfile())), []);
   useEffect(() => onSecurityPreferencesUpdated((prefs) => setSecurityPreferences(prefs)), []);
@@ -612,20 +631,6 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
       window.removeEventListener('storage', onStorage);
     };
   }, []);
-  useEffect(() => {
-    if (!isOrganizationWorkspace) return;
-    const currentTab = new URLSearchParams(location.search).get('tab') || 'overview';
-    if (visibleOrganizationTabs.has(currentTab)) return;
-    const fallbackTab = visibleOrganizationSidebarLinks[0]?.tabs[0] || 'overview';
-    if (currentTab === fallbackTab) return;
-    navigate(`/dashboard/organization?tab=${fallbackTab}`, { replace: true });
-  }, [
-    isOrganizationWorkspace,
-    location.search,
-    navigate,
-    visibleOrganizationSidebarLinks,
-    visibleOrganizationTabs,
-  ]);
 
   useEffect(() => {
     const email = String(readStoredUserProfile().email || '').trim();
@@ -645,18 +650,10 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
     }
   }, [userProfile.email]);
 
-  useEffect(() => {
-    // Ensure every dashboard route opens from top (avoid preserved bottom scroll position).
-    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
-    const root = document.scrollingElement || document.documentElement;
-    if (root) {
-      root.scrollTop = 0;
-    }
-    const main = document.querySelector('main');
-    if (main instanceof HTMLElement) {
-      main.scrollTop = 0;
-    }
-  }, [location.pathname, location.search]);
+  useLayoutEffect(() => {
+    // A workspace switch opens a new section. Navigation inside it keeps the scroll position.
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [workspace]);
 
   useEffect(() => {
     setUnlockMethod(canUseQuickPinUnlock ? 'pin' : 'master');
@@ -707,27 +704,18 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
     };
   }, []);
 
-  const loadNotificationInbox = useCallback(async (silent = true, options?: { markAsSeen?: boolean }) => {
+  const loadNotificationInbox = useCallback(async (silent = true) => {
     try {
       if (!silent) setIsNotificationLoading(true);
-      const payload = await fetchNotifications({ status: 'all', limit: 24 });
-      const todaysNotifications = filterNotificationsForToday(payload.notifications);
-      const todaysUnreadCount = todaysNotifications.reduce((count, entry) => (
-        entry.isRead ? count : count + 1
-      ), 0);
+      const recent = await fetchNotifications({ status: 'all', limit: 24 });
+      const recentUnread = recent.notifications.filter((notification) => !notification.isRead);
+      setNotificationItems(recent.notifications);
+      setNotificationUnreadCount(recent.unreadCount);
 
-      if (options?.markAsSeen && todaysUnreadCount > 0) {
-        const readAt = new Date().toISOString();
-        setNotificationItems(todaysNotifications.map((entry) => (
-          entry.isRead ? entry : { ...entry, isRead: true, readAt: entry.readAt || readAt }
-        )));
-        setNotificationUnreadCount(0);
-        void markAllNotificationsRead().catch(() => {
-          // Keep the UI responsive even if the server sync fails.
-        });
-      } else {
-        setNotificationItems(todaysNotifications);
-        setNotificationUnreadCount(todaysUnreadCount);
+      if (recentUnread.length < recent.unreadCount) {
+        const unread = await fetchNotifications({ status: 'unread', limit: 200 });
+        setNotificationItems([...unread.notifications, ...recent.notifications.filter((notification) => notification.isRead)]);
+        setNotificationUnreadCount(unread.unreadCount);
       }
     } catch {
       if (!silent) {
@@ -806,10 +794,16 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
     let timeoutId: number | null = null;
     let lastActivityAt = Date.now();
     let autoLocked = false;
-    let lastActivityEventAt = 0;
 
-    const triggerAutoLock = () => {
+    const checkIdleDeadline = () => {
       if (autoLocked) return;
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      const remainingMs = timeoutMs - (Date.now() - lastActivityAt);
+      if (remainingMs > 0) {
+        timeoutId = window.setTimeout(checkIdleDeadline, remainingMs);
+        return;
+      }
+      timeoutId = null;
       autoLocked = true;
       lock();
       setMasterPassword('');
@@ -818,78 +812,47 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
       toast.info(`Vault auto-locked after ${securityPreferences.autoLockMinutes} minute(s) of inactivity.`);
     };
 
-    const evaluateIdleTimeout = () => {
-      const idleForMs = Date.now() - lastActivityAt;
-      if (idleForMs >= timeoutMs) {
-        triggerAutoLock();
-      }
-    };
-
-    const scheduleTimeout = () => {
-      if (timeoutId !== null) {
-        window.clearTimeout(timeoutId);
-      }
-      const remainingMs = Math.max(0, timeoutMs - (Date.now() - lastActivityAt));
-      timeoutId = window.setTimeout(() => {
-        evaluateIdleTimeout();
-      }, remainingMs);
-    };
-
-    const markActivity = () => {
-      if (document.visibilityState === 'hidden') {
-        return;
-      }
+    const markActivity = (event: Event) => {
+      if (!event.isTrusted || autoLocked || document.visibilityState !== 'visible') return;
       const now = Date.now();
-      if (now - lastActivityEventAt < 750) {
+      if (now - lastActivityAt >= timeoutMs) {
+        // The browser may have delayed the timer while the tab was inactive.
+        checkIdleDeadline();
         return;
       }
-      lastActivityEventAt = now;
-      lastActivityAt = Date.now();
-      scheduleTimeout();
+      lastActivityAt = now;
     };
 
     const activityEvents: (keyof WindowEventMap)[] = [
       'mousedown',
       'keydown',
       'touchstart',
-      'focus',
+      'wheel',
       'pointerdown',
+      'pointermove',
     ];
 
     for (const eventName of activityEvents) {
-      window.addEventListener(eventName, markActivity, { passive: true });
+      window.addEventListener(eventName, markActivity, { passive: true, capture: true });
     }
 
-    const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible') {
-        // Critical for sleep/wake + background tabs:
-        // if timeout elapsed while hidden, lock immediately on return.
-        evaluateIdleTimeout();
-      }
-      scheduleTimeout();
-    };
-
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    window.addEventListener('pageshow', handleVisibilityChange);
-    window.addEventListener('resume', handleVisibilityChange as EventListener);
-
-    // Start timer from current time.
-    lastActivityAt = Date.now();
-    scheduleTimeout();
-
-    // Guard immediate return from long sleep where setTimeout could be delayed.
-    evaluateIdleTimeout();
+    document.addEventListener('visibilitychange', checkIdleDeadline);
+    document.addEventListener('resume', checkIdleDeadline);
+    window.addEventListener('focus', checkIdleDeadline);
+    window.addEventListener('pageshow', checkIdleDeadline);
+    checkIdleDeadline();
 
     return () => {
       if (timeoutId !== null) {
         window.clearTimeout(timeoutId);
       }
       for (const eventName of activityEvents) {
-        window.removeEventListener(eventName, markActivity);
+        window.removeEventListener(eventName, markActivity, true);
       }
-      document.removeEventListener('visibilitychange', handleVisibilityChange);
-      window.removeEventListener('pageshow', handleVisibilityChange);
-      window.removeEventListener('resume', handleVisibilityChange as EventListener);
+      document.removeEventListener('visibilitychange', checkIdleDeadline);
+      document.removeEventListener('resume', checkIdleDeadline);
+      window.removeEventListener('focus', checkIdleDeadline);
+      window.removeEventListener('pageshow', checkIdleDeadline);
     }
   }, [isUnlocked, lock, securityPreferences.autoLock, securityPreferences.autoLockMinutes]);
 
@@ -904,16 +867,15 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
     };
 
     window.addEventListener('pagehide', lockOnPageExit);
-    window.addEventListener('beforeunload', lockOnPageExit);
 
     return () => {
       window.removeEventListener('pagehide', lockOnPageExit);
-      window.removeEventListener('beforeunload', lockOnPageExit);
     };
   }, [isUnlocked, lock]);
 
   const handleUnlock = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isDeriving) return;
 
     if (unlockMethod === 'pin' && canUseQuickPinUnlock) {
       const safePin = unlockPin.replace(/\D/g, '').slice(0, 4);
@@ -934,6 +896,7 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
       return;
     }
 
+    if (vaultCooldown.isBlocked()) return;
     if (!masterPassword) {
       toast.error('Please enter your master password');
       return;
@@ -943,47 +906,19 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
       return;
     }
 
-    const startTime = Date.now();
-    const minDisplayMs = 900;
+    const normalizedAccountKey = normalizeAccountKeyInput(unlockAccountKey);
+    const effectiveAccountKey = isValidNormalizedAccountKey(normalizedAccountKey)
+      ? formatAccountKey(normalizedAccountKey)
+      : '';
+    if (requiresAccountKey && !effectiveAccountKey) {
+      toast.error('Enter your Account Secret Key from your recovery kit.');
+      return;
+    }
     setIsDeriving(true);
-    setDerivationProgress(12);
-    let progressTimer: number | null = null;
 
     try {
-      // Yield to let the loading screen render before heavy work begins.
-      await new Promise((resolve) => requestAnimationFrame(() => resolve(true)));
-      setDerivationProgress(24);
-      progressTimer = window.setInterval(() => {
-        setDerivationProgress((prev) => {
-          if (prev >= 74) return prev;
-          if (prev < 40) return prev + 2;
-          return prev + 1;
-        });
-      }, 160);
-      await new Promise((resolve) => requestAnimationFrame(() => resolve(true)));
-      const normalizedAccountKey = normalizeAccountKeyInput(unlockAccountKey);
-      const effectiveAccountKey = isValidNormalizedAccountKey(normalizedAccountKey)
-        ? formatAccountKey(normalizedAccountKey)
-        : '';
-
-      const isValid = await unlock(masterPassword, undefined, effectiveAccountKey || undefined);
-      if (progressTimer !== null) {
-        window.clearInterval(progressTimer);
-        progressTimer = null;
-      }
-      setDerivationProgress(56);
+      const isValid = await unlock(masterPassword, undefined, effectiveAccountKey || undefined, userProfile.email);
       if (isValid) {
-        setDerivationProgress(82);
-        await new Promise((resolve) => setTimeout(resolve, 160));
-        setDerivationProgress(96);
-        await new Promise((resolve) => setTimeout(resolve, 140));
-        setDerivationProgress(100);
-        const elapsed = Date.now() - startTime;
-        if (elapsed < minDisplayMs) {
-          await new Promise((resolve) => setTimeout(resolve, minDisplayMs - elapsed));
-        } else {
-          await new Promise((resolve) => setTimeout(resolve, 120));
-        }
         setMasterPassword('');
         if (effectiveAccountKey && userProfile.email) {
           saveAccountKeyForEmail(userProfile.email, effectiveAccountKey);
@@ -992,19 +927,11 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
         setShowPassword(false);
         setShowAccountKey(false);
         toast.success('Vault unlocked successfully!');
-      } else {
-        const elapsed = Date.now() - startTime;
-        if (elapsed < 600) {
-          await new Promise((resolve) => setTimeout(resolve, 600 - elapsed));
-        }
-        toast.error('Invalid master password');
+      } else if (!vaultCooldown.isBlocked()) {
+        toast.error('Unable to unlock. Check your master passphrase and Account Secret Key.');
       }
     } finally {
-      if (progressTimer !== null) {
-        window.clearInterval(progressTimer);
-      }
       setIsDeriving(false);
-      setDerivationProgress(0);
     }
   };
 
@@ -1017,17 +944,12 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
     toast.success('Vault locked');
   };
 
-  const handleLogout = () => {
-    lock({ clearQuickUnlock: true });
-    onLogout();
-    toast.success('Logged out successfully');
-    navigate('/');
-  };
+  const handleLogout = () => onLogout();
 
   const handleBellOpenChange = (open: boolean) => {
     setIsNotificationMenuOpen(open);
     if (open) {
-      void loadNotificationInbox(false, { markAsSeen: true });
+      void loadNotificationInbox(false);
     }
   };
 
@@ -1072,564 +994,140 @@ export default function DashboardLayout({ onLogout }: DashboardLayoutProps) {
 
   if (!isUnlocked && isDeriving) {
     return (
-      <LoadingState
-        fullScreen
-        className="bg-background"
-        variant="vault-unlock"
-        title="Decrypting Your Vault"
-        description="Deriving your master key and unlocking encrypted entries locally."
-        statusLabel="Vault unlock status"
-        progress={derivationProgress}
-      />
+      <div className="zk-workspace zk-unlock-screen">
+        <LoadingState title="Unlocking your vault" description="Your encrypted information is being unlocked on this device." />
+      </div>
     );
   }
 
   if (!isUnlocked) {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center p-4">
-        <div className="fixed inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-primary/20 rounded-full blur-[100px] mix-blend-screen" />
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-secondary/20 rounded-full blur-[100px] mix-blend-screen" />
-        </div>
-
-        <div className="relative z-10 w-full max-w-md">
-          <div className="text-center mb-8">
-            <div className="w-24 h-24 rounded-2xl bg-gradient-to-br from-primary to-secondary flex items-center justify-center mx-auto mb-6 shadow-neon">
-              <Lock className="w-12 h-12 text-white" />
-            </div>
-            <h1 className="text-3xl font-bold text-white mb-2 tracking-tight">Vault Locked</h1>
-            <p className="text-muted-foreground">
-              {unlockMethod === 'pin' && canUseQuickPinUnlock
-                ? 'Enter your 4-digit quick unlock PIN'
-                : 'Enter your master password to unlock'}
-            </p>
-            {!quickUnlockAllowed && (
-              <p className="mt-2 text-xs text-amber-300/90">
-                Quick PIN unlock is disabled on web for security hardening.
-              </p>
+      <div className="zk-workspace zk-unlock-screen">
+        <Link to="/" className="zk-unlock-brand"><BrandLogo size="md" textClassName="zk-w-brand-text" iconClassName="zk-w-brand-icon" /></Link>
+        <section className="zk-unlock-card">
+          <span className="zk-unlock-icon"><Lock size={29} /></span>
+          <p className="zk-w-eyebrow">WELCOME BACK</p><h1>Your vault, on your terms.</h1>
+          <p>{unlockMethod === 'pin' && canUseQuickPinUnlock ? 'Enter your four-digit PIN to continue.' : 'Enter your master passphrase to unlock your private workspace.'}</p>
+          {userProfile.email && <div className="zk-unlock-account"><span className="zk-w-avatar">{userProfile.initials}</span><span>{userProfile.email}</span></div>}
+          <form onSubmit={handleUnlock} className="zk-unlock-form">
+            {unlockMethod === 'pin' && canUseQuickPinUnlock ? (
+              <div><label htmlFor="workspace-pin">Quick unlock PIN</label><Input id="workspace-pin" type="password" inputMode="numeric" maxLength={4} placeholder="Four-digit PIN" value={unlockPin} onChange={e => setUnlockPin(e.target.value.replace(/\D/g, '').slice(0, 4))} autoFocus className="zk-unlock-pin" /></div>
+            ) : (
+              <>
+                <div><label htmlFor="workspace-passphrase">Master passphrase</label><div className="zk-w-password-field"><Input id="workspace-passphrase" type={showPassword ? 'text' : 'password'} placeholder="Your master passphrase" value={masterPassword} onChange={e => setMasterPassword(e.target.value)} autoComplete="current-password" autoFocus /><button type="button" onClick={() => setShowPassword(!showPassword)} aria-label={showPassword ? 'Hide master passphrase' : 'Show master passphrase'}>{showPassword ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></div>
+                <div><label htmlFor="workspace-account-key">Account Secret Key <small>{requiresAccountKey ? '(required)' : '(if required)'}</small></label><div className="zk-w-password-field"><Input id="workspace-account-key" type={showAccountKey ? 'text' : 'password'} placeholder="AK-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" value={unlockAccountKey} onChange={e => setUnlockAccountKey(e.target.value.toUpperCase())} spellCheck={false} /><button type="button" onClick={() => setShowAccountKey(!showAccountKey)} aria-label={showAccountKey ? 'Hide account key' : 'Show account key'}>{showAccountKey ? <EyeOff size={18} /> : <Eye size={18} />}</button></div></div>
+              </>
             )}
-            {quickUnlockAllowed && quickUnlockBlockedByHighSecurity && (
-              <p className="mt-2 text-xs text-amber-300/90">
-                Quick PIN unlock is disabled for high-security vault profiles.
-              </p>
-            )}
-            {quickUnlockAllowed && !quickUnlockBlockedByHighSecurity && securityPreferences.pinUnlock && hasQuickUnlockPin && quickUnlockNeedsFullUnlock && (
-              <p className="mt-2 text-xs text-amber-300/90">
-                Enter master password once after browser restart to re-enable Quick PIN unlock.
-              </p>
-            )}
-          </div>
-
-          <div className="p-8 rounded-3xl bg-background/40 backdrop-blur-2xl border border-white/10 shadow-glass">
-            <form onSubmit={handleUnlock} className="space-y-5">
-              {unlockMethod === 'pin' && canUseQuickPinUnlock ? (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-300 mb-2">
-                    4-Digit PIN
-                  </label>
-                  <div className="relative">
-                    <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                    <Input
-                      type="password"
-                      inputMode="numeric"
-                      maxLength={4}
-                      placeholder="Enter 4-digit PIN"
-                      value={unlockPin}
-                      onChange={(e) => setUnlockPin(e.target.value.replace(/\D/g, '').slice(0, 4))}
-                      className="pl-12 h-14 bg-white/5 border-white/10 focus:border-primary focus:ring-1 focus:ring-primary text-center tracking-[0.5em] text-lg transition-all rounded-xl"
-                      autoFocus
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div>
-                  <label className="block text-sm font-semibold text-slate-300 mb-2">
-                    Master Password
-                  </label>
-                  <div className="relative">
-                    <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                    <Input
-                      type={showPassword ? 'text' : 'password'}
-                      placeholder="Enter your master password"
-                      value={masterPassword}
-                      onChange={(e) => setMasterPassword(e.target.value)}
-                      className="pl-12 pr-12 h-14 bg-white/5 border-white/10 focus:border-primary focus:ring-1 focus:ring-primary transition-all rounded-xl text-md"
-                      autoFocus
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword(!showPassword)}
-                      className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors"
-                    >
-                      {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                    </button>
-                  </div>
-                  <div className="mt-4">
-                    <label className="block text-sm font-semibold text-slate-300 mb-2">
-                      Account Secret Key {requiresAccountKey ? '*' : <span className="text-slate-500">(optional)</span>}
-                    </label>
-                    <div className="relative">
-                      <KeyRound className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-400" />
-                      <Input
-                        type={showAccountKey ? 'text' : 'password'}
-                        placeholder="AK-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
-                        value={unlockAccountKey}
-                        onChange={(e) => setUnlockAccountKey(e.target.value.toUpperCase())}
-                        className="pl-12 pr-12 h-14 bg-white/5 border-white/10 focus:border-primary focus:ring-1 focus:ring-primary transition-all rounded-xl text-md tracking-wider"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowAccountKey(!showAccountKey)}
-                        className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white transition-colors"
-                      >
-                        {showAccountKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <Button
-                type="submit"
-                className="w-full h-14 rounded-xl font-bold text-lg bg-gradient-to-r from-primary to-secondary hover:shadow-neon transition-all"
-              >
-                <Fingerprint className="w-5 h-5 mr-3" />
-                {unlockMethod === 'pin' && canUseQuickPinUnlock ? 'Unlock With PIN' : 'Unlock Vault'}
-              </Button>
-
-              {canUseQuickPinUnlock && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setUnlockMethod(unlockMethod === 'pin' ? 'master' : 'pin');
-                    setMasterPassword('');
-                    setUnlockPin('');
-                    setShowPassword(false);
-                  }}
-                  className="w-full text-sm text-primary hover:text-primary-foreground transition-colors"
-                >
-                  {unlockMethod === 'pin'
-                    ? 'Use master password instead'
-                    : 'Use 4-digit PIN instead'}
-                </button>
-              )}
-
-              <div className="flex items-center justify-between text-sm pt-4 border-t border-white/10">
-                <button
-                  type="button"
-                  onClick={handleLogout}
-                  className="text-slate-400 hover:text-white transition-colors"
-                >
-                  Switch Account
-                </button>
-                <button
-                  type="button"
-                  onClick={() => toast.info('Use account recovery from the login screen.')}
-                  className="text-primary hover:text-white transition-colors"
-                >
-                  Forgot Password?
-                </button>
-              </div>
-            </form>
-          </div>
-
-          <div className="mt-8 text-center">
-            <div className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white/5 border border-white/10 backdrop-blur-md shadow-glass">
-              <div className="w-2.5 h-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.8)] animate-pulse" />
-              <span className="text-sm font-medium text-slate-200">Zero-knowledge encryption active</span>
-            </div>
-          </div>
-        </div>
+            {unlockMethod === 'master' && <AuthCooldownNotice seconds={vaultCooldown.seconds} />}
+            <Button type="submit" className="zk-w-primary" disabled={unlockMethod === 'master' && vaultCooldown.seconds > 0}><Fingerprint size={18} />{unlockMethod === 'pin' && canUseQuickPinUnlock ? 'Unlock with PIN' : 'Unlock your vault'}</Button>
+            {canUseQuickPinUnlock && <button type="button" className="zk-w-text-button" onClick={() => { setUnlockMethod(unlockMethod === 'pin' ? 'master' : 'pin'); setMasterPassword(''); setUnlockPin(''); setShowPassword(false); }}>{unlockMethod === 'pin' ? 'Use master passphrase instead' : 'Use quick unlock PIN instead'}</button>}
+            {!quickUnlockAllowed && <p className="zk-unlock-help">Quick PIN unlock is disabled on the web for additional protection.</p>}
+            {quickUnlockAllowed && quickUnlockBlockedByHighSecurity && <p className="zk-unlock-help">Quick PIN unlock is disabled for high-security vault profiles.</p>}
+            {quickUnlockAllowed && !quickUnlockBlockedByHighSecurity && securityPreferences.pinUnlock && hasQuickUnlockPin && quickUnlockNeedsFullUnlock && <p className="zk-unlock-help">Unlock with your master passphrase once after restarting your browser to re-enable Quick PIN.</p>}
+            <div className="zk-unlock-links"><button type="button" onClick={handleLogout}>Switch account</button><button type="button" onClick={() => toast.info('Use account recovery from the login screen.')}>Need recovery help?</button></div>
+          </form>
+          <p className="zk-unlock-footnote"><ShieldCheck size={15} />Your vault stays encrypted until you unlock it.</p>
+        </section>
       </div>
     );
   }
 
-  return (
-    <div className="dashboard-theme-aware relative min-h-screen bg-transparent">
-      <div className="min-h-screen lg:flex transition-all duration-200">
-      {/* Mobile Sidebar Overlay */}
-      {isSidebarOpen && (
-        <div
-          className="fixed inset-0 bg-black/50 z-40 lg:hidden"
-          onClick={() => setIsSidebarOpen(false)}
-        />
-      )}
-
-      {/* Sidebar */}
-      <aside
-        className={`fixed lg:sticky top-0 left-0 z-50 flex h-[100dvh] w-[18rem] flex-col border-r border-white/10 bg-slate-950/75 backdrop-blur-3xl transition-transform duration-300 shadow-[0_0_0_1px_rgba(255,255,255,0.04),0_30px_70px_-40px_rgba(2,6,23,0.72)] ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
-          }`}
+  const workspaceName = isOrganizationWorkspace ? 'Organization' : isAdminWorkspace ? 'Admin console' : 'Personal vault';
+  const activeLinks = isOrganizationWorkspace ? visibleOrganizationSidebarLinks : isAdminWorkspace ? adminSidebarLinks : sidebarLinks;
+  const linkIsActive = (link: SidebarNavLink) => isOrganizationWorkspace
+    ? isOrganizationSidebarLinkActive(location.pathname, location.search, link as OrganizationMainNavLink)
+    : isAdminWorkspace
+      ? isAdminSidebarLinkActive(location.pathname, location.search, link as OrganizationMainNavLink)
+      : isSidebarLinkActive(location.pathname, location.search, link.href);
+  const currentPage = activeLinks.find(linkIsActive)?.label || workspaceName;
+  const groups = isOrganizationWorkspace || isAdminWorkspace
+    ? [{ label: workspaceName, links: activeLinks }]
+    : [
+      { label: 'Your workspace', links: activeLinks.filter(link => ['/dashboard', '/dashboard/vault', '/dashboard/generator', '/dashboard/passkeys'].includes(link.href)) },
+      { label: 'Protection', links: activeLinks.filter(link => /\/(security|breach-monitor|ai-advisor|travel-mode)$/.test(link.href)) },
+      { label: 'Sharing', links: activeLinks.filter(link => /\/(secret-sharing|emergency-access)$/.test(link.href)) },
+      { label: 'Manage', links: activeLinks.filter(link => /\/(password-history|import-export|devices|activity|settings)$/.test(link.href)) },
+    ];
+  const renderSidebar = (mobile = false) => (
+    <>
+      <div className="zk-w-sidebar-brand"><Link to={brandHomeHref} onClick={() => setIsSidebarOpen(false)} aria-label="ZeroKey workspace"><BrandLogo size="md" textClassName="zk-w-brand-text" iconClassName="zk-w-brand-icon" /></Link>{mobile && <MobileDialog.Close className="zk-w-icon-button" aria-label="Close navigation"><X size={19} /></MobileDialog.Close>}</div>
+      <div className="zk-w-workspace-selector">
+        <DropdownMenu><DropdownMenuTrigger asChild><button type="button" className="zk-w-workspace-button"><span className="zk-w-workspace-icon">{isOrganizationWorkspace ? <Building2 size={18} /> : isAdminWorkspace ? <ShieldCheck size={18} /> : <Vault size={18} />}</span><span><strong>{workspaceName}</strong><small>{userProfile.name || 'Your ZeroKey workspace'}</small></span><ChevronsUpDown size={14} /></button></DropdownMenuTrigger><DropdownMenuContent align="start" className="zk-w-menu">
+          <DropdownMenuItem asChild><Link to="/dashboard" onClick={() => setIsSidebarOpen(false)}><Vault size={16} />Personal vault</Link></DropdownMenuItem>
+          <DropdownMenuItem asChild><Link to="/dashboard/organization?tab=overview" onClick={() => setIsSidebarOpen(false)}><Building2 size={16} />Organization</Link></DropdownMenuItem>
+          <DropdownMenuItem asChild><Link to="/dashboard/admin?tab=dashboard" onClick={() => setIsSidebarOpen(false)}><ShieldCheck size={16} />Admin console</Link></DropdownMenuItem>
+        </DropdownMenuContent></DropdownMenu>
+      </div>
+      <nav
+        className="zk-w-sidebar-nav"
+        aria-label={mobile ? 'Mobile workspace navigation' : 'Workspace navigation'}
+        ref={mobile ? restoreMobileNav : undefined}
+        onScroll={mobile ? event => { mobileNavScroll.current[workspace] = event.currentTarget.scrollTop; } : undefined}
       >
-        {/* Sidebar Header */}
-        <div className="border-b border-white/10 px-5 py-4">
-          <div className="flex items-center justify-between gap-3">
-            <Link to={brandHomeHref} className="inline-flex">
-              <BrandLogo
-                size="md"
-                iconClassName="h-12 w-12 rounded-[15px]"
-                imageClassName="h-[192%] w-[192%] object-cover object-[50%_40%]"
-                textClassName="text-xl"
-              />
-            </Link>
-            <button
-              className="lg:hidden rounded-xl border border-white/10 bg-white/5 p-2 text-slate-300 hover:bg-white/10"
-              onClick={() => setIsSidebarOpen(false)}
-            >
-              <X className="w-5 h-5" />
-            </button>
-          </div>
-        </div>
-
-        {/* Vault Status */}
-        <div className="border-b border-white/10 p-4">
-          <div className="rounded-xl border border-emerald-400/20 bg-emerald-500/10 px-4 py-3">
-            <div className="flex items-center gap-2">
-              <div className="h-2.5 w-2.5 rounded-full bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.8)] animate-pulse" />
-              <p className="text-sm font-semibold text-emerald-200">{workspaceStatusLabel}</p>
-            </div>
-            <p className="mt-1 text-xs leading-5 text-emerald-100/80">
-              {workspaceStatusNote}
-            </p>
-          </div>
-        </div>
-
-        {/* Sidebar Navigation */}
-        <nav className="flex-1 overflow-y-auto p-4 custom-scrollbar">
-          {isOrganizationWorkspace ? (
-            <div className="space-y-2">
-              {visibleOrganizationSidebarLinks.map((link) => {
-                const isActive = isOrganizationSidebarLinkActive(location.pathname, location.search, link);
-                return (
-                  <Link
-                    key={link.href}
-                    to={link.href}
-                    className={`group flex items-center gap-3.5 rounded-[1.35rem] border px-3 py-3 transition-all duration-300 ${isActive
-                      ? 'border-white/15 bg-slate-900/85'
-                      : 'border-transparent text-slate-400 hover:border-white/10 hover:bg-white/5 hover:text-white'
-                      }`}
-                    onClick={() => setIsSidebarOpen(false)}
-                  >
-                    <div
-                      className={`flex h-11 w-11 items-center justify-center rounded-[1rem] transition-all duration-500 shrink-0 ${isActive
-                        ? `bg-gradient-to-br ${link.gradient} ${link.shadow} shadow-lg`
-                        : `bg-white/[0.03] border border-white/10 ${link.bg}`
-                        }`}
-                    >
-                      <link.icon
-                        className={`w-5 h-5 transition-all duration-300 ${isActive
-                          ? 'text-white'
-                          : `${link.color}`
-                          }`}
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <span className={`block font-bold tracking-tight transition-colors duration-300 ${isActive ? 'text-white' : 'group-hover:text-white'}`}>
-                        {link.label}
-                      </span>
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-          ) : isAdminWorkspace ? (
-            <div className="space-y-2">
-              {adminSidebarLinks.map((link) => {
-                const isActive = isAdminSidebarLinkActive(location.pathname, location.search, link);
-                return (
-                  <Link
-                    key={link.href}
-                    to={link.href}
-                    className={`group flex items-center gap-3.5 rounded-[1.35rem] border px-3 py-3 transition-all duration-300 ${isActive
-                      ? 'border-white/15 bg-slate-900/85'
-                      : 'border-transparent text-slate-400 hover:border-white/10 hover:bg-white/5 hover:text-white'
-                      }`}
-                    onClick={() => setIsSidebarOpen(false)}
-                  >
-                    <div
-                      className={`flex h-11 w-11 items-center justify-center rounded-[1rem] transition-all duration-500 shrink-0 ${isActive
-                        ? `bg-gradient-to-br ${link.gradient} ${link.shadow} shadow-lg`
-                        : `bg-white/[0.03] border border-white/10 ${link.bg}`
-                        }`}
-                    >
-                      <link.icon
-                        className={`w-5 h-5 transition-all duration-300 ${isActive
-                          ? 'text-white'
-                          : `${link.color}`
-                          }`}
-                      />
-                    </div>
-                    <div className="min-w-0">
-                      <span className={`block font-bold tracking-tight transition-colors duration-300 ${isActive ? 'text-white' : 'group-hover:text-white'}`}>
-                        {link.label}
-                      </span>
-                    </div>
-                  </Link>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="space-y-2">
-              {sidebarLinks.map((link) => {
-                const isActive = isSidebarLinkActive(location.pathname, location.search, link.href);
-                return (
-                  <Link
-                    key={link.href}
-                    to={link.href}
-                    className={`group flex items-center gap-3.5 rounded-[1.35rem] border px-3 py-3 transition-all duration-300 ${isActive
-                      ? 'border-white/15 bg-slate-900/85'
-                      : 'border-transparent text-slate-400 hover:border-white/10 hover:bg-white/5 hover:text-white'
-                      }`}
-                    onClick={() => setIsSidebarOpen(false)}
-                  >
-                    <div
-                      className={`flex h-11 w-11 items-center justify-center rounded-[1rem] transition-all duration-500 shrink-0 ${isActive
-                        ? `bg-gradient-to-br ${link.gradient} ${link.shadow} shadow-lg`
-                        : `bg-white/[0.03] border border-white/10 ${link.bg}`
-                        }`}
-                    >
-                      <link.icon
-                        className={`w-5 h-5 transition-all duration-300 ${isActive
-                          ? 'text-white'
-                          : `${link.color}`
-                          }`}
-                      />
-                    </div>
-                    <span className={`font-bold tracking-tight transition-colors duration-300 ${isActive ? 'text-white' : 'group-hover:text-white'}`}>
-                      {link.label}
-                    </span>
-                  </Link>
-                );
-              })}
-            </div>
-          )}
-        </nav>
-
-        <div className="mt-auto space-y-2 border-t border-white/10 bg-slate-950/70 p-4 backdrop-blur-xl">
-          <button
-            onClick={handleLockVault}
-            className="group flex w-full items-center gap-3.5 rounded-[1.35rem] border border-white/10 px-3 py-3 text-slate-300 transition-all hover:bg-white/5 hover:text-white"
-          >
-            <div className="flex h-11 w-11 items-center justify-center rounded-[1rem] border border-yellow-500/20 bg-yellow-500/10 shrink-0">
-              <Lock className="w-5 h-5 text-yellow-400" />
-            </div>
-            <span className="font-bold tracking-tight">Lock Vault</span>
-          </button>
-          <button
-            onClick={handleLogout}
-            className="group flex w-full items-center gap-3.5 rounded-[1.35rem] border border-white/10 px-3 py-3 text-slate-300 transition-all hover:bg-white/5 hover:text-white"
-          >
-            <div className="flex h-11 w-11 items-center justify-center rounded-[1rem] border border-rose-500/20 bg-rose-500/10 shrink-0">
-              <LogOut className="w-5 h-5 text-rose-400" />
-            </div>
-            <span className="font-bold tracking-tight">Logout</span>
-          </button>
-        </div>
-      </aside>
-
-      {/* Main Content */}
-      <main className="flex-1 min-w-0">
-        <header className="sticky top-0 z-30 border-b border-white/10 bg-slate-950/55 backdrop-blur-3xl shadow-[0_22px_50px_-40px_rgba(8,145,178,0.45)]">
-          <div className="flex items-center justify-between gap-4 px-4 py-4 lg:px-8">
-            {/* Left: Menu + Search */}
-            <div className="flex min-w-0 flex-1 items-center gap-4">
-              <button
-                className="lg:hidden rounded-xl border border-white/10 bg-white/5 p-2 text-slate-300 hover:bg-white/10"
-                onClick={() => setIsSidebarOpen(true)}
+        {groups.map(group => (
+          <div className="zk-w-nav-group" key={group.label}>
+            <p>{group.label}</p>
+            {group.links.map(link => {
+              const active = linkIsActive(link);
+              return <Link
+                key={link.href}
+                to={link.href}
+                className="zk-w-nav-link"
+                aria-current={active ? 'page' : undefined}
+                onClick={mobile ? () => setIsSidebarOpen(false) : undefined}
               >
-                <Menu className="w-5 h-5" />
-              </button>
+                <link.icon className="zk-w-nav-icon" />
+                <span>{link.label}</span>
+                {active && <span className="zk-w-active-dot" />}
+              </Link>;
+            })}
+          </div>
+        ))}
+      </nav>
+      <div className="zk-w-sidebar-footer"><Link to="/docs"><HelpCircle size={17} />Help and documentation<ArrowUpRight size={14} /></Link><button type="button" onClick={handleLockVault}><Lock size={17} />Lock vault<kbd>Secure</kbd></button><div className="zk-w-local-status"><span />{workspaceStatusLabel}<ShieldCheck size={13} /></div></div>
+    </>
+  );
 
-              <div className="relative hidden max-w-xl flex-1 sm:flex">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                <Input
-                  type="text"
-                  placeholder={searchPlaceholder}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  className="h-11 rounded-2xl border-white/10 bg-slate-900/70 pl-10 text-slate-100 placeholder:text-slate-500 focus:border-cyan-400/50 focus:ring-cyan-400/20"
-                />
-              </div>
-            </div>
-
-            {/* Right: Actions */}
-            <div className="flex items-center gap-3">
-              <DropdownMenu open={isNotificationMenuOpen} onOpenChange={handleBellOpenChange}>
-                <DropdownMenuTrigger asChild>
-                  <button className="relative rounded-2xl border border-white/10 bg-white/5 p-2.5 hover:bg-white/10">
-                    <Bell className="w-5 h-5 text-slate-400" />
-                    {notificationUnreadCount > 0 ? (
-                      <span className="absolute -top-0.5 -right-0.5 min-w-[15px] h-[15px] px-1 rounded-full border border-rose-300/30 bg-rose-500 text-[9px] font-semibold text-white leading-none flex items-center justify-center shadow-[0_0_0_1px_rgba(15,23,42,0.7)]">
-                        {notificationUnreadCount > 99 ? '99+' : notificationUnreadCount}
-                      </span>
-                    ) : null}
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-[380px] bg-[#0d1117]/80 backdrop-blur-3xl border-white/10 p-0 text-slate-300 shadow-[0_25px_70px_rgba(0,0,0,0.8)] rounded-2xl overflow-hidden mt-2">
-                  <div className="flex items-center justify-between px-5 py-4 border-b border-white/5 bg-white/[0.02]">
-                    <div>
-                      <p className="text-[15px] font-bold text-white tracking-tight">Notifications</p>
-                      <p className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider mt-0.5">{notificationUnreadCount} unread</p>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      className="h-8 px-3 text-[11px] font-bold text-cyan-400 hover:text-cyan-300 hover:bg-cyan-500/10 rounded-lg transition-all"
-                      onClick={handleMarkAllNotificationsRead}
-                    >
-                      Mark all read
-                    </Button>
-                  </div>
-                  <div className="max-h-[480px] overflow-y-auto custom-scrollbar">
-                    {isNotificationLoading ? (
-                      <div className="px-6 py-12 text-center">
-                        <div className="w-8 h-8 border-2 border-cyan-500/30 border-t-cyan-500 rounded-full animate-spin mx-auto mb-4" />
-                        <p className="text-sm font-medium text-slate-500">Retrieving alerts...</p>
-                      </div>
-                    ) : notificationItems.length === 0 ? (
-                      <div className="px-6 py-12 text-center">
-                        <Bell className="w-10 h-10 text-slate-700 mx-auto mb-4 opacity-20" />
-                        <p className="text-sm font-medium text-slate-500">No notifications yet.</p>
-                      </div>
-                    ) : (
-                      <div className="p-3 space-y-2">
-                        {notificationItems.map((notification) => {
-                          const category = String(notification.category || '').toLowerCase();
-                          const CategoryIcon = category === 'security' ? Shield : category === 'share' ? Share2 : category === 'system' ? Smartphone : Bell;
-                          const categoryColor = category === 'security' ? 'text-emerald-400' : category === 'share' ? 'text-pink-400' : category === 'system' ? 'text-blue-400' : 'text-slate-400';
-                          const categoryBg = category === 'security' ? 'bg-emerald-500/10' : category === 'share' ? 'bg-pink-500/10' : category === 'system' ? 'bg-blue-500/10' : 'bg-slate-500/10';
-
-                          return (
-                            <button
-                              key={notification.id}
-                              type="button"
-                              onClick={() => { void handleNotificationClick(notification); }}
-                              className={`w-full text-left rounded-2xl border px-4 py-3.5 transition-all duration-300 group/notification relative overflow-hidden ${notification.isRead
-                                ? 'border-white/5 bg-transparent hover:bg-white/[0.03]'
-                                : 'border-cyan-500/20 bg-cyan-500/5 hover:bg-cyan-500/10'
-                                }`}
-                            >
-                              {!notification.isRead && (
-                                <div className="absolute top-0 left-0 w-1 h-full bg-cyan-500" />
-                              )}
-                              <div className="flex gap-4">
-                                <div className={`flex h-10 w-10 items-center justify-center rounded-xl border border-white/5 shrink-0 transition-transform duration-500 group-hover/notification:scale-110 ${categoryBg} ${categoryColor}`}>
-                                  <CategoryIcon className="w-5 h-5" />
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-start justify-between gap-2 mb-1">
-                                    <p className={`text-[13px] font-bold truncate transition-colors duration-300 ${notification.isRead ? 'text-slate-300' : 'text-white group-hover/notification:text-white'}`}>
-                                      {notification.title}
-                                    </p>
-                                    <span className={`rounded-lg border px-2 py-0.5 text-[9px] font-black uppercase tracking-tighter shrink-0 ${getNotificationSeverityClass(notification.severity)}`}>
-                                      {notification.severity}
-                                    </span>
-                                  </div>
-                                  <p className="text-[12px] font-medium text-slate-500 leading-relaxed group-hover/notification:text-slate-400 transition-colors line-clamp-2">
-                                    {notification.message}
-                                  </p>
-                                  <div className="mt-2.5 flex items-center justify-between text-[10px] font-bold tracking-tight">
-                                    <span className={`uppercase tracking-widest ${categoryColor} opacity-70`}>{String(notification.category).toUpperCase()}</span>
-                                    <span className="text-slate-600 font-medium">{formatNotificationTime(notification.createdAt)}</span>
-                                  </div>
-                                </div>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                </DropdownMenuContent>
-              </DropdownMenu>
-
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <button className="flex items-center gap-2 rounded-full border border-white/10 bg-white/5 p-1.5 transition-colors outline-none hover:bg-white/10 focus:ring-2 focus:ring-emerald-400/50">
-                    <div className="w-8 h-8 rounded-full bg-amber-200 flex items-center justify-center text-slate-900 font-semibold text-xs">
-                      {userProfile.initials}
-                    </div>
-                  </button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-[260px] bg-[#111827] border-slate-800 p-0 text-slate-300 shadow-2xl rounded-xl">
-                  <div className="flex items-center gap-4 p-4">
-                    <div className="w-12 h-12 rounded-full bg-amber-200 flex items-center justify-center text-slate-900 font-semibold text-[16px] shrink-0">
-                      {userProfile.initials}
-                    </div>
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-[13px] text-slate-400 font-medium">Logged in as</span>
-                      <span className="text-[15px] font-semibold text-slate-200 truncate">{userProfile.name}</span>
-                      {userProfile.email ? (
-                        <span className="text-[12px] text-slate-500 truncate">{userProfile.email}</span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <DropdownMenuSeparator className="bg-slate-800 m-0" />
-                  <div className="p-2 space-y-0.5">
-                    <DropdownMenuItem asChild className="focus:bg-slate-800 focus:text-white cursor-pointer rounded-lg text-slate-300">
-                      <a
-                        href="/dashboard/organization?tab=overview"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center px-2 py-2 w-full"
-                      >
-                        <Building2 className="w-4 h-4 mr-3 text-slate-400 shrink-0" />
-                        <span className="font-semibold text-[14px]">Open Organization (V2)</span>
-                      </a>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem asChild className="focus:bg-slate-800 focus:text-white cursor-pointer rounded-lg text-slate-300">
-                      <a
-                        href="/dashboard/admin?tab=dashboard"
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex items-center px-2 py-2 w-full"
-                      >
-                        <ShieldCheck className="w-4 h-4 mr-3 text-slate-400 shrink-0" />
-                        <span className="font-semibold text-[14px]">Open Admin Console (V2)</span>
-                      </a>
-                    </DropdownMenuItem>
-                    {(isOrganizationWorkspace || isAdminWorkspace) && (
-                      <DropdownMenuItem asChild className="focus:bg-slate-800 focus:text-white cursor-pointer rounded-lg text-slate-300">
-                        <Link to="/dashboard" className="flex items-center px-2 py-2 w-full">
-                          <Vault className="w-4 h-4 mr-3 text-slate-400 shrink-0" />
-                          <span className="font-semibold text-[14px]">Back to Personal Vault</span>
-                        </Link>
-                      </DropdownMenuItem>
-                    )}
-                    <DropdownMenuItem asChild className="focus:bg-slate-800 focus:text-white cursor-pointer rounded-lg text-slate-300">
-                      <Link to="/dashboard/settings" className="flex items-center px-2 py-2 w-full">
-                        <User className="w-4 h-4 mr-3 text-slate-400 shrink-0" />
-                        <span className="font-semibold text-[14px]">Account settings</span>
-                      </Link>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem asChild className="focus:bg-slate-800 focus:text-white cursor-pointer rounded-lg text-slate-300">
-                      <Link to="/docs" className="flex items-center px-2 py-2 w-full">
-                        <HelpCircle className="w-4 h-4 mr-3 text-slate-400 shrink-0" />
-                        <span className="font-semibold text-[14px]">Get help</span>
-                      </Link>
-                    </DropdownMenuItem>
-                  </div>
-                  <DropdownMenuSeparator className="bg-slate-800 m-0" />
-                  <div className="p-2 space-y-0.5">
-                    <DropdownMenuItem onClick={handleLockVault} className="focus:bg-slate-800 focus:text-white cursor-pointer rounded-lg text-slate-300 w-full flex items-center px-4 py-2">
-                      <Lock className="w-4 h-4 mr-3 text-slate-400 shrink-0" />
-                      <span className="font-semibold text-[14px]">Lock now</span>
-                    </DropdownMenuItem>
-                    <DropdownMenuItem onClick={handleLogout} className="focus:bg-slate-800 focus:text-white cursor-pointer rounded-lg text-slate-300 w-full flex items-center px-4 py-2">
-                      <LogOut className="w-4 h-4 mr-3 text-slate-400 shrink-0" />
-                      <span className="font-semibold text-[14px]">Log out</span>
-                    </DropdownMenuItem>
-                  </div>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+  return (
+    <div className="zk-workspace">
+      <a className="zk-w-skip-link" href="#workspace-content">Skip to workspace content</a>
+      <aside className="zk-w-sidebar">{renderSidebar()}</aside>
+      <MobileDialog.Root open={isSidebarOpen} onOpenChange={setIsSidebarOpen}>
+        <MobileDialog.Portal>
+          <MobileDialog.Overlay className="zk-w-mobile-overlay" />
+          <MobileDialog.Content
+            className="zk-w-mobile-sidebar"
+            aria-describedby={undefined}
+            onCloseAutoFocus={event => {
+              event.preventDefault();
+              mobileMenuButton.current?.focus({ preventScroll: true });
+            }}
+          >
+            <MobileDialog.Title className="sr-only">Workspace navigation</MobileDialog.Title>
+            {renderSidebar(true)}
+          </MobileDialog.Content>
+        </MobileDialog.Portal>
+      </MobileDialog.Root>
+      <div className="zk-w-main">
+        <header className="zk-w-topbar">
+          <button ref={mobileMenuButton} type="button" className="zk-w-icon-button zk-w-menu-toggle" onClick={() => setIsSidebarOpen(true)} aria-label="Open workspace navigation"><Menu size={21} /></button>
+          <Link to={brandHomeHref} className="zk-w-topbar-brand" aria-label="ZeroKey workspace home"><BrandLogo showText={false} size="sm" /></Link>
+          <div className="zk-w-breadcrumb"><span>{workspaceName}</span><ChevronRight size={14} /><strong>{currentPage}</strong></div>
+          <form role="search" className="zk-w-global-search" onSubmit={event => { event.preventDefault(); if (searchQuery.trim()) navigate(`/dashboard/vault?search=${encodeURIComponent(searchQuery.trim())}`); }}><Search size={17} /><input type="search" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Search your vault" aria-label="Search your personal vault" /><button type="submit" aria-label="Submit vault search"><CornerDownLeft size={14} /></button></form>
+          <div className="zk-w-topbar-actions">
+            <button type="button" onClick={handleLockVault} className="zk-w-icon-button zk-w-topbar-lock" aria-label="Lock vault" title="Lock your vault"><Lock size={18} /></button>
+            <DropdownMenu open={isNotificationMenuOpen} onOpenChange={handleBellOpenChange}>
+              <DropdownMenuTrigger asChild><button type="button" className="zk-w-icon-button zk-w-bell" aria-label={`Notifications, ${notificationUnreadCount} unread`}><Bell size={19} />{notificationUnreadCount > 0 && <span>{notificationUnreadCount > 99 ? '99+' : notificationUnreadCount}</span>}</button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="zk-w-notifications">
+              <div className="zk-w-inbox-header"><div><h2>Notifications</h2><p>{notificationUnreadCount} unread</p></div><button type="button" onClick={handleMarkAllNotificationsRead}>Mark all read</button></div>
+                <div className="zk-w-inbox-list">{isNotificationLoading ? <div className="zk-w-inbox-empty" role="status"><ZeroKeyMark  className="text-primary" />Loading notifications…</div> : notificationItems.length === 0 ? <div className="zk-w-inbox-empty"><Bell size={27} /><strong>You’re all caught up.</strong><p>New notifications will appear here.</p></div> : notificationItems.map(notification => <button type="button" key={notification.id} className="zk-w-notification" data-unread={!notification.isRead} onClick={() => { void handleNotificationClick(notification); }}><span className="zk-w-notification-icon">{notification.category === 'security' ? <Shield size={18} /> : notification.category === 'share' ? <Share2 size={18} /> : <Bell size={18} />}</span><span><strong>{notification.title}</strong><span>{notification.message}</span><small><span className={getNotificationSeverityClass(notification.severity)}>{notification.severity}</span>{formatNotificationTime(notification.createdAt)}</small></span></button>)}</div>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <DropdownMenu><DropdownMenuTrigger asChild><button type="button" className="zk-w-profile-trigger" aria-label="Open account menu"><span className="zk-w-avatar">{userProfile.initials}</span><ChevronDown size={13} /></button></DropdownMenuTrigger><DropdownMenuContent align="end" className="zk-w-profile-menu"><div className="zk-w-profile-summary"><span className="zk-w-avatar">{userProfile.initials}</span><div><strong>{userProfile.name || 'Your account'}</strong><span>{userProfile.email}</span></div></div><DropdownMenuSeparator /><DropdownMenuItem asChild><Link to="/dashboard/settings"><User size={16} />Account settings</Link></DropdownMenuItem><DropdownMenuItem asChild><Link to="/docs"><HelpCircle size={16} />Help and documentation</Link></DropdownMenuItem><DropdownMenuSeparator /><DropdownMenuItem onClick={handleLockVault}><Lock size={16} />Lock vault</DropdownMenuItem><DropdownMenuItem onClick={handleLogout} variant="destructive"><LogOut size={16} />Sign out</DropdownMenuItem></DropdownMenuContent></DropdownMenu>
           </div>
         </header>
-
-        {/* Page Content */}
-        <div className="p-4 lg:p-8 xl:p-10">
-          <Outlet />
-        </div>
-      </main>
+        <main id="workspace-content" className="zk-w-content"><Outlet /></main>
+        <footer className="zk-w-footer"><span><Lock size={12} />{workspaceStatusNote}</span><Link to="/docs/technical-whitepaper-code-verified">Security architecture <ArrowUpRight size={12} /></Link></footer>
       </div>
     </div>
   );

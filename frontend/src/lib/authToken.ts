@@ -4,6 +4,11 @@ const SESSION_MARKER = 'cookie-session';
 
 let hasInMemorySession = false;
 let legacyCleared = false;
+let rejectedCsrfCookie: string | null = null;
+let sessionGeneration = 0;
+
+export const getAuthSessionGeneration = () => sessionGeneration;
+export const invalidateAuthSessionChecks = () => { sessionGeneration += 1; };
 
 function getWindowSafely(): Window | null {
   if (typeof window === 'undefined') return null;
@@ -35,7 +40,11 @@ function readCookie(name: string): string {
   for (const part of parts) {
     const [key, ...rest] = part.trim().split('=');
     if (key === name) {
-      return decodeURIComponent(rest.join('=') || '');
+      try {
+        return decodeURIComponent(rest.join('=') || '');
+      } catch {
+        return '';
+      }
     }
   }
   return '';
@@ -51,7 +60,9 @@ export const getAuthToken = () => {
     legacyCleared = true;
   }
   const csrfToken = getCsrfTokenFromCookie();
+  if (rejectedCsrfCookie !== null && csrfToken === rejectedCsrfCookie) return null;
   if (csrfToken) {
+    rejectedCsrfCookie = null;
     hasInMemorySession = true;
     return SESSION_MARKER;
   }
@@ -64,11 +75,15 @@ export const getAuthToken = () => {
 export const storeAuthToken = (_token?: string | null, _remember?: boolean) => {
   void _token;
   void _remember;
+  sessionGeneration += 1;
+  rejectedCsrfCookie = null;
   hasInMemorySession = true;
   clearLegacyTokenStorage();
 };
 
 export const clearAuthToken = () => {
+  sessionGeneration += 1;
+  rejectedCsrfCookie = getCsrfTokenFromCookie();
   hasInMemorySession = false;
   clearLegacyTokenStorage();
 };

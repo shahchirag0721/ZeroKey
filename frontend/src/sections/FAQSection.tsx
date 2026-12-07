@@ -20,7 +20,7 @@ const faqs = [
   },
   {
     question: 'Is there a free plan?',
-    answer: 'Yes, our free plan includes unlimited passwords, secure notes, password generator, browser extension, and mobile app access. It\'s perfect for individual users who want basic password management.',
+    answer: 'Yes, our free plan includes unlimited passwords, secure notes, password generator, and web dashboard access. It\'s perfect for individual users who want basic password management.',
   },
   {
     question: 'How does the family plan work?',
@@ -93,16 +93,16 @@ export default function FAQSection() {
     const ctx = gsap.context(() => {
       gsap.fromTo(
         '.faq-item',
-        { y: 30, opacity: 0 },
+        { y: 20, opacity: 0 },
         {
           y: 0,
           opacity: 1,
-          duration: 0.6,
-          stagger: 0.1,
+          duration: 0.5,
+          stagger: 0.05,
           ease: 'power3.out',
           scrollTrigger: {
             trigger: sectionRef.current,
-            start: 'top 70%',
+            start: 'top 75%',
             toggleActions: 'play none none none',
           },
         }
@@ -117,16 +117,14 @@ export default function FAQSection() {
     if (!content) return;
 
     if (openIndex === index) {
-      // Close with bounce
       gsap.to(content, {
         height: 0,
         opacity: 0,
-        duration: 0.4,
+        duration: 0.3,
         ease: 'power2.inOut',
       });
       setOpenIndex(null);
     } else {
-      // Close previous
       if (openIndex !== null && contentRefs.current[openIndex]) {
         gsap.to(contentRefs.current[openIndex], {
           height: 0,
@@ -135,12 +133,11 @@ export default function FAQSection() {
           ease: 'power2.inOut',
         });
       }
-      // Open new with bounce
       gsap.to(content, {
         height: 'auto',
         opacity: 1,
-        duration: 0.5,
-        ease: 'elastic.out(1, 0.8)',
+        duration: 0.4,
+        ease: 'power2.out',
       });
       setOpenIndex(index);
     }
@@ -150,49 +147,33 @@ export default function FAQSection() {
     <section
       id="faq"
       ref={sectionRef}
-      className="relative py-24 lg:py-32 overflow-hidden"
+      className="bg-white py-20 px-6"
     >
-      {/* Background */}
-      <div className="absolute inset-0 bg-gradient-to-b from-background via-slate-900/20 to-background" />
+      <div className="max-w-[800px] mx-auto">
+        <h2 className="text-5xl font-light tracking-tight text-[#1A1A1A] text-center mb-12">
+          Frequently Asked Questions
+        </h2>
 
-      <div className="relative z-10 max-w-3xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Header */}
-        <div className="text-center mb-12">
-          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-bold text-white mb-4">
-            Frequently Asked <span className="text-gradient">Questions</span>
-          </h2>
-          <p className="text-lg text-muted-foreground">
-            Everything you need to know about ZeroKey.
-          </p>
-        </div>
-
-        {/* FAQ List */}
-        <div className="space-y-4">
+        <div className="space-y-3">
           {faqs.map((faq, index) => (
             <div
               key={index}
-              className={`faq-item rounded-xl border transition-all duration-300 ${
+              className={`faq-item rounded-xl transition-all duration-300 ${
                 openIndex === index
-                  ? 'bg-white/5 border-blue-500/30 shadow-lg shadow-blue-500/10'
-                  : 'glass border-white/10 hover:border-white/20'
+                  ? 'bg-white border-2 border-[#145FE4] shadow-sm'
+                  : 'bg-[#F5F5F5] border border-gray-200 hover:border-gray-300'
               }`}
             >
               <button
                 onClick={() => toggleFAQ(index)}
                 className="w-full flex items-center justify-between p-5 text-left"
               >
-                <span className="text-white font-medium pr-4">{faq.question}</span>
-                <div
-                  className={`flex-shrink-0 w-8 h-8 rounded-lg flex items-center justify-center transition-all duration-300 ${
-                    openIndex === index
-                      ? 'bg-blue-500 text-white rotate-180'
-                      : 'bg-white/10 text-slate-400'
-                  }`}
-                >
+                <span className="text-[#1A1A1A] font-medium pr-4">{faq.question}</span>
+                <div className="flex-shrink-0 text-[#145FE4]">
                   {openIndex === index ? (
-                    <Minus className="w-4 h-4" />
+                    <Minus className="w-5 h-5" />
                   ) : (
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-5 h-5" />
                   )}
                 </div>
               </button>
@@ -202,7 +183,7 @@ export default function FAQSection() {
                 style={{ height: 0, opacity: 0 }}
               >
                 <div className="px-5 pb-5">
-                  <p className="text-muted-foreground leading-relaxed">
+                  <p className="text-[#3D3D3D] text-sm leading-relaxed">
                     {faq.answer}
                   </p>
                 </div>
@@ -211,29 +192,15 @@ export default function FAQSection() {
           ))}
         </div>
 
-        {/* Contact CTA */}
         <div className="text-center mt-12">
-          <p className="text-muted-foreground mb-4">
+          <p className="text-[#3D3D3D] mb-2">
             Still have questions?
           </p>
           <a
             href="mailto:support@zerokey.com"
-            className="inline-flex items-center gap-2 text-cyan-400 hover:text-cyan-300 transition-colors"
+            className="inline-flex items-center gap-1 text-[#145FE4] hover:underline font-medium"
           >
             Contact our support team
-            <svg
-              className="w-4 h-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M14 5l7 7m0 0l-7 7m7-7H3"
-              />
-            </svg>
           </a>
         </div>
       </div>

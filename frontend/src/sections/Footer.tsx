@@ -1,100 +1,89 @@
 import { Link } from 'react-router-dom';
-import { Twitter, Github, Linkedin, Mail } from 'lucide-react';
-import BrandLogo from '@/components/BrandLogo';
+import { ArrowUpRight, KeyRound, LockKeyhole, ShieldCheck } from 'lucide-react';
 
 const footerLinks = {
   Product: [
-    { label: 'Features', href: '#features' },
-    { label: 'Pricing', href: '#pricing' },
-    { label: 'Security', href: '#security' },
-    { label: 'Download', href: '#' },
+    { label: 'Encrypted vault', href: '/features/password-vault' },
+    { label: 'Passkey sign-in', href: '/features/passkeys' },
+    { label: 'Secure sharing', href: '/features/secure-sharing' },
+    { label: 'Emergency access', href: '/features/emergency-access' },
   ],
-  Company: [
-    { label: 'About', href: '#' },
-    { label: 'Blog', href: '#' },
-    { label: 'Careers', href: '#' },
-    { label: 'Press', href: '#' },
+  Security: [
+    { label: 'Security overview', href: '/features/security-overview' },
+    { label: 'Zero-knowledge model', href: '/features/zero-knowledge' },
+    { label: 'Argon2id derivation', href: '/features/argon2id-kdf' },
+    { label: 'Device controls', href: '/features/device-security' },
   ],
   Resources: [
-    { label: 'Help Center', href: '#' },
-    { label: 'Contact', href: '#' },
-    { label: 'API Docs', href: '#' },
-    { label: 'Status', href: '#' },
+    { label: 'Documentation', href: '/docs' },
+    { label: 'Security architecture', href: '/docs/technical-whitepaper-code-verified' },
+    { label: 'Pricing', href: '/#pricing' },
+    { label: 'Talk to sales', href: '/sales' },
   ],
   Legal: [
-    { label: 'Privacy', href: '#' },
-    { label: 'Terms', href: '#' },
-    { label: 'Cookies', href: '#' },
-    { label: 'Security Disclosure', href: '#' },
+    { label: 'Privacy', href: '/privacy' },
+    { label: 'Terms', href: '/terms' },
+    { label: 'Contact', href: '/contact' },
   ],
 };
 
-const socialLinks = [
-  { icon: Twitter, href: '#', label: 'Twitter' },
-  { icon: Github, href: '#', label: 'GitHub' },
-  { icon: Linkedin, href: '#', label: 'LinkedIn' },
-  { icon: Mail, href: '#', label: 'Email' },
-];
-
 export default function Footer() {
   return (
-    <footer className="relative border-t border-white/10">
-      {/* Background */}
-      <div className="absolute inset-0 bg-slate-900/50" />
-
-      <div className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
-        <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-8 lg:gap-12">
-          {/* Brand */}
-          <div className="col-span-2 md:col-span-3 lg:col-span-2">
-            <Link to="/" className="inline-flex mb-4">
-              <BrandLogo size="md" textClassName="text-xl" />
+    <footer className="border-t border-white/10 bg-[#050B14] px-6 py-14 text-white/65 sm:py-16">
+      <div className="mx-auto max-w-[1248px]">
+        <div className="grid gap-12 lg:grid-cols-[1.25fr_3fr]">
+          <div>
+            <Link to="/" className="inline-flex items-center gap-3 text-white">
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#145FE4] shadow-[0_10px_26px_rgba(20,95,228,0.3)]">
+                <KeyRound className="h-5 w-5" />
+              </span>
+              <span className="text-xl font-black tracking-tight">ZeroKey</span>
             </Link>
-            <p className="text-muted-foreground text-sm mb-6 max-w-xs">
-              Zero-knowledge password manager. Your passwords. Your keys. We can't access your data - ever.
+            <p className="mt-5 max-w-sm text-sm font-medium leading-relaxed text-white/50">
+              A client-side encrypted web vault for personal credentials, secure sharing, and organization access controls.
             </p>
-            {/* Social Links */}
-            <div className="flex gap-3">
-              {socialLinks.map((social, index) => (
-                <a
-                  key={index}
-                  href={social.href}
-                  aria-label={social.label}
-                  className="w-10 h-10 rounded-lg bg-white/5 hover:bg-white/10 flex items-center justify-center transition-colors"
-                >
-                  <social.icon className="w-5 h-5 text-slate-400 hover:text-white transition-colors" />
-                </a>
-              ))}
-            </div>
+            <Link
+              to="/docs/technical-whitepaper-code-verified"
+              className="mt-5 inline-flex items-center gap-2 text-sm font-bold text-sky-300 transition-colors hover:text-white"
+            >
+              Read how encryption works
+              <ArrowUpRight className="h-4 w-4" />
+            </Link>
           </div>
 
-          {/* Links */}
-          {Object.entries(footerLinks).map(([category, links]) => (
-            <div key={category}>
-              <h4 className="text-white font-semibold mb-4">{category}</h4>
-              <ul className="space-y-3">
-                {links.map((link, index) => (
-                  <li key={index}>
-                    <a
-                      href={link.href}
-                      className="text-sm text-muted-foreground hover:text-white transition-colors"
-                    >
-                      {link.label}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          ))}
+          <div className="grid grid-cols-2 gap-8 sm:grid-cols-4">
+            {Object.entries(footerLinks).map(([category, links]) => (
+              <div key={category}>
+                <h3 className="text-xs font-black uppercase tracking-[0.16em] text-white">{category}</h3>
+                <ul className="mt-5 space-y-3.5">
+                  {links.map((link) => (
+                    <li key={link.label}>
+                      <Link to={link.href} className="text-sm font-medium transition-colors hover:text-white">
+                        {link.label}
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
+          </div>
         </div>
 
-        {/* Bottom */}
-        <div className="mt-16 pt-8 border-t border-white/10 flex flex-col md:flex-row items-center justify-between gap-4">
-          <p className="text-sm text-muted-foreground">
-            © {new Date().getFullYear()} ZeroKey. All rights reserved.
-          </p>
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <span className="w-2 h-2 rounded-full bg-green-500" />
-            All systems operational
+        <div className="mt-14 flex flex-col gap-5 border-t border-white/10 pt-7 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs text-white/40">© {new Date().getFullYear()} ZeroKey. All rights reserved.</p>
+          <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-xs font-bold text-white/55">
+            <span className="inline-flex items-center gap-2">
+              <span className="zk-status-pulse h-2 w-2 rounded-full bg-emerald-400" />
+              Ciphertext-first vault design
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <LockKeyhole className="h-3.5 w-3.5 text-sky-300" />
+              Client-side unlock
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <ShieldCheck className="h-3.5 w-3.5 text-sky-300" />
+              Step-up protected actions
+            </span>
           </div>
         </div>
       </div>

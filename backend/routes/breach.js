@@ -1,9 +1,13 @@
+const { logFailure } = require('../lib/secretSecurity');
 const express = require('express');
 const prisma = require('../prisma/client');
 const auth = require('../middleware/auth');
 const {
     normalizeEmail,
-    hashEmailLookup,
+    buildEmailIdentity,
+    getEmailLookupHashCandidates,
+    inspectStoredEmail,
+    isValidEmailAddress,
     encryptEmail,
     decryptEmail,
 } = require('../lib/security');
@@ -16,7 +20,7 @@ function isValidEmail(email) {
     if (typeof email !== 'string') return false;
     const normalized = normalizeEmail(email);
     if (!normalized) return false;
-    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalized);
+    return isValidEmailAddress(normalized) && normalized.split('@')[1].includes('.');
 }
 
 function maskEmail(email) {
@@ -90,10 +94,24 @@ function serializeIncident(incident) {
 }
 
 async function upsertScanResult(monitoredEmail, scanResult) {
-    const incidents = Array.isArray(scanResult?.incidents) ? scanResult.incidents : [];
+    if (scanResult.provider !== 'hibp') return false;
     const now = new Date();
+    const incidentKey = ({ sourceName, sourceDate }) => JSON.stringify([sourceName, sourceDate ?? null]);
 
     await prisma.$transaction(async (tx) => {
+        const resolved = await tx.breachIncident.findMany({
+            where: { monitoredEmailId: monitoredEmail.id, isResolved: true },
+            select: { sourceName: true, sourceDate: true },
+        });
+        const seen = new Set(resolved.map(incidentKey));
+        const incidents = [];
+        for (const incident of scanResult.incidents) {
+            const key = incidentKey(incident);
+            if (seen.has(key)) continue;
+            seen.add(key);
+            incidents.push(incident);
+            if (incidents.length === 25) break;
+        }
         await tx.breachIncident.deleteMany({
             where: {
                 monitoredEmailId: monitoredEmail.id,
@@ -101,7 +119,7 @@ async function upsertScanResult(monitoredEmail, scanResult) {
             },
         });
 
-        for (const incident of incidents.slice(0, 25)) {
+        for (const incident of incidents) {
             const leakedData = Array.isArray(incident.leakedData)
                 ? incident.leakedData.map((entry) => String(entry)).filter(Boolean)
                 : [];
@@ -131,6 +149,7 @@ async function upsertScanResult(monitoredEmail, scanResult) {
             },
         });
     });
+    return true;
 }
 
 async function loadSummary(userId) {
@@ -162,11 +181,12 @@ async function loadSummary(userId) {
         }),
     ]);
 
-    const legacyPlainEmails = monitoredEmails.filter((entry) => isValidEmail(entry.email));
+    const legacyPlainEmails = monitoredEmails.filter((entry) => isValidEmail(entry.email)
+        && getEmailLookupHashCandidates(entry.email).includes(entry.emailLookupHash));
     if (legacyPlainEmails.length > 0) {
         await prisma.$transaction(
-            legacyPlainEmails.map((entry) => prisma.breachMonitoredEmail.update({
-                where: { id: entry.id },
+            legacyPlainEmails.map((entry) => prisma.breachMonitoredEmail.updateMany({
+                where: { id: entry.id, userId, email: entry.email, emailLookupHash: entry.emailLookupHash },
                 data: { email: encryptEmail(normalizeEmail(entry.email)) },
             }))
         );
@@ -190,7 +210,7 @@ async function loadSummary(userId) {
         stats: {
             monitoredIds: monitoredEmails.length,
             activeLeaks: monitoredEmails.reduce((sum, entry) => sum + entry.breachesCount, 0),
-            safeAccounts: monitoredEmails.filter((entry) => entry.breachesCount === 0).length,
+            safeAccounts: monitoredEmails.filter((entry) => entry.lastCheckedAt && entry.breachesCount === 0).length,
             atRisk: monitoredEmails.filter((entry) => entry.breachesCount > 0).length,
         },
     };
@@ -202,7 +222,7 @@ router.get('/summary', auth, async (req, res) => {
         const summary = await loadSummary(userId);
         return res.json(summary);
     } catch (error) {
-        console.error(`[breach] summary failed: ${error.message}`);
+        logFailure('[breach] summary failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -216,28 +236,34 @@ router.post('/monitor', auth, async (req, res) => {
         }
 
         const normalized = normalizeEmail(email);
-        const emailLookupHash = hashEmailLookup(normalized);
-        const emailEncrypted = encryptEmail(normalized);
+        const matches = await prisma.breachMonitoredEmail.findMany({
+            where: { userId, emailLookupHash: { in: getEmailLookupHashCandidates(normalized) } },
+            take: 2,
+        });
+        if (matches.length > 1 || (matches.length === 1
+            && inspectStoredEmail(matches[0].email, { allowLegacyPlaintext: true })?.email !== normalized)) {
+            return res.status(409).json({ error: 'Stored email monitoring settings require verification.' });
+        }
+        const { emailLookupHash, emailEncrypted } = buildEmailIdentity(normalized);
 
-        const monitored = await prisma.breachMonitoredEmail.upsert({
+        const monitored = matches[0] ?? await prisma.breachMonitoredEmail.upsert({
             where: {
                 userId_emailLookupHash: {
                     userId,
                     emailLookupHash,
                 },
             },
-            update: {
-                email: emailEncrypted,
-            },
+            update: {},
             create: {
                 userId,
                 email: emailEncrypted,
                 emailLookupHash,
+                status: 'pending',
             },
         });
 
         const scanResult = await scanEmailForBreaches(normalized);
-        await upsertScanResult(monitored, scanResult);
+        const scanned = await upsertScanResult(monitored, scanResult);
 
         const summary = await loadSummary(userId);
         await logActivityEvent({
@@ -251,16 +277,16 @@ router.post('/monitor', auth, async (req, res) => {
             req,
             metadata: {
                 provider: scanResult.provider,
-                breaches: monitored.breachesCount,
+                scanCompleted: scanned,
             },
         });
         return res.status(201).json({
-            message: 'Email added to monitoring.',
-            provider: scanResult.provider,
+            message: scanned ? 'Email added to monitoring.' : 'Email added. A breach check could not be completed.',
             ...summary,
+            scanCompleted: scanned,
         });
     } catch (error) {
-        console.error(`[breach] monitor failed: ${error.message}`);
+        logFailure('[breach] monitor failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -282,23 +308,21 @@ router.post('/scan', auth, async (req, res) => {
             return res.status(400).json({ error: 'No monitored emails found to scan.' });
         }
 
-        let provider = 'local-fallback';
         let scannedCount = 0;
+        let skippedScans = 0;
         for (const monitoredEmail of targets) {
             const resolvedEmail = resolveStoredEmail(monitoredEmail.email);
             if (!resolvedEmail) {
+                skippedScans += 1;
                 continue;
             }
             const scanResult = await scanEmailForBreaches(resolvedEmail);
-            if (scanResult.provider === 'hibp') {
-                provider = 'hibp';
-            }
-            await upsertScanResult(monitoredEmail, scanResult);
-            scannedCount += 1;
+            if (await upsertScanResult(monitoredEmail, scanResult)) scannedCount += 1;
+            else skippedScans += 1;
         }
 
         if (scannedCount === 0) {
-            return res.status(400).json({ error: 'No valid monitored emails available to scan.' });
+            return res.status(503).json({ code: 'HIBP_UNAVAILABLE', error: 'A verified breach check could not be completed. Try again later.' });
         }
 
         const summary = await loadSummary(userId);
@@ -306,21 +330,23 @@ router.post('/scan', auth, async (req, res) => {
             userId,
             category: 'breach',
             action: 'breach_scan_completed',
-            status: summary.stats?.activeLeaks > 0 ? 'warning' : 'success',
+            status: skippedScans || summary.stats?.activeLeaks > 0 ? 'warning' : 'success',
             req,
             metadata: {
-                provider,
+                provider: 'hibp',
                 scannedEmails: scannedCount,
+                skippedScans,
                 activeLeaks: summary.stats?.activeLeaks || 0,
             },
         });
         return res.json({
             message: `Scanned ${scannedCount} monitored email(s).`,
-            provider,
             ...summary,
+            provider: 'hibp',
+            skippedScans,
         });
     } catch (error) {
-        console.error(`[breach] scan failed: ${error.message}`);
+        logFailure('[breach] scan failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -329,16 +355,12 @@ router.post('/incidents/:id/resolve', auth, async (req, res) => {
     try {
         const userId = req.user.user.id;
         const incident = await prisma.breachIncident.findUnique({
-            where: { id: req.params.id },
+            where: { id: req.params.id, userId },
         });
 
         if (!incident) {
             return res.status(404).json({ error: 'Incident not found.' });
         }
-        if (incident.userId !== userId) {
-            return res.status(401).json({ error: 'Not authorized' });
-        }
-
         await prisma.$transaction(async (tx) => {
             await tx.breachIncident.update({
                 where: { id: incident.id },
@@ -377,7 +399,7 @@ router.post('/incidents/:id/resolve', auth, async (req, res) => {
             ...summary,
         });
     } catch (error) {
-        console.error(`[breach] resolve failed: ${error.message}`);
+        logFailure('[breach] resolve failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -386,16 +408,12 @@ router.delete('/monitor/:id', auth, async (req, res) => {
     try {
         const userId = req.user.user.id;
         const existing = await prisma.breachMonitoredEmail.findUnique({
-            where: { id: req.params.id },
+            where: { id: req.params.id, userId },
         });
 
         if (!existing) {
             return res.status(404).json({ error: 'Monitored email not found.' });
         }
-        if (existing.userId !== userId) {
-            return res.status(401).json({ error: 'Not authorized' });
-        }
-
         await prisma.breachMonitoredEmail.delete({
             where: { id: existing.id },
         });
@@ -416,7 +434,7 @@ router.delete('/monitor/:id', auth, async (req, res) => {
             ...summary,
         });
     } catch (error) {
-        console.error(`[breach] delete monitor failed: ${error.message}`);
+        logFailure('[breach] delete monitor failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });

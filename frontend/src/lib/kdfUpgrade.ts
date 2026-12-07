@@ -1,119 +1,91 @@
 import axios from 'axios';
 import { apiUrl } from '@/lib/apiBase';
+import { getAuthSessionGeneration, getAuthToken } from '@/lib/authToken';
+import { requestWithCommitReadback } from './commitReadback.ts';
+import { captureVaultReadbackVerifier, verifyVaultProfileReadback, type VaultReadbackVerifier } from './vaultProfileReadback.ts';
 import {
-  createKdfProfileUpgradePayload,
+  deriveAuthSecret,
+  DUAL_SECRET_KDF_ALGORITHM,
+  isValidVaultKdfMaterial,
   storeVaultKdfMaterial,
+  prepareKdfProfileUpgrade,
   type Argon2Profile,
   type VaultKdfMaterial,
 } from '@/lib/vaultCrypto';
+import { isSupportedArgonProfile } from '../../../backend/lib/vaultProfileContract.mjs';
 
 type KdfUpgradeHint = {
-  required: boolean;
+  required: true;
   targetArgonProfileVersion: number;
   targetWrapProfile: Argon2Profile;
 };
 
-type KdfUpgradeResponse = {
-  upgraded?: boolean;
-  kdfMaterial?: VaultKdfMaterial;
-};
-
 function parseUpgradeHint(raw: unknown): KdfUpgradeHint | null {
   if (!raw || typeof raw !== 'object') return null;
-  const value = raw as Record<string, unknown>;
-  const required = Boolean(value.required);
-  const targetArgonProfileVersion = Number(value.targetArgonProfileVersion);
-  const profileRaw = value.targetWrapProfile as Partial<Argon2Profile> | undefined;
-  const memoryKib = Number(profileRaw?.memoryKib);
-  const iterations = Number(profileRaw?.iterations);
-  const parallelism = Number(profileRaw?.parallelism);
-
-  if (!required) return null;
-  if (!Number.isInteger(targetArgonProfileVersion) || targetArgonProfileVersion < 1) return null;
-  if (!Number.isInteger(memoryKib) || memoryKib < 1024) return null;
-  if (!Number.isInteger(iterations) || iterations < 1) return null;
-  if (!Number.isInteger(parallelism) || parallelism < 1) return null;
-
-  return {
-    required: true,
-    targetArgonProfileVersion,
-    targetWrapProfile: {
-      memoryKib,
-      iterations,
-      parallelism,
-    },
-  };
+  const hint = raw as Partial<KdfUpgradeHint>;
+  const profile = hint.targetWrapProfile;
+  if (hint.required !== true || !Number.isSafeInteger(hint.targetArgonProfileVersion)
+    || Number(hint.targetArgonProfileVersion) < 1 || !isSupportedArgonProfile(profile)) return null;
+  return hint as KdfUpgradeHint;
 }
 
-function parseKdfMaterial(raw: unknown): VaultKdfMaterial | null {
-  if (!raw || typeof raw !== 'object') return null;
-  const value = raw as Partial<VaultKdfMaterial>;
-  if (typeof value.kdfAlgorithm !== 'string' || !value.kdfAlgorithm) return null;
-  if (typeof value.kdfSalt !== 'string' || !value.kdfSalt) return null;
-  if (!Number.isInteger(value.argon2MemoryKib) || Number(value.argon2MemoryKib) < 1024) return null;
-  if (!Number.isInteger(value.argon2Iterations) || Number(value.argon2Iterations) < 1) return null;
-  if (!Number.isInteger(value.argon2Parallelism) || Number(value.argon2Parallelism) < 1) return null;
-  if (typeof value.vaultKeyWrappedByMaster !== 'string' || !value.vaultKeyWrappedByMaster) return null;
-  if (typeof value.masterWrapNonce !== 'string' || !value.masterWrapNonce) return null;
-  if (typeof value.vaultKeyWrappedByRecovery !== 'string' || !value.vaultKeyWrappedByRecovery) return null;
-  if (typeof value.recoveryWrapNonce !== 'string' || !value.recoveryWrapNonce) return null;
-  if (!Number.isInteger(value.keyVersion) || Number(value.keyVersion) < 1) return null;
-
-  return {
-    kdfAlgorithm: value.kdfAlgorithm,
-    kdfSalt: value.kdfSalt,
-    argon2MemoryKib: Number(value.argon2MemoryKib),
-    argon2Iterations: Number(value.argon2Iterations),
-    argon2Parallelism: Number(value.argon2Parallelism),
-    vaultKeyWrappedByMaster: value.vaultKeyWrappedByMaster,
-    masterWrapNonce: value.masterWrapNonce,
-    vaultKeyWrappedByRecovery: value.vaultKeyWrappedByRecovery,
-    recoveryWrapNonce: value.recoveryWrapNonce,
-    keyVersion: Number(value.keyVersion),
-  };
+async function getProfile(signal?: AbortSignal): Promise<{ kdfMaterial?: unknown; kdfUpgrade?: unknown }> {
+  const response = await axios.get(apiUrl('/api/auth/kdf/profile/status'), { timeout: 15000, signal });
+  return response.data;
 }
 
-export async function tryUpgradeKdfProfileAfterLogin(params: {
-  loginPayload: unknown;
-  masterPassword: string;
-  currentAuthSecret: string;
-  accountKey?: string;
-}): Promise<boolean> {
-  const payload = params.loginPayload as Record<string, unknown> | null;
-  const hint = parseUpgradeHint(payload?.kdfUpgrade);
+export async function upgradeKdfProfile(
+  masterPassword: string,
+  accountKey?: string,
+  signal?: AbortSignal,
+  selectedVerifier?: VaultReadbackVerifier,
+): Promise<boolean> {
+  const sessionGeneration = getAuthSessionGeneration();
+  const verifier = captureVaultReadbackVerifier(selectedVerifier);
+  const checkScope = () => {
+    if (signal?.aborted || !getAuthToken() || getAuthSessionGeneration() !== sessionGeneration) throw new Error('Sign in again to upgrade the profile.');
+    verifier?.assertCurrent();
+  };
+  checkScope();
+  const { kdfMaterial: previous, kdfUpgrade } = await getProfile(signal);
+  checkScope();
+  if (!isValidVaultKdfMaterial(previous)) throw new Error('The server returned an unsupported vault profile.');
+  const hint = parseUpgradeHint(kdfUpgrade);
   if (!hint) return false;
 
-  const material = parseKdfMaterial(payload?.kdfMaterial);
-  if (!material) return false;
+  const requiredAccountKey = previous.kdfAlgorithm === DUAL_SECRET_KDF_ALGORITHM ? accountKey : undefined;
+  const { payload: upgrade, verifyCommittedRoot } = await prepareKdfProfileUpgrade(masterPassword, previous, hint.targetWrapProfile, requiredAccountKey);
+  checkScope();
+  const authSecret = await deriveAuthSecret(masterPassword, previous.kdfSalt, undefined, requiredAccountKey);
 
-  const upgradeWrap = await createKdfProfileUpgradePayload(
-    params.masterPassword,
-    material,
-    hint.targetWrapProfile,
-    params.accountKey
-  );
-
-  const res = await axios.post<KdfUpgradeResponse>(
-    apiUrl('/api/auth/kdf/profile/upgrade'),
-    {
-      currentPassword: params.currentAuthSecret,
+  const candidate: unknown = await requestWithCommitReadback({
+    checkScope,
+    uncertainMessage: 'The upgrade could not be confirmed. Reopen vault security settings to check the current profile.',
+    readbackOnUnclassifiedError: true,
+    readback: async () => (await getProfile(signal)).kdfMaterial,
+    commit: async () => (await axios.post(apiUrl('/api/auth/kdf/profile/upgrade'), {
+      currentPassword: authSecret,
       targetArgonProfileVersion: hint.targetArgonProfileVersion,
-      newVaultKeyWrappedByMaster: upgradeWrap.newVaultKeyWrappedByMaster,
-      newMasterWrapNonce: upgradeWrap.newMasterWrapNonce,
-      argon2MemoryKib: upgradeWrap.argon2MemoryKib,
-      argon2Iterations: upgradeWrap.argon2Iterations,
-      argon2Parallelism: upgradeWrap.argon2Parallelism,
-    },
-    {
-      timeout: 15000,
-    }
-  );
+      expectedKeyVersion: upgrade.expectedKeyVersion,
+      expectedRootGeneration: upgrade.expectedRootGeneration,
+      newVaultKeyWrappedByMaster: upgrade.newVaultKeyWrappedByMaster,
+      newMasterWrapNonce: upgrade.newMasterWrapNonce,
+      masterWrapProfile: upgrade.masterWrapProfile,
+    }, { timeout: 25000, signal })).data?.kdfMaterial,
+  });
 
-  const nextMaterial = parseKdfMaterial(res.data?.kdfMaterial);
-  if (nextMaterial) {
-    storeVaultKdfMaterial(nextMaterial);
-  }
-
-  return Boolean(res.data?.upgraded);
+  const expected: VaultKdfMaterial = {
+    ...previous, keyVersion: upgrade.expectedKeyVersion + 1, rootGeneration: upgrade.expectedRootGeneration,
+    argon2MemoryKib: upgrade.argon2MemoryKib, argon2Iterations: upgrade.argon2Iterations,
+    argon2Parallelism: upgrade.argon2Parallelism,
+    vaultKeyWrappedByMaster: upgrade.newVaultKeyWrappedByMaster, masterWrapNonce: upgrade.newMasterWrapNonce,
+    masterWrapProfile: upgrade.masterWrapProfile, recoveryWrapProfile: upgrade.recoveryWrapProfile,
+  };
+  const confirmed = await verifyVaultProfileReadback({
+    expected, candidate, policy: 'exact', verifyRoot: verifyCommittedRoot, assertCurrent: checkScope,
+    rejectionMessage: 'The upgraded profile did not pass vault verification. Reload the vault profile before retrying.',
+  }, verifier);
+  checkScope();
+  storeVaultKdfMaterial(confirmed);
+  return true;
 }
-

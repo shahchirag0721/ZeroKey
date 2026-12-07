@@ -1,9 +1,6 @@
 const crypto = require('node:crypto');
-
-function toObjectOrEmpty(value) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-    return value;
-}
+const { toObjectOrEmpty } = require('../../lib/normalization');
+const { buildAdminSiemSequenceEnvelope } = require('../../admin/adminSiemSequenceService');
 
 function canonicalize(value) {
     if (Array.isArray(value)) {
@@ -79,7 +76,58 @@ function buildAuditChainPayload({
     };
 }
 
+const latestFirst = [{ createdAt: 'desc' }, { id: 'desc' }];
+
+async function appendOrganizationAuditEvent(tx, {
+    organizationId, actorMemberId = null, actionType, targetType = null, targetId = null, metadata,
+}, { signForSiem = false } = {}) {
+    // Hold the org row's write lock while choosing and appending both chain heads.
+    await tx.$executeRaw`UPDATE "Organization" SET "updatedAt" = "updatedAt" WHERE "id" = ${organizationId}`;
+
+    const latest = await tx.organizationActivityLog.findFirst({
+        where: { organizationId }, orderBy: latestFirst,
+        select: { createdAt: true, metadataJson: true },
+    });
+    const lastChained = extractChainHashFromMetadata(latest?.metadataJson) ? latest : latest && (
+        await tx.organizationActivityLog.findFirst({
+            where: { organizationId, metadataJson: { contains: '"auditChain"' } },
+            orderBy: latestFirst, select: { metadataJson: true },
+        })
+    );
+    const payload = { ...toObjectOrEmpty(metadata) };
+    delete payload.auditChain;
+    delete payload.siemEvent;
+    const event = { organizationId, actorMemberId, actionType, targetType, targetId };
+
+    if (signForSiem) {
+        const lastSigned = await tx.organizationActivityLog.findFirst({
+            where: { organizationId, metadataJson: { contains: '"siemEvent"' } },
+            orderBy: latestFirst, select: { metadataJson: true },
+        });
+        const previous = toObjectOrEmpty(parseMetadataJson(lastSigned?.metadataJson).siemEvent);
+        const signed = buildAdminSiemSequenceEnvelope({
+            ...event, metadata: payload,
+            previousSequence: previous.sequence, previousEventDigest: previous.eventDigest,
+        });
+        if (!signed.ok && signed.enforce) throw new Error(signed.error || 'Admin SIEM signing is required.');
+        if (signed.ok && signed.envelope) payload.siemEvent = signed.envelope;
+    }
+
+    const chain = buildAuditChainPayload({
+        ...event, metadata: payload,
+        previousChainHash: extractChainHashFromMetadata(lastChained?.metadataJson),
+    });
+    return tx.organizationActivityLog.create({
+        data: {
+            ...event,
+            createdAt: new Date(Math.max(Date.now(), (latest?.createdAt.getTime() ?? -1) + 1)),
+            metadataJson: JSON.stringify({ ...payload, auditChain: { v: 1, ...chain } }),
+        },
+    });
+}
+
 module.exports = {
+    appendOrganizationAuditEvent,
     extractChainHashFromMetadata,
     buildAuditChainPayload,
 };

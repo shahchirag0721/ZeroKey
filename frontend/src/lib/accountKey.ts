@@ -15,6 +15,10 @@ function isBrowser(): boolean {
   return typeof window !== 'undefined';
 }
 
+function getStorage(kind: 'sessionStorage' | 'localStorage'): Storage | undefined {
+  try { return isBrowser() ? window[kind] : undefined; } catch { return undefined; }
+}
+
 function normalizeEmail(email: string): string {
   return String(email || '').trim().toLowerCase();
 }
@@ -120,30 +124,30 @@ function removeFromStorage(storage: Storage | undefined, key: string) {
 
 function migrateLegacyRegistryIfPresent() {
   if (!isBrowser()) return;
-  const sessionRaw = readFromStorage(window.sessionStorage, ACCOUNT_KEY_STORAGE_KEY);
+  const sessionRaw = readFromStorage(getStorage('sessionStorage'), ACCOUNT_KEY_STORAGE_KEY);
   if (sessionRaw) return;
 
-  const legacyRaw = readFromStorage(window.localStorage, LEGACY_ACCOUNT_KEY_STORAGE_KEY);
+  const legacyRaw = readFromStorage(getStorage('localStorage'), LEGACY_ACCOUNT_KEY_STORAGE_KEY);
   if (!legacyRaw) return;
 
   const legacyEntries = parseRegistry(legacyRaw);
   if (legacyEntries.length > 0) {
-    writeToStorage(window.sessionStorage, ACCOUNT_KEY_STORAGE_KEY, JSON.stringify(legacyEntries));
+    writeToStorage(getStorage('sessionStorage'), ACCOUNT_KEY_STORAGE_KEY, JSON.stringify(legacyEntries));
   }
-  removeFromStorage(window.localStorage, LEGACY_ACCOUNT_KEY_STORAGE_KEY);
+  removeFromStorage(getStorage('localStorage'), LEGACY_ACCOUNT_KEY_STORAGE_KEY);
 }
 
 function readRegistry(): StoredAccountKeyEntry[] {
   if (!isBrowser()) return [];
   migrateLegacyRegistryIfPresent();
-  const raw = readFromStorage(window.sessionStorage, ACCOUNT_KEY_STORAGE_KEY);
+  const raw = readFromStorage(getStorage('sessionStorage'), ACCOUNT_KEY_STORAGE_KEY);
   return parseRegistry(raw);
 }
 
 function writeRegistry(entries: StoredAccountKeyEntry[]) {
   if (!isBrowser()) return;
-  writeToStorage(window.sessionStorage, ACCOUNT_KEY_STORAGE_KEY, JSON.stringify(entries));
-  removeFromStorage(window.localStorage, LEGACY_ACCOUNT_KEY_STORAGE_KEY);
+  writeToStorage(getStorage('sessionStorage'), ACCOUNT_KEY_STORAGE_KEY, JSON.stringify(entries));
+  removeFromStorage(getStorage('localStorage'), LEGACY_ACCOUNT_KEY_STORAGE_KEY);
 }
 
 export function saveAccountKeyForEmail(email: string, accountKey: string) {
@@ -186,6 +190,12 @@ export function clearAccountKeyForEmail(email: string) {
   const registry = readRegistry();
   const next = registry.filter((entry) => entry.email !== normalizedEmail);
   writeRegistry(next);
+}
+
+export function clearSessionAccountKeys() {
+  removeFromStorage(getStorage('sessionStorage'), ACCOUNT_KEY_STORAGE_KEY);
+  removeFromStorage(getStorage('sessionStorage'), 'zerokey_account_key_session_v1');
+  removeFromStorage(getStorage('localStorage'), LEGACY_ACCOUNT_KEY_STORAGE_KEY);
 }
 
 export function normalizeAccountKeyForCrypto(value: string): string {

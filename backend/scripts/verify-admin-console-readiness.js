@@ -57,7 +57,7 @@ function readTextFile(absolutePath) {
 
 function readJsonFile(absolutePath) {
     try {
-        return JSON.parse(fs.readFileSync(absolutePath, 'utf8'));
+        return JSON.parse(fs.readFileSync(absolutePath, 'utf8').replace(/^\uFEFF/, ''));
     } catch {
         return null;
     }

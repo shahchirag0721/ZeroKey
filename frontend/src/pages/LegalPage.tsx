@@ -69,25 +69,25 @@ export default function LegalPage({ variant }: LegalPageProps) {
   const content = LEGAL_CONTENT[variant];
 
   return (
-    <div className="min-h-screen bg-[#040914] text-white">
+    <div className="min-h-screen bg-background text-foreground">
       <div className="mx-auto max-w-5xl px-4 py-16 sm:px-6 lg:px-8">
-        <div className="overflow-hidden rounded-[2rem] border border-white/10 bg-[#070e1d]/90 shadow-[0_30px_70px_-30px_rgba(8,145,178,0.35)]">
-          <div className="border-b border-white/10 bg-[radial-gradient(circle_at_top,rgba(34,211,238,0.12),transparent_55%)] px-6 py-10 sm:px-10">
-            <p className="text-[11px] font-bold uppercase tracking-[0.18em] text-cyan-300">{content.eyebrow}</p>
-            <h1 className="mt-3 text-3xl font-black tracking-tight text-white sm:text-5xl">{content.title}</h1>
-            <p className="mt-4 max-w-3xl text-sm leading-relaxed text-slate-300 sm:text-base">{content.intro}</p>
-            <p className="mt-4 text-xs font-semibold uppercase tracking-[0.14em] text-slate-500">
+        <div className="overflow-hidden rounded-2xl border border-border bg-card">
+          <div className="border-b border-border bg-muted px-6 py-10 sm:px-10">
+            <p className="text-xs font-semibold uppercase tracking-wider text-primary">{content.eyebrow}</p>
+            <h1 className="mt-3 text-3xl font-semibold tracking-tight text-foreground sm:text-5xl">{content.title}</h1>
+            <p className="mt-4 max-w-3xl text-base leading-relaxed text-muted-foreground">{content.intro}</p>
+            <p className="mt-4 text-xs font-medium text-muted-foreground">
               Updated {content.updatedAt}
             </p>
           </div>
 
           <div className="space-y-8 px-6 py-8 sm:px-10 sm:py-10">
             {content.sections.map((section) => (
-              <section key={section.title} className="rounded-2xl border border-white/8 bg-white/[0.02] p-5 sm:p-6">
-                <h2 className="text-xl font-bold text-white">{section.title}</h2>
+              <section key={section.title} className="rounded-xl border border-border bg-card p-5 sm:p-6">
+                <h2 className="text-xl font-semibold text-foreground">{section.title}</h2>
                 <div className="mt-4 space-y-4">
                   {section.paragraphs.map((paragraph) => (
-                    <p key={paragraph} className="text-sm leading-relaxed text-slate-300 sm:text-[15px]">
+                    <p key={paragraph} className="text-base leading-relaxed text-muted-foreground">
                       {paragraph}
                     </p>
                   ))}

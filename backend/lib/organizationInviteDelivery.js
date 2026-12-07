@@ -1,4 +1,5 @@
 const DEFAULT_WEBHOOK_TIMEOUT_MS = 5000;
+const { parsePublicHttpsUrl, requestPublicHttps } = require('./publicHttpsRequest');
 
 function parsePositiveInt(value, fallback) {
     const parsed = Number.parseInt(String(value ?? ''), 10);
@@ -115,7 +116,7 @@ async function postWebhookJson(url, body, options = {}) {
     }
 
     try {
-        const response = await fetch(url, {
+        const response = await requestPublicHttps(url, {
             method: 'POST',
             headers,
             body: JSON.stringify(body),
@@ -123,13 +124,7 @@ async function postWebhookJson(url, body, options = {}) {
         });
 
         if (!response.ok) {
-            const text = await response.text().catch(() => '');
-            const details = sanitizeText(text, 240);
-            const error = new Error(
-                details
-                    ? `Invite webhook delivery failed with ${response.status}: ${details}`
-                    : `Invite webhook delivery failed with ${response.status}.`
-            );
+            const error = new Error(`Invite webhook delivery failed with HTTP ${response.status}.`);
             error.statusCode = response.status;
             throw error;
         }
@@ -181,14 +176,10 @@ async function dispatchOrganizationInviteDelivery(input) {
 
     if (mode === 'log') {
         console.log('[org-invite-delivery] simulated', {
-            recipientEmail: payload.recipientEmail,
             inviteId: payload.inviteId,
             organizationId: payload.organizationId,
             role: payload.role,
             expiresAt: payload.expiresAt,
-            openInviteWorkspaceUrl: links.openInviteWorkspaceUrl,
-            acceptByIdUrl: links.acceptByIdUrl,
-            acceptByTokenUrl: links.acceptByTokenUrl,
         });
         return {
             attempted: true,
@@ -199,10 +190,7 @@ async function dispatchOrganizationInviteDelivery(input) {
     }
 
     const webhookUrlRaw = sanitizeText(process.env.ORG_INVITE_DELIVERY_WEBHOOK_URL, 2048);
-    const webhookUrl = tryParseUrl(webhookUrlRaw);
-    if (!webhookUrl) {
-        throw new Error('ORG_INVITE_DELIVERY_WEBHOOK_URL must be a valid HTTP/HTTPS URL for webhook mode.');
-    }
+    const webhookUrl = parsePublicHttpsUrl(webhookUrlRaw);
 
     const authToken = sanitizeText(process.env.ORG_INVITE_DELIVERY_WEBHOOK_BEARER_TOKEN, 2048);
     const authorizationHeader = authToken ? `Bearer ${authToken}` : '';

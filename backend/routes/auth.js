@@ -1,18 +1,28 @@
-﻿const crypto = require('node:crypto');
+const { logFailure } = require('../lib/secretSecurity');
+const crypto = require('node:crypto');
+const { channel } = require('node:diagnostics_channel');
 const express = require('express');
-const { argon2idAsync } = require('@noble/hashes/argon2.js');
 const prisma = require('../prisma/client');
+const { usesPostgresql } = require('../prisma/storeSql');
+const { parsePersonalItemEnvelope } = require('../lib/vaultProfileContract.mjs');
+const {
+    VaultCryptographicConflict, checkExpectedCryptographicState, getLegacyRecoveryProfile, historicalArgonProfile,
+    assertKdfUpgradeReadback, isFixedBase64, isSupportedArgonProfile, lockAccountCryptography, nextRootWrapProfile, parseRootWrapProfile,
+    readRootWrapProfiles, sameArgonProfile,
+} = require('../lib/vaultRootProfiles');
+const { AccountIdentityConflict, createAccount, findAccountByEmail } = require('../lib/accountIdentity');
 const auth = require('../middleware/auth');
-const { requireStepUp } = require('../middleware/stepUp');
+const { requireStepUp, storeStepUpGrant } = require('../middleware/stepUp');
+const { ADMIN_STEP_UP_ACTIONS } = require('../admin/adminStepUp');
 const { logActivityEvent, emitOutOfBandSecurityAlert } = require('../lib/activityLogger');
-const { AttemptLimiter, buildAttemptKey, toPositiveInt } = require('../lib/attemptLimiter');
+const { toPositiveInt } = require('../lib/attemptLimiter');
+const { getAuthThrottle } = require('../lib/authThrottle');
 const {
     normalizeEmail,
-    hashEmailLookup,
-    getEmailLookupHashCandidates,
-    encryptEmail,
+    isValidEmailAddress,
     decryptEmail,
     getClientIp,
+    isSecureRequest,
     isBase64,
     validateKdfMaterial,
 } = require('../lib/security');
@@ -27,24 +37,24 @@ const {
     normalizeOtpCode,
     normalizeRecoveryCode,
     generateBase32Secret,
-    generateTotpCode,
     verifyTotpCode,
     createOtpAuthUri,
     encryptTwoFactorSecret,
     decryptTwoFactorSecret,
     generateRecoveryCodes,
-    hashRecoveryCodes,
     parseRecoveryHashes,
-    consumeRecoveryCode,
 } = require('../lib/twoFactor');
 const { createUserNotification } = require('../lib/notifications');
 const {
     hashAuthVerifier,
     verifyAuthVerifier,
     hashRecoveryVerifier,
-    verifyRecoveryVerifier,
-    isBcryptHash,
-} = require('../lib/secretHash');
+    recoveryHashing,
+    hashRecoveryCodes,
+    consumeRecoveryCode,
+    respondToSecretHashBusy,
+} = require('../lib/secretHashWorker');
+const { isBcryptHash, verifierNeedsUpgrade } = require('../lib/secretHash');
 const {
     CSRF_COOKIE_NAME,
     createSessionToken,
@@ -53,9 +63,21 @@ const {
     hashClientMetadata,
     setAuthCookies,
     clearAuthCookies,
+    getCookieSameSite,
 } = require('../lib/session');
 
 const router = express.Router();
+const recoveryTiming = channel('zerokey.recovery.timing');
+
+async function timedRecoveryPhase(phase, run) {
+    if (!recoveryTiming.hasSubscribers) return run();
+    const start = performance.now();
+    try {
+        return await run();
+    } finally {
+        recoveryTiming.publish({ phase, milliseconds: performance.now() - start });
+    }
+}
 
 const KEY_LENGTH_BYTES = 32;
 const AUTH_SALT_LENGTH_BYTES = 16;
@@ -72,15 +94,11 @@ const WRAP_ARGON2_PROFILE = {
 const SESSION_TTL = process.env.SESSION_TTL || '30m';
 const SESSION_EXTENDED_TTL = process.env.SESSION_EXTENDED_TTL || '30d';
 const DEFAULT_SESSION_EXPIRY_MINUTES = 30;
-const AUTH_MAX_FAILED_ATTEMPTS = toPositiveInt(process.env.AUTH_MAX_FAILED_ATTEMPTS, 5);
-const AUTH_BLOCK_WINDOW_MS = toPositiveInt(process.env.AUTH_BLOCK_WINDOW_MS, 10 * 60 * 1000);
-const AUTH_FORGET_AFTER_MS = toPositiveInt(process.env.AUTH_FORGET_AFTER_MS, 4 * AUTH_BLOCK_WINDOW_MS);
 const LEGACY_KDF_ALGORITHM = 'argon2id';
 const DUAL_SECRET_KDF_ALGORITHM = 'argon2id+account-key';
-const PASSKEY_CHALLENGE_TTL_MS = toPositiveInt(process.env.PASSKEY_CHALLENGE_TTL_MS, 3 * 60 * 1000);
 const STEP_UP_CHALLENGE_TTL_MS = toPositiveInt(process.env.STEP_UP_CHALLENGE_TTL_MS, 5 * 60 * 1000);
-const PASSKEY_RP_NAME = (process.env.PASSKEY_RP_NAME || 'ZeroKey').trim();
 const ROOT_KEY_KDF_VERSION = 2;
+const INDEPENDENT_ROOT_WRAP_VERSION = 3;
 const ROOT_KEY_ARGON_PROFILE_VERSION = 1;
 const ROOT_KEY_MIGRATION_ACTIVE = 'root_key_active';
 const ARGON_PROFILE_CALIBRATION_VERSION = 1;
@@ -109,35 +127,15 @@ const ROOT_KEY_TARGET_WRAP_PROFILE = {
     ),
     parallelism: Math.max(1, Math.min(4, toPositiveInt(process.env.ROOT_KEY_TARGET_WRAP_PARALLELISM, WRAP_ARGON2_PROFILE.parallelism))),
 };
-const PASSKEY_ALLOWED_ORIGINS = String(process.env.PASSKEY_ALLOWED_ORIGINS || '')
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
 const DEVICE_KEY_ALGORITHM = 'ecdsa-p256-sha256';
 const DEVICE_PUBLIC_KEY_MIN_BYTES = 70;
 const DEVICE_PUBLIC_KEY_MAX_BYTES = 512;
 const DEVICE_PUBLIC_KEY_ID_MAX_LENGTH = 128;
 const MAX_VAULT_ROOT_ROTATION_ITEMS = 20000;
 
-const loginAttemptLimiter = new AttemptLimiter({
-    maxAttempts: AUTH_MAX_FAILED_ATTEMPTS,
-    blockWindowMs: AUTH_BLOCK_WINDOW_MS,
-    forgetAfterMs: AUTH_FORGET_AFTER_MS,
-});
 
-const twoFactorAttemptLimiter = new AttemptLimiter({
-    maxAttempts: AUTH_MAX_FAILED_ATTEMPTS,
-    blockWindowMs: AUTH_BLOCK_WINDOW_MS,
-    forgetAfterMs: AUTH_FORGET_AFTER_MS,
-});
-const TWO_FACTOR_LOGIN_WINDOW_STEPS_STRICT = Math.max(
-    1,
-    toPositiveInt(process.env.TWO_FACTOR_LOGIN_WINDOW_STEPS_STRICT, 10)
-);
-const TWO_FACTOR_LOGIN_WINDOW_STEPS_FALLBACK = Math.max(
-    TWO_FACTOR_LOGIN_WINDOW_STEPS_STRICT,
-    toPositiveInt(process.env.TWO_FACTOR_LOGIN_WINDOW_STEPS_FALLBACK, 20)
-);
+class AuthStateChangedError extends Error {}
+class LegacyVaultItemError extends Error {}
 
 function looksLikeAuthSecret(value) {
     return typeof value === 'string' && /^[A-Za-z0-9+/]{43}=$/.test(value);
@@ -151,23 +149,6 @@ function generateAuthSalt() {
     return crypto.randomBytes(AUTH_SALT_LENGTH_BYTES).toString('base64');
 }
 
-function buildRecoverySalt(normalizedEmail) {
-    return new TextEncoder().encode(`recovery:${normalizedEmail}:zerokey:v2`);
-}
-
-async function deriveRecoverySecretForEmail(recoveryKey, normalizedEmail) {
-    const bytes = await argon2idAsync(recoveryKey, buildRecoverySalt(normalizedEmail), {
-        t: AUTH_ARGON2_PROFILE.iterations,
-        m: AUTH_ARGON2_PROFILE.memoryKib,
-        p: AUTH_ARGON2_PROFILE.parallelism,
-        dkLen: KEY_LENGTH_BYTES,
-        maxmem: (2 ** 32) - 1,
-        asyncTick: 10,
-        version: 19,
-    });
-    return Buffer.from(bytes).toString('base64');
-}
-
 async function resolveRecoverySecret(recoverySecret) {
     const safeRecoverySecret = typeof recoverySecret === 'string' ? recoverySecret.trim() : '';
     if (!looksLikeRecoverySecret(safeRecoverySecret)) {
@@ -176,17 +157,21 @@ async function resolveRecoverySecret(recoverySecret) {
     return safeRecoverySecret;
 }
 
-async function upgradeUserVerifierHash(userId, field, nextHash) {
-    if (!userId || !field || !nextHash) return;
-    await prisma.user.update({
-        where: { id: userId },
-        data: {
-            [field]: nextHash,
-        },
-    }).catch(() => null);
+async function upgradeUserVerifierHash(userId, field, existingHash, hashJob) {
+    try {
+        const nextHash = await hashJob;
+        const result = await prisma.user.updateMany({
+            where: { id: userId, [field]: existingHash },
+            data: { [field]: nextHash },
+        });
+        return result.count === 1;
+    } catch {
+        // A verified credential remains usable when its optional migration cannot finish.
+        return false;
+    }
 }
 
-async function validateRecoveryCredential(user, recoverySecret) {
+async function validateRecoveryCredential(user, recoverySecret, { upgrade = true } = {}) {
     const resolvedRecoverySecret = await resolveRecoverySecret(recoverySecret);
     if (!resolvedRecoverySecret) {
         return {
@@ -195,7 +180,7 @@ async function validateRecoveryCredential(user, recoverySecret) {
         };
     }
 
-    const secretMatch = await verifyRecoveryVerifier(resolvedRecoverySecret, user.recoveryHash);
+    const secretMatch = await recoveryHashing.verifyRecoveryVerifier(resolvedRecoverySecret, user.recoveryHash);
     if (!secretMatch) {
         return {
             valid: false,
@@ -203,8 +188,8 @@ async function validateRecoveryCredential(user, recoverySecret) {
         };
     }
 
-    if (isBcryptHash(user.recoveryHash)) {
-        await upgradeUserVerifierHash(user.id, 'recoveryHash', hashRecoveryVerifier(resolvedRecoverySecret));
+    if (upgrade && isBcryptHash(user.recoveryHash)) {
+        await upgradeUserVerifierHash(user.id, 'recoveryHash', user.recoveryHash, recoveryHashing.hashRecoveryVerifier(resolvedRecoverySecret));
     }
 
     return {
@@ -213,13 +198,12 @@ async function validateRecoveryCredential(user, recoverySecret) {
     };
 }
 
-function buildLoginAttemptKey(req, email) {
-    const normalizedEmail = normalizeEmail(typeof email === 'string' ? email : '');
-    return buildAttemptKey('login', getClientIp(req), normalizedEmail || 'unknown');
+function emailThrottleSubject(email) {
+    return typeof email === 'string' && email.length <= 320 ? normalizeEmail(email) || 'unknown' : 'unknown';
 }
 
-function buildTwoFactorAttemptKey(req, challengeId) {
-    return buildAttemptKey('2fa_login', getClientIp(req), typeof challengeId === 'string' ? challengeId.trim() : '');
+function sourceThrottleSubject(req) {
+    return String(getClientIp(req) || 'unknown').replace(/^::ffff:/i, '');
 }
 
 function buildRateLimitPayload(retryAfterMs) {
@@ -230,100 +214,8 @@ function buildRateLimitPayload(retryAfterMs) {
     };
 }
 
-async function updateEmailLookupHashIfNeeded(user, normalizedEmail, include) {
-    if (!user?.id) return user;
-    const canonicalHash = hashEmailLookup(normalizedEmail);
-    if (!canonicalHash || user.emailLookupHash === canonicalHash) {
-        return user;
-    }
-
-    try {
-        const updateQuery = {
-            where: { id: user.id },
-            data: { emailLookupHash: canonicalHash },
-        };
-        if (include && typeof include === 'object') {
-            updateQuery.include = include;
-        }
-        return await prisma.user.update(updateQuery);
-    } catch (error) {
-        // If another account already owns canonical hash, keep legacy row untouched.
-        if (error && typeof error === 'object' && error.code === 'P2002') {
-            return user;
-        }
-        throw error;
-    }
-}
-
-async function findUserByLegacyEmailFallback(normalizedEmail, include) {
-    const baseQuery = include && typeof include === 'object' ? { include } : {};
-
-    // Fast path for very old rows that may still keep plaintext normalized email.
-    const plainMatch = await prisma.user.findFirst({
-        where: { emailEncrypted: normalizedEmail },
-        ...baseQuery,
-    });
-    if (plainMatch) {
-        return plainMatch;
-    }
-
-    // Last-resort compatibility scan for rows written with outdated email hash pepper.
-    // Uses cursor pagination to avoid "first 5000 rows only" blind spots.
-    const pageSize = 250;
-    let cursorId = null;
-
-    while (true) {
-        const rows = await prisma.user.findMany({
-            select: {
-                id: true,
-                emailEncrypted: true,
-            },
-            orderBy: { id: 'asc' },
-            take: pageSize,
-            ...(cursorId ? { cursor: { id: cursorId }, skip: 1 } : {}),
-        });
-
-        if (rows.length === 0) {
-            return null;
-        }
-
-        const match = rows.find((row) => decryptEmail(row.emailEncrypted) === normalizedEmail);
-        if (match?.id) {
-            const byIdQuery = { where: { id: match.id } };
-            if (include && typeof include === 'object') {
-                byIdQuery.include = include;
-            }
-            return prisma.user.findUnique(byIdQuery);
-        }
-
-        cursorId = rows[rows.length - 1].id;
-    }
-}
-
 async function findUserByNormalizedEmail(normalizedEmail, include) {
-    const candidates = getEmailLookupHashCandidates(normalizedEmail);
-    if (candidates.length === 0) return null;
-
-    const query = {
-        where: {
-            emailLookupHash: {
-                in: candidates,
-            },
-        },
-    };
-    if (include && typeof include === 'object') {
-        query.include = include;
-    }
-
-    let user = await prisma.user.findFirst(query);
-
-    // Fallback for legacy EMAIL_LOOKUP_PEPPER migrations where hash candidates miss.
-    if (!user) {
-        user = await findUserByLegacyEmailFallback(normalizedEmail, include);
-    }
-
-    if (!user) return null;
-    return updateEmailLookupHashIfNeeded(user, normalizedEmail, include);
+    return findAccountByEmail(prisma, normalizedEmail, include);
 }
 
 function sendRateLimited(res, retryAfterMs) {
@@ -331,6 +223,62 @@ function sendRateLimited(res, retryAfterMs) {
     res.setHeader('Retry-After', String(payload.retryAfterSeconds));
     return res.status(429).json(payload);
 }
+
+// Account scopes are independent from IP budgets and challenge IDs.
+async function guardAuthAttempt(res, scope, subject) {
+    const attempt = await getAuthThrottle().reserve(scope, subject);
+    if (!attempt.allowed) {
+        sendRateLimited(res, attempt.retryAfterMs);
+        return false;
+    }
+    const json = res.json.bind(res);
+    const deadline = Date.now() + attempt.retryAfterMs;
+    res.json = (body) => {
+        if (res.statusCode < 300) {
+            const reset = attempt.success();
+            if (reset && typeof reset.then === 'function') {
+                return reset.then(() => json(body), () => {
+                    console.warn('[auth] Could not clear an authentication cooldown.');
+                    return json(body);
+                });
+            }
+        } else if (res.statusCode < 500 && attempt.retryAfterMs && deadline > Date.now()) {
+            const limit = buildRateLimitPayload(deadline - Date.now());
+            res.setHeader('Retry-After', String(limit.retryAfterSeconds));
+            return json({ ...body, ...limit });
+        }
+        return json(body);
+    };
+    return true;
+}
+
+const sourceLimitedAuthPaths = new Set([
+    '/prelogin', '/login', '/login/2fa-verify', '/passkeys/login/options', '/passkeys/login/verify',
+    '/step-up/challenge', '/step-up/verify', '/passkeys/assertion/verify', '/argon2/calibrate',
+    '/register', '/2fa/setup', '/2fa/enable', '/2fa/disable', '/2fa/recovery/regenerate',
+    '/kdf/profile/upgrade', '/verifier/upgrade', '/master-key/rotate', '/vault-root-key/rotate',
+    '/account-deletion/cancel', '/recovery/unlock', '/recovery/reset',
+]);
+router.use(async (req, res, next) => {
+    const route = req.path.toLowerCase().replace(/\/+$/, '');
+    if (req.method !== 'POST' || !sourceLimitedAuthPaths.has(route)) return next();
+    try {
+        const recovery = route.startsWith('/recovery/') || route === '/account-deletion/cancel';
+        const source = await getAuthThrottle().reserve(recovery ? 'source-recovery' : 'source-auth', sourceThrottleSubject(req), Date.now(), {
+            maxAttempts: toPositiveInt(process.env.AUTH_SOURCE_MAX_ATTEMPTS, 80),
+            baseMs: 60_000, maxMs: 60_000, forgetMs: 60_000, fixedWindow: true,
+        });
+        if (!source.allowed) return sendRateLimited(res, source.retryAfterMs);
+        return next();
+    } catch {
+        // A durable limiter outage must not turn authentication into unlimited attempts.
+        return res.status(503).json({
+            code: 'AUTH_THROTTLE_UNAVAILABLE',
+            error: 'Authentication is temporarily unavailable. Please try again.',
+        });
+    }
+});
+
 
 function buildAuthPreloginResponse(
     authSalt,
@@ -440,7 +388,8 @@ function materialToKeyEnvelopeData(material, options = {}) {
     );
 
     return {
-        kdfVersion: toPositiveVersion(options.kdfVersion ?? ROOT_KEY_KDF_VERSION, ROOT_KEY_KDF_VERSION),
+        kdfVersion: material.masterWrapProfile != null ? INDEPENDENT_ROOT_WRAP_VERSION
+            : toPositiveVersion(options.kdfVersion ?? ROOT_KEY_KDF_VERSION, ROOT_KEY_KDF_VERSION),
         argonProfileVersion: toPositiveVersion(
             options.argonProfileVersion ?? ROOT_KEY_ARGON_PROFILE_VERSION,
             ROOT_KEY_ARGON_PROFILE_VERSION
@@ -454,34 +403,9 @@ function materialToKeyEnvelopeData(material, options = {}) {
     };
 }
 
-async function ensureUserKeyEnvelopeFromMaterial(userId, material) {
-    if (!userId || !material) return null;
-
-    const existing = await prisma.userKeyEnvelope.findUnique({
-        where: { userId },
-    });
-    if (existing) {
-        return existing;
-    }
-
+async function ensureUserKeyEnvelopeFromMaterial(tx, userId, material) {
     const envelopeData = materialToKeyEnvelopeData(material);
-    if (!envelopeData) return null;
-
-    try {
-        return await prisma.userKeyEnvelope.create({
-            data: {
-                userId,
-                ...envelopeData,
-            },
-        });
-    } catch (error) {
-        if (error && typeof error === 'object' && error.code === 'P2002') {
-            return prisma.userKeyEnvelope.findUnique({
-                where: { userId },
-            });
-        }
-        throw error;
-    }
+    return tx.userKeyEnvelope.create({ data: { userId, ...envelopeData } });
 }
 
 function buildKdfMaterialResponse(material, keyEnvelope = null) {
@@ -490,10 +414,12 @@ function buildKdfMaterialResponse(material, keyEnvelope = null) {
     const fallbackEnvelope = materialToKeyEnvelopeData(material);
     const resolvedEnvelope = keyEnvelope || fallbackEnvelope;
 
-    const wrappedByUnlock = resolvedEnvelope?.wrappedRootKeyByUnlock || material.vaultKeyWrappedByMaster;
-    const unlockNonce = resolvedEnvelope?.unlockWrapNonce || material.masterWrapNonce;
-    const wrappedByRecovery = resolvedEnvelope?.wrappedRootKeyByRecovery || material.vaultKeyWrappedByRecovery;
-    const recoveryNonce = resolvedEnvelope?.recoveryWrapNonce || material.recoveryWrapNonce;
+    const profiles = readRootWrapProfiles(material);
+    const source = profiles.masterWrapProfile ? fallbackEnvelope : resolvedEnvelope;
+    const wrappedByUnlock = source.wrappedRootKeyByUnlock || material.vaultKeyWrappedByMaster;
+    const unlockNonce = source.unlockWrapNonce || material.masterWrapNonce;
+    const wrappedByRecovery = source.wrappedRootKeyByRecovery || material.vaultKeyWrappedByRecovery;
+    const recoveryNonce = source.recoveryWrapNonce || material.recoveryWrapNonce;
 
     return {
         kdfAlgorithm: material.kdfAlgorithm,
@@ -508,12 +434,26 @@ function buildKdfMaterialResponse(material, keyEnvelope = null) {
         wrappedRootKeyByUnlock: wrappedByUnlock,
         unlockWrapNonce: unlockNonce,
         wrappedRootKeyByRecovery: wrappedByRecovery,
-        kdfVersion: toPositiveVersion(resolvedEnvelope?.kdfVersion, ROOT_KEY_KDF_VERSION),
+        kdfVersion: profiles.masterWrapProfile ? INDEPENDENT_ROOT_WRAP_VERSION : toPositiveVersion(resolvedEnvelope?.kdfVersion, ROOT_KEY_KDF_VERSION),
         argonProfileVersion: toPositiveVersion(resolvedEnvelope?.argonProfileVersion, ROOT_KEY_ARGON_PROFILE_VERSION),
         wrapVersion: toPositiveVersion(resolvedEnvelope?.wrapVersion, 1),
         migrationState: resolvedEnvelope?.migrationState || ROOT_KEY_MIGRATION_ACTIVE,
         keyVersion: material.keyVersion,
+        rootGeneration: material.rootGeneration,
+        ...profiles,
     };
+}
+
+function requirePersistedVaultProfile(saved, envelope, expected, expectedEnvelope) {
+    const fields = [
+        'kdfAlgorithm', 'kdfSalt', 'argon2MemoryKib', 'argon2Iterations', 'argon2Parallelism',
+        'keyVersion', 'rootGeneration', 'vaultKeyWrappedByMaster', 'masterWrapNonce',
+        'vaultKeyWrappedByRecovery', 'recoveryWrapNonce', 'masterWrapProfile', 'recoveryWrapProfile',
+    ];
+    if (!saved || !envelope || fields.some(field => saved[field] !== expected[field])
+        || Object.entries(expectedEnvelope).some(([key, value]) => envelope[key] !== value)) {
+        throw new Error('Persisted vault profile differs from the expected profile.');
+    }
 }
 
 function getEnvelopeArgonProfileVersion(user) {
@@ -523,25 +463,27 @@ function getEnvelopeArgonProfileVersion(user) {
     );
 }
 
+function validateReplacementWrapProfiles(material, body, rotatesRecovery = false) {
+    const previous = readRootWrapProfiles(material);
+    if (!previous.masterWrapProfile) {
+        return body.masterWrapProfile === undefined && body.recoveryWrapProfile === undefined ? {} : null;
+    }
+    const master = nextRootWrapProfile(body.masterWrapProfile, 'master', previous.masterWrapProfile,
+        previous.masterWrapProfile, [material.kdfSalt, previous.masterWrapProfile.salt, previous.recoveryWrapProfile.salt]);
+    if (!master || !isFixedBase64(body.newVaultKeyWrappedByMaster, 48)
+        || !isFixedBase64(body.newMasterWrapNonce, 12) || body.newMasterWrapNonce === material.masterWrapNonce) return null;
+    const data = { masterWrapProfile: JSON.stringify(master) };
+    if (!rotatesRecovery) return body.recoveryWrapProfile === undefined ? data : null;
+
+    const recovery = nextRootWrapProfile(body.recoveryWrapProfile, 'recovery', previous.recoveryWrapProfile,
+        previous.recoveryWrapProfile, [material.kdfSalt, master.salt, previous.recoveryWrapProfile.salt]);
+    if (!recovery || !isFixedBase64(body.newVaultKeyWrappedByRecovery, 48)
+        || !isFixedBase64(body.newRecoveryWrapNonce, 12) || body.newRecoveryWrapNonce === material.recoveryWrapNonce) return null;
+    return { ...data, recoveryWrapProfile: JSON.stringify(recovery) };
+}
+
 function getCurrentWrapArgonProfile(user) {
-    return {
-        memoryKib: clampArgonCalibrationInput(
-            user?.kdfMaterial?.argon2MemoryKib,
-            WRAP_ARGON2_PROFILE.memoryKib,
-            ARGON_CALIBRATION_MIN_MEMORY_KIB,
-            ARGON_CALIBRATION_MAX_MEMORY_KIB
-        ),
-        iterations: clampArgonCalibrationInput(
-            user?.kdfMaterial?.argon2Iterations,
-            WRAP_ARGON2_PROFILE.iterations,
-            ARGON_CALIBRATION_MIN_ITERATIONS,
-            ARGON_CALIBRATION_MAX_ITERATIONS
-        ),
-        parallelism: Math.max(1, Math.min(4, toPositiveInt(
-            user?.kdfMaterial?.argon2Parallelism,
-            WRAP_ARGON2_PROFILE.parallelism
-        ))),
-    };
+    return historicalArgonProfile(user.kdfMaterial);
 }
 
 function buildTargetWrapArgonProfile(user) {
@@ -568,7 +510,9 @@ function buildKdfUpgradeHint(user) {
     const currentWrapProfile = getCurrentWrapArgonProfile(user);
     const versionNeedsUpgrade = currentProfileVersion < ROOT_KEY_TARGET_ARGON_PROFILE_VERSION;
     const wrapProfileNeedsUpgrade = isWrapProfileWeaker(currentWrapProfile, targetWrapProfile);
-    if (!versionNeedsUpgrade && !wrapProfileNeedsUpgrade) {
+    const legacyWrap = user.kdfMaterial.masterWrapProfile == null;
+    if (!isSupportedArgonProfile(targetWrapProfile) || (legacyWrap && !getLegacyRecoveryProfile(user.kdfMaterial))) return null;
+    if (!versionNeedsUpgrade && !wrapProfileNeedsUpgrade && !legacyWrap) {
         return null;
     }
 
@@ -579,7 +523,7 @@ function buildKdfUpgradeHint(user) {
             ? ROOT_KEY_TARGET_ARGON_PROFILE_VERSION
             : currentProfileVersion,
         targetWrapProfile,
-        reason: versionNeedsUpgrade ? 'argon_profile_version' : 'argon_wrap_profile',
+        reason: legacyWrap ? 'legacy_wrap_format' : versionNeedsUpgrade ? 'argon_profile_version' : 'argon_wrap_profile',
     };
 }
 
@@ -594,12 +538,10 @@ function buildKdfProfileStatus(user) {
     if (!user?.kdfMaterial) return null;
 
     const currentArgonProfileVersion = getEnvelopeArgonProfileVersion(user);
-    const targetArgonProfileVersion = ROOT_KEY_TARGET_ARGON_PROFILE_VERSION;
+    const targetArgonProfileVersion = Math.max(currentArgonProfileVersion, ROOT_KEY_TARGET_ARGON_PROFILE_VERSION);
     const currentWrapProfile = getCurrentWrapArgonProfile(user);
     const targetWrapProfile = buildTargetWrapArgonProfile(user);
-    const wrapProfileNeedsUpgrade = isWrapProfileWeaker(currentWrapProfile, targetWrapProfile);
-    const versionNeedsUpgrade = currentArgonProfileVersion < targetArgonProfileVersion;
-    const needsUpgrade = versionNeedsUpgrade || wrapProfileNeedsUpgrade;
+    const hint = buildKdfUpgradeHint(user);
     const profileCreatedAt = toIsoOrNull(user?.kdfMaterial?.createdAt)
         || toIsoOrNull(user?.keyEnvelope?.createdAt);
     const profileUpdatedAt = toIsoOrNull(user?.keyEnvelope?.updatedAt)
@@ -618,10 +560,8 @@ function buildKdfProfileStatus(user) {
         ),
         keyVersion: toPositiveVersion(user?.kdfMaterial?.keyVersion, 1),
         argonCalibrationVersion: ARGON_PROFILE_CALIBRATION_VERSION,
-        needsUpgrade,
-        reason: needsUpgrade
-            ? (versionNeedsUpgrade ? 'argon_profile_version' : 'argon_wrap_profile')
-            : null,
+        needsUpgrade: Boolean(hint),
+        reason: hint?.reason ?? null,
         profileCreatedAt,
         profileUpdatedAt,
     };
@@ -655,7 +595,7 @@ function parseVaultRootRotationEnvelopeUpdates(rawValue) {
         const itemKeyWrapNonce = typeof value.itemKeyWrapNonce === 'string'
             ? value.itemKeyWrapNonce
             : '';
-        const itemEncVersion = toPositiveVersion(value.itemEncVersion, 1);
+        const { itemEncVersion, expectedWrappedItemKey, expectedItemKeyWrapNonce } = value;
 
         if (!vaultItemId) {
             return {
@@ -669,7 +609,9 @@ function parseVaultRootRotationEnvelopeUpdates(rawValue) {
                 updates: null,
             };
         }
-        if (!isBase64(wrappedItemKey) || !isBase64(itemKeyWrapNonce)) {
+        if (!parsePersonalItemEnvelope(value, { newWrap: true })
+            || !parsePersonalItemEnvelope({ wrappedItemKey: expectedWrappedItemKey, itemKeyWrapNonce: expectedItemKeyWrapNonce, itemEncVersion })
+            || wrappedItemKey === expectedWrappedItemKey || itemKeyWrapNonce === expectedItemKeyWrapNonce) {
             return {
                 error: `Invalid envelope format for vault item: ${vaultItemId}`,
                 updates: null,
@@ -682,6 +624,8 @@ function parseVaultRootRotationEnvelopeUpdates(rawValue) {
             wrappedItemKey,
             itemKeyWrapNonce,
             itemEncVersion,
+            expectedWrappedItemKey,
+            expectedItemKeyWrapNonce,
         });
     }
 
@@ -740,47 +684,23 @@ async function resolveSessionTtlMs(userId) {
     return parseDurationMs(ttl, defaultMs);
 }
 
-async function createSessionForUser(user, device, req, res, options = {}) {
-    const ttlMs = await resolveSessionTtlMs(user.id);
+async function createUserSession(tx, userId, device, req, ttlMs) {
     const expiresAt = new Date(Date.now() + ttlMs);
     const sessionToken = createSessionToken();
     const csrfToken = createCsrfToken();
-    const preservedStepUpAt = options.stepUpAt instanceof Date
-        ? options.stepUpAt
-        : null;
-    const stepUpNow = Boolean(options.markStepUp);
-    const effectiveStepUpAt = preservedStepUpAt || (stepUpNow ? new Date() : null);
-    const effectiveStepUpMethod = effectiveStepUpAt
-        ? (options.stepUpMethod || (stepUpNow ? 'login_2fa' : null))
-        : null;
-
-    const session = await prisma.userSession.create({
+    const session = await tx.userSession.create({
         data: {
-            userId: user.id,
+            userId,
             deviceId: device?.id || null,
             sessionTokenHash: hashSessionToken(sessionToken),
             csrfTokenHash: hashSessionToken(csrfToken),
             expiresAt,
-            stepUpAt: effectiveStepUpAt,
-            stepUpMethod: effectiveStepUpMethod,
             ipHash: hashClientMetadata(getClientIp(req)),
             uaHash: hashClientMetadata(getHeaderValue(req, 'user-agent')),
         },
     });
 
-    setAuthCookies(res, req, { sessionToken, csrfToken, expiresAt });
-    return session;
-}
-
-async function markSessionStepUp(sessionId, method = 'totp') {
-    if (!sessionId) return;
-    await prisma.userSession.update({
-        where: { id: sessionId },
-        data: {
-            stepUpAt: new Date(),
-            stepUpMethod: method,
-        },
-    }).catch(() => null);
+    return { session, cookies: { sessionToken, csrfToken, expiresAt } };
 }
 
 async function revokeSessionById(sessionId) {
@@ -789,6 +709,23 @@ async function revokeSessionById(sessionId) {
         where: { id: sessionId },
         data: { revokedAt: new Date() },
     }).catch(() => null);
+}
+
+async function revokeCredentialSessions(tx, userId, keepSessionId) {
+    const revokedAt = new Date();
+    const otherSessions = keepSessionId ? { not: keepSessionId } : undefined;
+    await tx.userSession.updateMany({
+        where: { userId, revokedAt: null, ...(otherSessions ? { id: otherSessions } : {}) },
+        data: { revokedAt },
+    });
+    await tx.organizationSession.updateMany({
+        where: {
+            organizationMember: { userId },
+            revokedAt: null,
+            ...(otherSessions ? { sessionId: otherSessions } : {}),
+        },
+        data: { status: 'revoked', revokedAt },
+    });
 }
 
 function buildLoginResponse({ user, device, session }) {
@@ -815,6 +752,7 @@ function buildLoginResponse({ user, device, session }) {
                 expiresAt: session.expiresAt,
             }
             : null,
+        verifierUpgradeRequired: verifierNeedsUpgrade(user.passwordHash),
         kdfMaterial: buildKdfMaterialResponse(user.kdfMaterial, user.keyEnvelope),
         ...(kdfProfileStatus ? { kdfProfileStatus } : {}),
         ...(kdfUpgrade ? { kdfUpgrade } : {}),
@@ -1022,7 +960,7 @@ async function createRecoveryAuditLog(userId, eventType, req) {
         });
     } catch (error) {
         // Audit logging should not break auth flow.
-        console.warn(`[auth] recovery audit log failed: ${error.message}`);
+        logFailure('Recovery audit event');
     }
 }
 
@@ -1088,18 +1026,18 @@ async function cleanupExpiredTwoFactorChallenges(userId) {
     });
 }
 
-async function createLoginTwoFactorChallenge(userId, req) {
-    await cleanupExpiredTwoFactorChallenges(userId);
-    return prisma.loginTwoFactorChallenge.create({
+async function createLoginTwoFactorChallenge(user, req) {
+    await cleanupExpiredTwoFactorChallenges(user.id);
+    return withCurrentLoginState(user, tx => tx.loginTwoFactorChallenge.create({
         data: {
-            userId,
+            userId: user.id,
             purpose: 'login',
             expiresAt: new Date(Date.now() + TWO_FACTOR_LOGIN_CHALLENGE_TTL_MS),
             ipAddress: getClientIp(req),
             userAgent: getHeaderValue(req, 'user-agent'),
             deviceId: getDeviceIdFromRequest(req),
         },
-    });
+    }));
 }
 
 async function createRecoveryResetChallenge(userId, req) {
@@ -1116,7 +1054,7 @@ async function createRecoveryResetChallenge(userId, req) {
     });
 }
 
-async function consumeRecoveryResetChallenge(userId, challengeId, req) {
+async function validateRecoveryResetChallenge(userId, challengeId, req) {
     const safeChallengeId = String(challengeId || '').trim();
     if (!safeChallengeId) {
         return { valid: false, reason: 'missing_challenge' };
@@ -1136,18 +1074,14 @@ async function consumeRecoveryResetChallenge(userId, challengeId, req) {
     }
 
     const incomingDeviceId = getDeviceIdFromRequest(req);
-    if (challenge.deviceId && incomingDeviceId && challenge.deviceId !== incomingDeviceId) {
+    if (challenge.deviceId && challenge.deviceId !== incomingDeviceId) {
         return { valid: false, reason: 'device_mismatch' };
     }
 
-    await prisma.loginTwoFactorChallenge.update({
-        where: { id: challenge.id },
-        data: { consumedAt: new Date() },
-    });
-
-    return { valid: true, reason: null };
+    return { valid: true, reason: null, challengeId: challenge.id };
 }
 
+const TWO_FACTOR_MANAGEMENT_ACTIONS = new Set(['two_factor_disable', 'two_factor_regenerate_codes']);
 const STEP_UP_ACTIONS = new Set([
     'export_vault',
     'import_vault_large',
@@ -1159,6 +1093,7 @@ const STEP_UP_ACTIONS = new Set([
     'disable_mfa',
     'recovery_settings_change',
     'rotate_master_key',
+    'upgrade_kdf_profile',
     'rotate_vault_root_key',
     'recovery_reset',
     'emergency_approve',
@@ -1167,6 +1102,14 @@ const STEP_UP_ACTIONS = new Set([
     'org_member_offboard',
     'org_continuity_update',
     'org_session_revoke',
+    'org_member_role_update',
+    'org_member_status_update',
+    'org_member_key_register',
+    'org_vault_key_rotate',
+    'vault_maintenance',
+    'remove_passkey',
+    ...TWO_FACTOR_MANAGEMENT_ACTIONS,
+    ...Object.values(ADMIN_STEP_UP_ACTIONS),
 ]);
 
 function normalizeStepUpAction(value) {
@@ -1174,45 +1117,54 @@ function normalizeStepUpAction(value) {
     return STEP_UP_ACTIONS.has(safe) ? safe : '';
 }
 
-async function cleanupExpiredStepUpChallenges(sessionId) {
+async function createStepUpChallenge(userId, sessionId, action) {
     const now = new Date();
-    await prisma.stepUpChallenge.deleteMany({
-        where: {
-            sessionId,
-            OR: [
-                { expiresAt: { lt: now } },
-                { consumedAt: { not: null } },
-            ],
-        },
+    return prisma.$transaction(async (tx) => {
+        await tx.stepUpChallenge.deleteMany({
+            where: {
+                sessionId,
+                OR: [{ expiresAt: { lte: now } }, { consumedAt: { not: null } }, { action }],
+            },
+        });
+        return tx.stepUpChallenge.create({
+            data: {
+                userId,
+                sessionId,
+                action,
+                expiresAt: new Date(now.getTime() + STEP_UP_CHALLENGE_TTL_MS),
+            },
+        });
     });
 }
 
-async function createStepUpChallenge(userId, sessionId, action) {
-    await cleanupExpiredStepUpChallenges(sessionId);
-    return prisma.stepUpChallenge.create({
-        data: {
-            userId,
-            sessionId,
-            action,
-            expiresAt: new Date(Date.now() + STEP_UP_CHALLENGE_TTL_MS),
-        },
+async function withCurrentLoginState(user, complete) {
+    return prisma.$transaction(async tx => {
+        await lockAccountCryptography(tx, user.id);
+        const current = await tx.user.findUnique({
+            where: { id: user.id },
+            include: { kdfMaterial: true, keyEnvelope: true },
+        });
+        if (!current?.kdfMaterial || current.passwordHash !== user.passwordHash
+            || current.kdfMaterial.keyVersion !== user.kdfMaterial.keyVersion
+            || current.kdfMaterial.rootGeneration !== user.kdfMaterial.rootGeneration) {
+            throw new AuthStateChangedError();
+        }
+        return complete(tx, current);
     });
 }
 
 async function completeLoginAndBuildResponse(user, normalizedEmail, req, res, options = {}) {
-    const keyEnvelope = user?.keyEnvelope
-        || await ensureUserKeyEnvelopeFromMaterial(user?.id, user?.kdfMaterial);
-    const [{ device, isNewDevice }] = await Promise.all([
+    const [{ device, isNewDevice }, ttlMs] = await Promise.all([
         touchUserDevice(user.id, normalizedEmail, req),
-        prisma.user.update({
-            where: { id: user.id },
-            data: { lastLoginAt: new Date() },
-        }),
+        resolveSessionTtlMs(user.id),
     ]);
-    const session = await createSessionForUser(user, device, req, res, {
-        markStepUp: Boolean(options.markStepUp),
-        stepUpMethod: options.stepUpMethod || null,
+    const { keyEnvelope, session, cookies } = await withCurrentLoginState(user, async (tx, current) => {
+        if (options.consumeSecondFactor) await options.consumeSecondFactor(tx);
+        const keyEnvelope = current.keyEnvelope || await ensureUserKeyEnvelopeFromMaterial(tx, user.id, current.kdfMaterial);
+        await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
+        return { keyEnvelope, ...await createUserSession(tx, user.id, device, req, ttlMs) };
     });
+    setAuthCookies(res, req, cookies);
     await logActivityEvent({
         userId: user.id,
         category: 'auth',
@@ -1263,13 +1215,14 @@ function getEnabledTwoFactorSecret(record) {
     return decryptTwoFactorSecret(record.secretEncrypted);
 }
 
-function verifyTwoFactorInput(record, { code, recoveryCode }) {
+async function verifyTwoFactorInput(record, { code, recoveryCode }) {
     const normalizedCode = normalizeOtpCode(code);
     const normalizedRecoveryCode = normalizeRecoveryCode(recoveryCode);
 
     if (!normalizedCode && !normalizedRecoveryCode) {
         return {
             valid: false,
+            reason: 'missing_two_factor_proof',
             error: 'Enter authenticator code or recovery code.',
             method: null,
             nextRecoveryHashes: null,
@@ -1282,56 +1235,34 @@ function verifyTwoFactorInput(record, { code, recoveryCode }) {
             if (!secret) {
                 return {
                     valid: false,
+                    reason: 'totp_enrollment_unavailable',
                     error: '2FA is not configured correctly for this account.',
                     method: null,
                     nextRecoveryHashes: null,
                 };
             }
-            // Login verification tolerates larger clock drift than setup because this step is already
-            // challenge-bound + rate-limited + password-protected.
-            const check = verifyTotpCode(secret, normalizedCode, {
-                windowSteps: TWO_FACTOR_LOGIN_WINDOW_STEPS_STRICT,
-            });
-            if (check.valid) {
+            const check = verifyTotpCode(secret, normalizedCode);
+            if (check.valid && (record.lastUsedStep == null || check.step > record.lastUsedStep)) {
                 return {
                     valid: true,
                     error: null,
                     method: 'totp',
-                    nextRecoveryHashes: null,
+                    step: check.step,
                 };
             }
-
-            if (TWO_FACTOR_LOGIN_WINDOW_STEPS_FALLBACK > TWO_FACTOR_LOGIN_WINDOW_STEPS_STRICT) {
-                const fallbackCheck = verifyTotpCode(secret, normalizedCode, {
-                    windowSteps: TWO_FACTOR_LOGIN_WINDOW_STEPS_FALLBACK,
-                });
-                if (fallbackCheck.valid) {
-                    if (process.env.NODE_ENV !== 'production') {
-                        console.warn(
-                            `[2fa/login] accepted code in fallback window delta=${fallbackCheck.delta} strict=${TWO_FACTOR_LOGIN_WINDOW_STEPS_STRICT} fallback=${TWO_FACTOR_LOGIN_WINDOW_STEPS_FALLBACK}`
-                        );
-                    }
-                    return {
-                        valid: true,
-                        error: null,
-                        method: 'totp',
-                        nextRecoveryHashes: null,
-                    };
-                }
-            }
-
-            if (process.env.NODE_ENV !== 'production') {
-                const expectedNow = generateTotpCode(secret);
-                const expectedNext = generateTotpCode(secret, Date.now() + (TOTP_STEP_SECONDS * 1000));
-                console.warn(
-                    `[2fa/login] invalid code expectedNow=${expectedNow} expectedNext=${expectedNext} at=${new Date().toISOString()}`
-                );
+            if (check.valid && !normalizedRecoveryCode) {
+                return {
+                    valid: false,
+                    code: 'TOTP_ALREADY_USED',
+                    reason: 'totp_replayed',
+                    error: 'This authenticator code was already used. Wait for the next code, or enter one unused 2FA recovery code.',
+                };
             }
         }
 
         if (normalizedRecoveryCode) {
             const recoveryHashes = parseRecoveryHashes(record?.recoveryCodesHashJson);
-            const recoveryCheck = consumeRecoveryCode(normalizedRecoveryCode, recoveryHashes);
+            const recoveryCheck = await consumeRecoveryCode(normalizedRecoveryCode, recoveryHashes);
             if (recoveryCheck.valid) {
                 return {
                     valid: true,
@@ -1342,9 +1273,11 @@ function verifyTwoFactorInput(record, { code, recoveryCode }) {
             }
         }
     } catch (error) {
+        if (error?.code === 'SECRET_HASH_BUSY') throw error;
         return {
             valid: false,
-            error: error?.message || '2FA verification failed.',
+            reason: 'two_factor_verification_error',
+            error: '2FA verification failed.',
             method: null,
             nextRecoveryHashes: null,
         };
@@ -1352,179 +1285,87 @@ function verifyTwoFactorInput(record, { code, recoveryCode }) {
 
     return {
         valid: false,
-        error: 'Invalid authenticator or recovery code. Sync your phone time and retry, or use a recovery code. If it keeps failing, re-add authenticator using latest setup secret.',
+        code: 'TWO_FACTOR_CODE_INVALID',
+        reason: normalizedRecoveryCode ? 'recovery_code_mismatch' : 'totp_code_mismatch',
+        error: normalizedRecoveryCode
+            ? 'This recovery code could not be verified. Enter an unused saved recovery code.'
+            : 'This code did not match. Check the ZeroKey entry in your authenticator and enter its current code.',
         method: null,
         nextRecoveryHashes: null,
     };
 }
 
-function toBase64Url(value) {
-    const buffer = Buffer.isBuffer(value) ? value : Buffer.from(value);
-    return buffer
-        .toString('base64')
-        .replace(/\+/g, '-')
-        .replace(/\//g, '_')
-        .replace(/=+$/g, '');
-}
-
-function fromBase64Url(value) {
-    const normalized = String(value || '')
-        .replace(/-/g, '+')
-        .replace(/_/g, '/');
-    const padded = normalized + '='.repeat((4 - (normalized.length % 4 || 4)) % 4);
-    return Buffer.from(padded, 'base64');
-}
-
-function hashChallenge(value) {
-    return crypto.createHash('sha256').update(String(value || ''), 'utf8').digest('hex');
-}
-
-function getPasskeyRpId(req) {
-    const configured = String(process.env.PASSKEY_RP_ID || '').trim().toLowerCase();
-    if (configured) return configured;
-
-    const originHeader = String(req.headers.origin || '').trim();
-    if (originHeader) {
-        try {
-            const originHostname = new URL(originHeader).hostname.trim().toLowerCase();
-            if (originHostname) return originHostname;
-        } catch {
-            // Ignore malformed origin and continue with fallback headers.
-        }
-    }
-
-    const forwardedHost = String(req.headers['x-forwarded-host'] || '')
-        .split(',')[0]
-        .trim()
-        .toLowerCase();
-    if (forwardedHost) {
-        return forwardedHost.split(':')[0] || 'localhost';
-    }
-
-    const hostHeader = String(req.headers.host || '').trim().toLowerCase();
-    if (hostHeader) {
-        return hostHeader.split(':')[0] || 'localhost';
-    }
-
-    const host = String(req.hostname || '').trim().toLowerCase();
-    return host || 'localhost';
-}
-
-function getPasskeyAllowedOrigins(req) {
-    if (PASSKEY_ALLOWED_ORIGINS.length > 0) {
-        return PASSKEY_ALLOWED_ORIGINS.map((item) => item.toLowerCase());
-    }
-
-    const originHeader = String(req.headers.origin || '').trim().toLowerCase();
-    if (!originHeader) return [];
-    return [originHeader];
-}
-
-function decodeClientDataJson(base64UrlValue) {
-    const bytes = fromBase64Url(base64UrlValue);
-    const json = JSON.parse(bytes.toString('utf8'));
-    if (!json || typeof json !== 'object') {
-        throw new Error('Invalid clientDataJSON');
-    }
-    return { bytes, json };
-}
-
-function parseAuthenticatorData(base64UrlValue) {
-    const data = fromBase64Url(base64UrlValue);
-    if (data.length < 37) {
-        throw new Error('Invalid authenticatorData');
-    }
-
-    const rpIdHash = data.subarray(0, 32);
-    const flags = data[32];
-    const counter = data.readUInt32BE(33);
-    return {
-        data,
-        rpIdHash,
-        flags,
-        counter,
-        userPresent: Boolean(flags & 0x01),
-        userVerified: Boolean(flags & 0x04),
-    };
-}
-
-function verifyRpIdHash(rpIdHashBuffer, rpId) {
-    const expected = crypto.createHash('sha256').update(String(rpId || ''), 'utf8').digest();
-    return Buffer.compare(expected, rpIdHashBuffer) === 0;
-}
-
-async function cleanupExpiredPasskeyChallenges(userId) {
-    const now = new Date();
-    await prisma.passkeyChallenge.deleteMany({
+async function consumeTwoFactorInput(db, record, verification, changes = {}) {
+    const totp = verification.method === 'totp';
+    const result = await db.userTwoFactor.updateMany({
         where: {
-            userId,
-            OR: [
-                { expiresAt: { lt: now } },
-                { consumedAt: { not: null } },
-            ],
+            userId: record.userId,
+            isEnabled: true,
+            secretEncrypted: record.secretEncrypted,
+            recoveryCodesHashJson: record.recoveryCodesHashJson,
+            ...(totp ? { OR: [{ lastUsedStep: null }, { lastUsedStep: { lt: verification.step } }] } : {}),
         },
-    });
-}
-
-async function createPasskeyChallenge({ userId, purpose, rpId }) {
-    const challenge = toBase64Url(crypto.randomBytes(32));
-    await cleanupExpiredPasskeyChallenges(userId);
-    const record = await prisma.passkeyChallenge.create({
         data: {
-            userId,
-            challengeHash: hashChallenge(challenge),
-            purpose,
-            rpId,
-            expiresAt: new Date(Date.now() + PASSKEY_CHALLENGE_TTL_MS),
+            ...(totp
+                ? { lastUsedStep: verification.step }
+                : { recoveryCodesHashJson: JSON.stringify(verification.nextRecoveryHashes) }),
+            ...changes,
         },
     });
-    return { challengeId: record.id, challenge, expiresAt: record.expiresAt };
+    if (result.count !== 1) throw new AuthStateChangedError();
 }
 
-function buildAllowCredentials(passkeys) {
-    return passkeys.map((entry) => {
-        const transports = (() => {
-            try {
-                const parsed = JSON.parse(entry.transportsJson || '[]');
-                return Array.isArray(parsed)
-                    ? parsed.map((item) => String(item || '')).filter(Boolean)
-                    : [];
-            } catch {
-                return [];
-            }
-        })();
-        return {
-            id: entry.credentialId,
-            type: 'public-key',
-            transports,
-        };
+async function consumeAuthChallenge(table, challengeId) {
+    const consumedAt = new Date();
+    const { count } = await table.updateMany({
+        where: { id: challengeId, consumedAt: null, expiresAt: { gt: consumedAt } },
+        data: { consumedAt },
     });
+    if (count !== 1) throw new AuthStateChangedError();
 }
 
-function verifyPasskeyAssertionSignature({ credentialPublicKeyBase64, authenticatorData, clientDataJsonBytes, signature }) {
-    const verifier = crypto.createVerify('SHA256');
-    verifier.update(authenticatorData);
-    verifier.update(crypto.createHash('sha256').update(clientDataJsonBytes).digest());
-    verifier.end();
+async function applyTwoFactorManagement(req, record, verification, { disable, challengeId }) {
+    const { id: userId } = req.user.user;
+    const { sessionId } = req.user;
+    const recoveryCodes = disable ? [] : generateRecoveryCodes(8);
+    const recoveryHashes = disable ? null : JSON.stringify(await hashRecoveryCodes(recoveryCodes));
+    const updated = await prisma.$transaction(async (tx) => {
+        if (challengeId) await consumeAuthChallenge(tx.stepUpChallenge, challengeId);
+        await consumeTwoFactorInput(tx, record, verification, disable ? {
+            isEnabled: false,
+            secretEncrypted: null,
+            lastUsedStep: null,
+            recoveryCodesHashJson: null,
+            pendingSecretEncrypted: null,
+            pendingExpiresAt: null,
+            enabledAt: null,
+        } : { recoveryCodesHashJson: recoveryHashes });
 
-    return verifier.verify(
-        {
-            key: Buffer.from(credentialPublicKeyBase64, 'base64'),
-            format: 'der',
-            type: 'spki',
-        },
-        signature
-    );
-}
+        if (challengeId) {
+            const now = new Date();
+            const session = await tx.userSession.updateMany({
+                where: { id: sessionId, userId, revokedAt: null, expiresAt: { gt: now } },
+                data: { stepUpAt: now, stepUpMethod: verification.method },
+            });
+            if (session.count !== 1) throw new AuthStateChangedError();
+        }
+        if (disable) {
+            await tx.loginTwoFactorChallenge.deleteMany({ where: { userId, purpose: 'login' } });
+            await revokeCredentialSessions(tx, userId, sessionId);
+        }
+        return tx.userTwoFactor.findUnique({ where: { userId } });
+    });
 
-function normalizeCredentialId(value) {
-    const input = String(value || '').trim();
-    if (!input) return '';
-    try {
-        return toBase64Url(fromBase64Url(input));
-    } catch {
-        return '';
+    const action = disable ? 'two_factor_disabled' : 'two_factor_recovery_codes_regenerated';
+    const metadata = disable ? undefined : { recoveryCodesCount: recoveryCodes.length };
+    await logActivityEvent({ userId, category: 'security', action, status: disable ? 'warning' : 'info', req, metadata });
+    if (!disable) {
+        await logActivityEvent({
+            userId, category: 'recovery', action: 'recovery_settings_changed', status: 'info',
+            targetType: 'recovery', targetLabel: 'Recovery codes', req, metadata: { ...metadata, changeType: action },
+        });
     }
+    return { ...getTwoFactorPublicStatus(updated), ...(!disable && { recoveryCodes }) };
 }
 
 router.post('/argon2/calibrate', async (req, res) => {
@@ -1557,7 +1398,7 @@ router.post('/argon2/calibrate', async (req, res) => {
             targetMs: targetRange,
         });
     } catch (err) {
-        console.error(err.message);
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -1574,6 +1415,9 @@ router.post('/prelogin', async (req, res) => {
         if (!normalizedEmail) {
             return res.status(400).json({ error: 'Email is required.' });
         }
+
+        const cooldown = await getAuthThrottle().remaining('password', emailThrottleSubject(email));
+        if (cooldown > 0) return sendRateLimited(res, cooldown);
 
         const user = await findUserByNormalizedEmail(normalizedEmail, { kdfMaterial: true, keyEnvelope: true });
 
@@ -1592,8 +1436,37 @@ router.post('/prelogin', async (req, res) => {
             user ? getEnvelopeArgonProfileVersion(user) : ROOT_KEY_TARGET_ARGON_PROFILE_VERSION
         ));
     } catch (err) {
-        console.error(err.message);
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
+    }
+});
+
+router.get('/session/status', auth, (_req, res) => {
+    res.set('Cache-Control', 'no-store').status(204).end();
+});
+
+router.post('/verifier/upgrade', auth, async (req, res) => {
+    try {
+        const userId = req.user.user.id;
+        const { authSecret } = req.body || {};
+        if (!looksLikeAuthSecret(authSecret) || requestContainsRawAccountKey(req.body)) {
+            return res.status(400).json({ error: 'A derived authentication verifier is required.' });
+        }
+        const user = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+        if (!user) return res.status(401).json({ error: 'Session expired. Please sign in again.' });
+        if (!verifierNeedsUpgrade(user.passwordHash)) return res.json({ upgraded: false, current: true });
+        if (!await guardAuthAttempt(res, 'verifier-upgrade', userId)) return;
+        if (!await verifyAuthVerifier(authSecret, user.passwordHash)) {
+            return res.status(400).json({ error: 'Invalid authentication verifier.' });
+        }
+        const upgraded = await upgradeUserVerifierHash(userId, 'passwordHash', user.passwordHash, hashAuthVerifier(authSecret));
+        if (upgraded) return res.json({ upgraded, current: true });
+        const latest = await prisma.user.findUnique({ where: { id: userId }, select: { passwordHash: true } });
+        return res.json({ upgraded: false, current: Boolean(latest && !verifierNeedsUpgrade(latest.passwordHash)) });
+    } catch (error) {
+        if (respondToSecretHashBusy(res, error)) return;
+        logFailure('Authentication verifier upgrade');
+        return res.status(503).json({ error: 'Verifier upgrade is temporarily unavailable.' });
     }
 });
 
@@ -1615,12 +1488,11 @@ router.get('/csrf', auth, async (req, res) => {
             },
         });
 
-        const forwardedProto = String(req.headers['x-forwarded-proto'] || '').toLowerCase();
-        const secure = req.secure || forwardedProto === 'https' || String(process.env.NODE_ENV || '').toLowerCase() === 'production';
+        const secure = isSecureRequest(req);
         res.cookie(CSRF_COOKIE_NAME, nextToken, {
             httpOnly: false,
             secure,
-            sameSite: 'lax',
+            sameSite: getCookieSameSite(),
             path: '/',
             expires: updated.expiresAt,
         });
@@ -1629,7 +1501,7 @@ router.get('/csrf', auth, async (req, res) => {
             expiresAt: updated.expiresAt,
         });
     } catch (err) {
-        console.error(err.message);
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -1640,7 +1512,7 @@ router.post('/logout', auth, async (req, res) => {
         clearAuthCookies(res, req);
         return res.json({ message: 'Logged out successfully.' });
     } catch (err) {
-        console.error(err.message);
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -1649,7 +1521,6 @@ router.post('/session/rotate', auth, async (req, res) => {
     try {
         const userId = req.user.user.id;
         const currentSessionId = String(req.user?.sessionId || '');
-        const currentSession = req.authSession || null;
         const user = await prisma.user.findUnique({
             where: { id: userId },
             include: { kdfMaterial: true, keyEnvelope: true },
@@ -1661,15 +1532,18 @@ router.post('/session/rotate', auth, async (req, res) => {
             where: { id: String(req.user?.sessionDeviceId || '') },
         });
 
-        await revokeSessionById(currentSessionId);
-        const session = await createSessionForUser(user, device, req, res, {
-            stepUpAt: currentSession?.stepUpAt instanceof Date
-                ? currentSession.stepUpAt
-                : null,
-            stepUpMethod: typeof currentSession?.stepUpMethod === 'string'
-                ? currentSession.stepUpMethod
-                : null,
+        const ttlMs = await resolveSessionTtlMs(userId);
+        const { session, cookies } = await prisma.$transaction(async tx => {
+            await lockAccountCryptography(tx, userId);
+            const now = new Date();
+            const revoked = await tx.userSession.updateMany({
+                where: { id: currentSessionId, userId, revokedAt: null, expiresAt: { gt: now } },
+                data: { revokedAt: now },
+            });
+            if (revoked.count !== 1) throw new AuthStateChangedError();
+            return createUserSession(tx, userId, device, req, ttlMs);
         });
+        setAuthCookies(res, req, cookies);
         return res.json({
             message: 'Session rotated.',
             session: {
@@ -1678,146 +1552,98 @@ router.post('/session/rotate', auth, async (req, res) => {
             },
         });
     } catch (err) {
-        console.error(err.message);
+        if (err instanceof AuthStateChangedError || err instanceof VaultCryptographicConflict) {
+            return res.status(401).json({ error: 'Session expired. Please sign in again.' });
+        }
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
 
-router.post('/kdf/profile/upgrade', auth, async (req, res) => {
+router.post('/kdf/profile/upgrade', auth, requireStepUp('upgrade_kdf_profile'), async (req, res) => {
     try {
         const userId = req.user.user.id;
         const {
-            currentPassword,
-            newVaultKeyWrappedByMaster,
-            newMasterWrapNonce,
-            argon2MemoryKib,
-            argon2Iterations,
-            argon2Parallelism,
-            targetArgonProfileVersion,
+            currentPassword, newVaultKeyWrappedByMaster, newMasterWrapNonce, expectedKeyVersion, expectedRootGeneration,
+            targetArgonProfileVersion, masterWrapProfile,
         } = req.body || {};
-
-        if (
-            typeof currentPassword !== 'string'
-            || typeof newVaultKeyWrappedByMaster !== 'string'
-            || typeof newMasterWrapNonce !== 'string'
-        ) {
-            return res.status(400).json({ error: 'Missing required KDF upgrade fields.' });
-        }
-        if (!looksLikeAuthSecret(currentPassword)) {
-            return res.status(400).json({ error: 'Invalid auth secret format.' });
-        }
-        if (!isBase64(newVaultKeyWrappedByMaster) || !isBase64(newMasterWrapNonce)) {
-            return res.status(400).json({ error: 'Invalid wrapped key format.' });
+        if (!looksLikeAuthSecret(currentPassword) || requestContainsRawAccountKey(req.body)
+            || !isFixedBase64(newVaultKeyWrappedByMaster, KEY_LENGTH_BYTES + 16) || !isFixedBase64(newMasterWrapNonce, 12)) {
+            return res.status(400).json({ error: 'Invalid KDF upgrade proof or root wrap.' });
         }
 
         const user = await prisma.user.findUnique({
             where: { id: userId },
             include: { kdfMaterial: true, keyEnvelope: true },
         });
-        if (!user || !user.kdfMaterial) {
-            return res.status(400).json({ error: 'Account vault profile is missing. Please reset account.' });
+        if (!user?.kdfMaterial) return res.status(409).json({ error: 'Vault cryptographic profile unavailable.' });
+        const { kdfMaterial, keyEnvelope } = user;
+        checkExpectedCryptographicState(kdfMaterial, expectedKeyVersion, expectedRootGeneration, true);
+        const hint = buildKdfUpgradeHint(user);
+        if (!hint || targetArgonProfileVersion !== hint.targetArgonProfileVersion) {
+            return res.status(409).json({ error: 'Approved KDF target changed. Reload the vault profile and try again.' });
         }
 
-        const isCurrentMatch = await verifyAuthVerifier(currentPassword, user.passwordHash);
-        if (!isCurrentMatch) {
+        const profiles = readRootWrapProfiles(kdfMaterial);
+        const recovery = profiles.recoveryWrapProfile ?? getLegacyRecoveryProfile(kdfMaterial);
+        if (!recovery || (!profiles.masterWrapProfile && keyEnvelope && (
+            keyEnvelope.wrappedRootKeyByRecovery !== kdfMaterial.vaultKeyWrappedByRecovery
+            || keyEnvelope.recoveryWrapNonce !== kdfMaterial.recoveryWrapNonce
+        ))) {
+            return res.status(409).json({ error: 'Recovery wrap consistency could not be verified. The profile was left unchanged.' });
+        }
+        const master = nextRootWrapProfile(masterWrapProfile, 'master', profiles.masterWrapProfile, hint.targetWrapProfile,
+            [kdfMaterial.kdfSalt, recovery.salt, profiles.masterWrapProfile?.salt]);
+        if (!master || masterWrapProfile.version !== 1 || newMasterWrapNonce === kdfMaterial.masterWrapNonce) {
+            return res.status(400).json({ error: 'Invalid or unapproved master wrap profile.' });
+        }
+        if (!await guardAuthAttempt(res, 'password', emailThrottleSubject(decryptEmail(user.emailEncrypted)))) return;
+        if (!await verifyAuthVerifier(currentPassword, user.passwordHash)) {
             return res.status(400).json({ error: 'Current auth secret is invalid.' });
         }
-        if (isBcryptHash(user.passwordHash)) {
-            await upgradeUserVerifierHash(userId, 'passwordHash', hashAuthVerifier(currentPassword));
-        }
 
-        const currentProfileVersion = getEnvelopeArgonProfileVersion(user);
-        const parsedRequestedProfileVersion = Number.parseInt(
-            String(targetArgonProfileVersion ?? ''),
-            10
-        );
-        if (!Number.isFinite(parsedRequestedProfileVersion) || parsedRequestedProfileVersion < 1) {
-            return res.status(400).json({ error: 'targetArgonProfileVersion is required.' });
-        }
-        const requestedProfileVersion = toPositiveVersion(parsedRequestedProfileVersion, currentProfileVersion);
-        if (requestedProfileVersion < currentProfileVersion) {
-            return res.status(400).json({ error: 'targetArgonProfileVersion cannot be lower than current profile version.' });
-        }
-
-        const currentWrapProfile = getCurrentWrapArgonProfile(user);
-        const requestedWrapProfile = {
-            memoryKib: clampArgonCalibrationInput(
-                argon2MemoryKib,
-                currentWrapProfile.memoryKib,
-                ARGON_CALIBRATION_MIN_MEMORY_KIB,
-                ARGON_CALIBRATION_MAX_MEMORY_KIB
-            ),
-            iterations: clampArgonCalibrationInput(
-                argon2Iterations,
-                currentWrapProfile.iterations,
-                ARGON_CALIBRATION_MIN_ITERATIONS,
-                ARGON_CALIBRATION_MAX_ITERATIONS
-            ),
-            parallelism: Math.max(1, Math.min(4, toPositiveInt(
-                argon2Parallelism,
-                currentWrapProfile.parallelism
-            ))),
-        };
-
-        if (isWrapProfileWeaker(requestedWrapProfile, currentWrapProfile)) {
-            return res.status(400).json({ error: 'Upgraded Argon profile cannot be weaker than current profile.' });
-        }
-
-        const versionNeedsUpgrade = requestedProfileVersion > currentProfileVersion;
-        const wrapNeedsUpgrade = isWrapProfileWeaker(currentWrapProfile, requestedWrapProfile);
-        if (!versionNeedsUpgrade && !wrapNeedsUpgrade) {
-            return res.json({
-                upgraded: false,
-                message: 'KDF profile is already up to date.',
-                kdfMaterial: buildKdfMaterialResponse(user.kdfMaterial, user.keyEnvelope),
-                kdfProfileStatus: buildKdfProfileStatus(user),
+        const { updatedMaterial, updatedKeyEnvelope } = await prisma.$transaction(async tx => {
+            await lockAccountCryptography(tx, userId);
+            const current = await tx.user.findUnique({
+                where: { id: userId }, include: { kdfMaterial: true, keyEnvelope: true },
             });
-        }
-
-        const updated = await prisma.$transaction(async (tx) => {
-            const nextWrapVersion = (
-                toPositiveVersion(user.keyEnvelope?.wrapVersion, 0)
-                || toPositiveVersion(user.kdfMaterial?.keyVersion, 1)
-            ) + 1;
-
-            const updatedMaterial = await tx.userKdfMaterial.update({
-                where: { userId },
+            const session = await tx.userSession.findFirst({
+                where: { id: req.user.sessionId, userId, revokedAt: null, expiresAt: { gt: new Date() } },
+                select: { id: true },
+            });
+            if (!current?.kdfMaterial || current.passwordHash !== user.passwordHash || !session) {
+                throw new VaultCryptographicConflict();
+            }
+            checkExpectedCryptographicState(current.kdfMaterial, expectedKeyVersion, expectedRootGeneration, true);
+            const writtenMaterial = await tx.userKdfMaterial.update({
+                where: { userId, keyVersion: expectedKeyVersion },
                 data: {
-                    argon2MemoryKib: requestedWrapProfile.memoryKib,
-                    argon2Iterations: requestedWrapProfile.iterations,
-                    argon2Parallelism: requestedWrapProfile.parallelism,
+                    argon2MemoryKib: master.memoryKib,
+                    argon2Iterations: master.iterations,
+                    argon2Parallelism: master.parallelism,
                     vaultKeyWrappedByMaster: newVaultKeyWrappedByMaster,
                     masterWrapNonce: newMasterWrapNonce,
-                    keyVersion: user.kdfMaterial.keyVersion + 1,
+                    masterWrapProfile: JSON.stringify(master),
+                    recoveryWrapProfile: JSON.stringify(recovery),
+                    keyVersion: { increment: 1 },
                 },
             });
 
-            const envelopeData = materialToKeyEnvelopeData(updatedMaterial, {
-                kdfVersion: user.keyEnvelope?.kdfVersion || ROOT_KEY_KDF_VERSION,
-                argonProfileVersion: versionNeedsUpgrade
-                    ? requestedProfileVersion
-                    : currentProfileVersion,
-                wrapVersion: nextWrapVersion,
-                migrationState: ROOT_KEY_MIGRATION_ACTIVE,
-                wrappedRootKeyByUnlock: newVaultKeyWrappedByMaster,
-                unlockWrapNonce: newMasterWrapNonce,
-                wrappedRootKeyByRecovery: user.keyEnvelope?.wrappedRootKeyByRecovery
-                    || user.kdfMaterial.vaultKeyWrappedByRecovery,
-                recoveryWrapNonce: user.keyEnvelope?.recoveryWrapNonce
-                    || user.kdfMaterial.recoveryWrapNonce,
+            const envelopeData = materialToKeyEnvelopeData(writtenMaterial, {
+                argonProfileVersion: targetArgonProfileVersion,
+                wrapVersion: (current.keyEnvelope?.wrapVersion ?? expectedKeyVersion) + 1,
             });
-
-            const updatedKeyEnvelope = await tx.userKeyEnvelope.upsert({
-                where: { userId },
-                create: {
-                    userId,
-                    ...envelopeData,
-                },
-                update: {
-                    ...envelopeData,
-                },
+            await tx.userKeyEnvelope.upsert({
+                where: { userId }, create: { userId, ...envelopeData }, update: envelopeData,
             });
-
+            const persisted = await tx.user.findUniqueOrThrow({
+                where: { id: userId }, select: { kdfMaterial: true, keyEnvelope: true },
+            });
+            const { kdfMaterial: updatedMaterial, keyEnvelope: updatedKeyEnvelope } = persisted;
+            assertKdfUpgradeReadback(current.kdfMaterial, updatedMaterial, updatedKeyEnvelope, {
+                master, recovery, envelopeData,
+                masterCiphertext: newVaultKeyWrappedByMaster, masterNonce: newMasterWrapNonce,
+            });
             return { updatedMaterial, updatedKeyEnvelope };
         });
 
@@ -1829,37 +1655,20 @@ router.post('/kdf/profile/upgrade', auth, async (req, res) => {
             targetType: 'account',
             targetLabel: 'Argon profile upgrade',
             req,
-            metadata: {
-                previousArgonProfileVersion: currentProfileVersion,
-                targetArgonProfileVersion: requestedProfileVersion,
-                versionUpgraded: versionNeedsUpgrade,
-                wrapUpgraded: wrapNeedsUpgrade,
-                argon2MemoryKib: requestedWrapProfile.memoryKib,
-                argon2Iterations: requestedWrapProfile.iterations,
-                argon2Parallelism: requestedWrapProfile.parallelism,
-                keyVersion: updated.updatedMaterial.keyVersion,
-                wrapVersion: updated.updatedKeyEnvelope.wrapVersion,
-            },
+            metadata: { targetArgonProfileVersion, keyVersion: updatedMaterial.keyVersion, rootGeneration: updatedMaterial.rootGeneration },
         });
-
-        const updatedSnapshot = {
-            ...user,
-            kdfMaterial: updated.updatedMaterial,
-            keyEnvelope: updated.updatedKeyEnvelope,
-        };
-        const nextUpgradeHint = buildKdfUpgradeHint(updatedSnapshot);
-
+        const updated = { kdfMaterial: updatedMaterial, keyEnvelope: updatedKeyEnvelope };
         return res.json({
             upgraded: true,
-            message: 'KDF profile upgraded successfully.',
-            kdfMaterial: buildKdfMaterialResponse(updated.updatedMaterial, updated.updatedKeyEnvelope),
-            kdfProfileStatus: buildKdfProfileStatus(updatedSnapshot),
-            ...(nextUpgradeHint
-                ? { kdfUpgrade: nextUpgradeHint }
-                : {}),
+            kdfMaterial: buildKdfMaterialResponse(updatedMaterial, updatedKeyEnvelope),
+            kdfProfileStatus: buildKdfProfileStatus(updated),
         });
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        if (err instanceof VaultCryptographicConflict || err?.code === 'P2034') {
+            return res.status(409).json({ error: 'Vault cryptographic state changed. Reload before trying again.' });
+        }
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -1885,7 +1694,7 @@ router.get('/kdf/profile/status', auth, async (req, res) => {
             kdfMaterial: buildKdfMaterialResponse(user.kdfMaterial, user.keyEnvelope),
         });
     } catch (err) {
-        console.error(err.message);
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -1903,37 +1712,39 @@ router.post('/step-up/challenge', auth, async (req, res) => {
             return res.status(401).json({ error: 'Session expired. Please login again.' });
         }
 
-        const [twoFactor, passkeysCount, challenge] = await Promise.all([
+        const [twoFactor, material] = await Promise.all([
             prisma.userTwoFactor.findUnique({
                 where: { userId },
-                select: {
-                    isEnabled: true,
-                    secretEncrypted: true,
-                },
+                select: { isEnabled: true },
             }),
-            prisma.userPasskey.count({ where: { userId } }),
-            createStepUpChallenge(userId, sessionId, action),
+            prisma.userKdfMaterial.findUnique({
+                where: { userId },
+                select: { kdfSalt: true, kdfAlgorithm: true },
+            }),
         ]);
-
-        const methods = [];
-        if (twoFactor?.isEnabled && twoFactor?.secretEncrypted) {
-            methods.push('totp', 'recovery_code');
+        if (TWO_FACTOR_MANAGEMENT_ACTIONS.has(action) && !twoFactor?.isEnabled) {
+            return res.status(409).json({ error: '2FA is already disabled.' });
         }
-        if (passkeysCount > 0) {
-            methods.push('passkey');
-        }
-        if (methods.length === 0) {
-            return res.status(400).json({ error: 'No step-up method configured.' });
+        if (!twoFactor?.isEnabled && (!material?.kdfSalt || !isBase64(material.kdfSalt))) {
+            return res.status(409).json({ error: 'Account sign-in profile is unavailable.' });
         }
 
+        const challenge = await createStepUpChallenge(userId, sessionId, action);
         return res.json({
             challengeId: challenge.id,
             action,
             expiresAt: challenge.expiresAt,
-            methods,
+            methods: twoFactor?.isEnabled ? ['totp', 'recovery_code'] : ['password'],
+            ...(!twoFactor?.isEnabled && {
+                passwordProfile: {
+                    authSalt: material.kdfSalt,
+                    kdfAlgorithm: material.kdfAlgorithm,
+                    ...AUTH_ARGON2_PROFILE,
+                },
+            }),
         });
     } catch (err) {
-        console.error(err.message);
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -1949,7 +1760,8 @@ router.post('/step-up/verify', auth, async (req, res) => {
         const challenge = await prisma.stepUpChallenge.findUnique({
             where: { id: challengeId },
         });
-        if (!challenge || challenge.userId !== userId || challenge.sessionId !== sessionId) {
+        if (!challenge || challenge.userId !== userId || challenge.sessionId !== sessionId
+            || !normalizeStepUpAction(challenge.action)) {
             return res.status(400).json({ error: 'Invalid step-up challenge.' });
         }
         if (challenge.consumedAt) {
@@ -1962,252 +1774,89 @@ router.post('/step-up/verify', auth, async (req, res) => {
         const record = await prisma.userTwoFactor.findUnique({
             where: { userId },
         });
-        if (!record?.isEnabled || !record?.secretEncrypted) {
-            return res.status(400).json({ error: 'TOTP step-up is not configured for this account.' });
+        const manageTwoFactor = TWO_FACTOR_MANAGEMENT_ACTIONS.has(challenge.action);
+        if (manageTwoFactor && !record?.isEnabled) {
+            return res.status(409).json({ error: '2FA is already disabled.' });
         }
-
-        const verification = verifyTwoFactorInput(record, {
-            code: req.body?.code,
-            recoveryCode: req.body?.recoveryCode,
-        });
-        if (!verification.valid) {
-            return res.status(400).json({ error: verification.error || 'Invalid step-up verification code.' });
-        }
-
-        await prisma.$transaction(async (tx) => {
-            await tx.stepUpChallenge.update({
-                where: { id: challenge.id },
-                data: { consumedAt: new Date() },
+        let verification;
+        let passwordHash;
+        if (record?.isEnabled) {
+            if (!await guardAuthAttempt(res, 'otp-account', userId)) return;
+            verification = await verifyTwoFactorInput(record, {
+                code: req.body?.code,
+                recoveryCode: req.body?.recoveryCode,
             });
-            if (verification.method === 'recovery_code' && verification.nextRecoveryHashes) {
-                await tx.userTwoFactor.update({
-                    where: { userId },
-                    data: {
-                        recoveryCodesHashJson: JSON.stringify(verification.nextRecoveryHashes),
-                    },
-                });
+            if (!verification.valid) {
+                return res.status(400).json({ code: verification.code, error: verification.error || 'Invalid step-up verification code.' });
             }
-            await tx.userSession.update({
-                where: { id: sessionId },
-                data: {
-                    stepUpAt: new Date(),
-                    stepUpMethod: verification.method || 'totp',
-                },
+        } else {
+            const user = await prisma.user.findUnique({
+                where: { id: userId },
+                select: { passwordHash: true, emailEncrypted: true },
             });
-        });
-
-        return res.json({
-            verified: true,
-            method: verification.method,
-            action: challenge.action,
-        });
-    } catch (err) {
-        console.error(err.message);
-        return res.status(500).json({ error: 'Server error' });
-    }
-});
-
-router.post('/passkeys/login/options', async (req, res) => {
-    try {
-        const { email } = req.body || {};
-        if (typeof email !== 'string') {
-            return res.status(400).json({ error: 'Email is required.' });
-        }
-
-        const normalizedEmail = normalizeEmail(email);
-        if (!normalizedEmail) {
-            return res.status(400).json({ error: 'Email is required.' });
-        }
-
-        const user = await findUserByNormalizedEmail(normalizedEmail, {
-            passkeys: true,
-            kdfMaterial: true,
-            keyEnvelope: true,
-        });
-
-        if (!user || !Array.isArray(user.passkeys) || user.passkeys.length === 0) {
-            return res.status(400).json({ error: 'No passkey is configured for this account.' });
-        }
-
-        const deletionState = await getAccountDeletionState(prisma, user.id);
-        if (deletionState.due) {
-            await prisma.user.delete({ where: { id: user.id } }).catch(() => null);
-            return res.status(403).json({ error: 'Account permanently deleted after waiting window.' });
-        }
-        if (deletionState.pending) {
-            return res.status(403).json({ error: 'Account deletion is scheduled. Access is locked during grace window.' });
-        }
-
-        const rpId = getPasskeyRpId(req);
-        const challenge = await createPasskeyChallenge({
-            userId: user.id,
-            purpose: 'login_assertion',
-            rpId,
-        });
-
-        return res.json({
-            challengeId: challenge.challengeId,
-            expiresAt: challenge.expiresAt,
-            publicKey: {
-                challenge: challenge.challenge,
-                rpId,
-                timeout: 60000,
-                userVerification: 'preferred',
-                allowCredentials: buildAllowCredentials(user.passkeys),
-            },
-            kdfAlgorithm: user?.kdfMaterial?.kdfAlgorithm || LEGACY_KDF_ALGORITHM,
-        });
-    } catch (err) {
-        console.error(err.message);
-        return res.status(500).json({ error: 'Server error' });
-    }
-});
-
-router.post('/passkeys/login/verify', async (req, res) => {
-    try {
-        const {
-            challengeId,
-            credentialId,
-            rawId,
-            authenticatorData,
-            clientDataJSON,
-            signature,
-        } = req.body || {};
-
-        if (
-            typeof challengeId !== 'string'
-            || typeof authenticatorData !== 'string'
-            || typeof clientDataJSON !== 'string'
-            || typeof signature !== 'string'
-        ) {
-            return res.status(400).json({ error: 'Missing required passkey assertion fields.' });
-        }
-        if (!attachValidatedDeviceKeyRegistration(req, res)) {
-            return;
-        }
-
-        const challenge = await prisma.passkeyChallenge.findUnique({
-            where: { id: challengeId.trim() },
-            include: {
-                user: {
-                    include: {
-                        passkeys: true,
-                        kdfMaterial: true,
-                        keyEnvelope: true,
-                    },
-                },
-            },
-        });
-
-        if (!challenge || challenge.purpose !== 'login_assertion') {
-            return res.status(400).json({ error: 'Invalid passkey challenge.' });
-        }
-        if (challenge.consumedAt) {
-            return res.status(400).json({ error: 'Passkey challenge already used.' });
-        }
-        if (challenge.expiresAt.getTime() < Date.now()) {
-            return res.status(400).json({ error: 'Passkey challenge expired.' });
-        }
-
-        const user = challenge.user;
-        if (!user?.kdfMaterial) {
-            return res.status(400).json({ error: 'Account vault profile is missing. Please reset account.' });
-        }
-
-        const deletionState = await getAccountDeletionState(prisma, user.id);
-        if (deletionState.due) {
-            await prisma.user.delete({ where: { id: user.id } }).catch(() => null);
-            return res.status(403).json({ error: 'Account permanently deleted after waiting window.' });
-        }
-        if (deletionState.pending) {
-            return res.status(403).json({ error: 'Account deletion is scheduled. Access is locked during grace window.' });
-        }
-
-        const normalizedCredentialId = normalizeCredentialId(rawId || credentialId);
-        if (!normalizedCredentialId) {
-            return res.status(400).json({ error: 'Invalid credential id.' });
-        }
-
-        const passkey = (user.passkeys || []).find((entry) => entry.credentialId === normalizedCredentialId);
-        if (!passkey) {
-            return res.status(400).json({ error: 'Passkey not recognized for this account.' });
-        }
-
-        const { bytes: clientDataJsonBytes, json: clientData } = decodeClientDataJson(clientDataJSON);
-        if (clientData.type !== 'webauthn.get') {
-            return res.status(400).json({ error: 'Invalid passkey assertion type.' });
-        }
-
-        if (hashChallenge(clientData.challenge) !== challenge.challengeHash) {
-            return res.status(400).json({ error: 'Passkey challenge mismatch.' });
-        }
-
-        const allowedOrigins = getPasskeyAllowedOrigins(req);
-        if (allowedOrigins.length > 0) {
-            const normalizedOrigin = String(clientData.origin || '').trim().toLowerCase();
-            if (!allowedOrigins.includes(normalizedOrigin)) {
-                return res.status(400).json({ error: 'Passkey origin mismatch.' });
+            if (!user || !await guardAuthAttempt(res, 'password', emailThrottleSubject(decryptEmail(user.emailEncrypted)))) return;
+            if (!looksLikeAuthSecret(req.body?.authSecret) || !await verifyAuthVerifier(req.body.authSecret, user.passwordHash)) {
+                return res.status(400).json({ error: 'Master passphrase or Account Secret Key is invalid.' });
             }
+            passwordHash = user.passwordHash;
         }
 
-        const parsedAuthData = parseAuthenticatorData(authenticatorData);
-        if (!verifyRpIdHash(parsedAuthData.rpIdHash, challenge.rpId)) {
-            return res.status(400).json({ error: 'Passkey RP mismatch.' });
+        const method = verification?.method || 'password';
+        if (manageTwoFactor) {
+            const result = await applyTwoFactorManagement(req, record, verification, {
+                disable: challenge.action === 'two_factor_disable', challengeId: challenge.id,
+            });
+            return res.json({ ...result, verified: true, method, action: challenge.action });
         }
-        if (!parsedAuthData.userPresent) {
-            return res.status(400).json({ error: 'Passkey user presence check failed.' });
-        }
-
-        const signatureBytes = fromBase64Url(signature);
-        const signatureValid = verifyPasskeyAssertionSignature({
-            credentialPublicKeyBase64: passkey.credentialPublicKey,
-            authenticatorData: parsedAuthData.data,
-            clientDataJsonBytes,
-            signature: signatureBytes,
-        });
-        if (!signatureValid) {
-            return res.status(400).json({ error: 'Passkey signature validation failed.' });
-        }
-
-        const nextCounter = parsedAuthData.counter;
-        const currentCounter = Number(passkey.counter) || 0;
-        if (nextCounter !== 0 && currentCounter !== 0 && nextCounter <= currentCounter) {
-            return res.status(400).json({ error: 'Passkey counter check failed.' });
-        }
-
         await prisma.$transaction(async (tx) => {
-            await tx.passkeyChallenge.update({
-                where: { id: challenge.id },
-                data: { consumedAt: new Date() },
-            });
-            await tx.userPasskey.update({
-                where: { id: passkey.id },
-                data: {
-                    counter: nextCounter > currentCounter ? nextCounter : currentCounter,
-                    lastUsedAt: new Date(),
-                },
-            });
+            await consumeAuthChallenge(tx.stepUpChallenge, challenge.id);
+            if (verification) {
+                await consumeTwoFactorInput(tx, record, verification);
+            } else {
+                const [currentUser, currentTwoFactor] = await Promise.all([
+                    tx.user.findUnique({ where: { id: userId }, select: { passwordHash: true } }),
+                    tx.userTwoFactor.findUnique({ where: { userId }, select: { isEnabled: true } }),
+                ]);
+                if (currentUser?.passwordHash !== passwordHash || currentTwoFactor?.isEnabled) {
+                    throw new AuthStateChangedError();
+                }
+            }
+            if (!await storeStepUpGrant(tx, userId, sessionId, challenge.action, method)) {
+                throw new AuthStateChangedError();
+            }
         });
 
-        const normalizedEmail = decryptEmail(user.emailEncrypted) || '';
-        const loginResponse = await completeLoginAndBuildResponse(user, normalizedEmail, req, res, {
-            action: 'login_passkey_success',
-            markStepUp: true,
-            stepUpMethod: 'passkey',
-            metadata: {
-                passkeyId: passkey.id,
-            },
-        });
-
-        return res.json({
-            ...loginResponse,
-            passkeyVerified: true,
-        });
+        return res.json({ verified: true, method, action: challenge.action });
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        if (err instanceof AuthStateChangedError) {
+            return res.status(400).json({ error: 'Challenge or verification code expired or already used.' });
+        }
+        console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
 });
+
+// Previously stored keys were enrolled without verified attestation and cannot
+// authenticate a session. Keep metadata and removal available for account owners.
+function passkeyVerificationUnavailable(_req, res) {
+    return res.status(503).json({
+        code: 'PASSKEY_VERIFICATION_UNAVAILABLE',
+        error: 'Passkey sign-in and enrollment are unavailable. Use your master passphrase and configured MFA.',
+    });
+}
+
+router.get('/passkeys/status', (_req, res) => res.json({ available: false }));
+router.post([
+    '/passkeys/login/options',
+    '/passkeys/login/verify',
+], passkeyVerificationUnavailable);
+router.post([
+    '/passkeys/register/options',
+    '/passkeys/register/verify',
+    '/passkeys/assertion/options',
+    '/passkeys/assertion/verify',
+], auth, passkeyVerificationUnavailable);
 
 router.get('/passkeys', auth, async (req, res) => {
     try {
@@ -2243,362 +1892,12 @@ router.get('/passkeys', auth, async (req, res) => {
             })),
         });
     } catch (err) {
-        console.error(err.message);
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
 
-router.post('/passkeys/register/options', auth, async (req, res) => {
-    try {
-        const userId = req.user.user.id;
-        const nickname = typeof req.body?.nickname === 'string' && req.body.nickname.trim()
-            ? req.body.nickname.trim()
-            : 'ZeroKey Passkey';
-        const rpId = getPasskeyRpId(req);
-        const userPasskeys = await prisma.userPasskey.findMany({
-            where: { userId },
-            orderBy: { createdAt: 'desc' },
-        });
-
-        const challenge = await createPasskeyChallenge({
-            userId,
-            purpose: 'register',
-            rpId,
-        });
-
-        return res.json({
-            challengeId: challenge.challengeId,
-            expiresAt: challenge.expiresAt,
-            publicKey: {
-                challenge: challenge.challenge,
-                rp: {
-                    id: rpId,
-                    name: PASSKEY_RP_NAME,
-                },
-                user: {
-                    id: toBase64Url(Buffer.from(String(userId), 'utf8')),
-                    name: `${nickname.toLowerCase().replace(/\s+/g, '-')}.passkey@zerokey.local`,
-                    displayName: nickname,
-                },
-                pubKeyCredParams: [
-                    { type: 'public-key', alg: -7 },
-                    { type: 'public-key', alg: -257 },
-                ],
-                timeout: 60000,
-                attestation: 'none',
-                authenticatorSelection: {
-                    residentKey: 'preferred',
-                    userVerification: 'preferred',
-                },
-                excludeCredentials: buildAllowCredentials(userPasskeys),
-            },
-        });
-    } catch (err) {
-        console.error(err.message);
-        return res.status(500).json({ error: 'Server error' });
-    }
-});
-
-router.post('/passkeys/register/verify', auth, async (req, res) => {
-    try {
-        const userId = req.user.user.id;
-        const {
-            challengeId,
-            credentialId,
-            rawId,
-            clientDataJSON,
-            authenticatorData,
-            publicKey,
-            transports,
-            nickname,
-        } = req.body || {};
-
-        if (
-            typeof challengeId !== 'string'
-            || typeof clientDataJSON !== 'string'
-            || typeof authenticatorData !== 'string'
-            || typeof publicKey !== 'string'
-        ) {
-            return res.status(400).json({ error: 'Missing required passkey registration fields.' });
-        }
-
-        const challenge = await prisma.passkeyChallenge.findUnique({
-            where: { id: challengeId.trim() },
-        });
-        if (!challenge || challenge.userId !== userId || challenge.purpose !== 'register') {
-            return res.status(400).json({ error: 'Invalid passkey registration challenge.' });
-        }
-        if (challenge.consumedAt) {
-            return res.status(400).json({ error: 'Passkey challenge already used.' });
-        }
-        if (challenge.expiresAt.getTime() < Date.now()) {
-            return res.status(400).json({ error: 'Passkey challenge expired.' });
-        }
-
-        const { json: clientData } = decodeClientDataJson(clientDataJSON);
-        if (clientData.type !== 'webauthn.create') {
-            return res.status(400).json({ error: 'Invalid passkey registration type.' });
-        }
-        if (hashChallenge(clientData.challenge) !== challenge.challengeHash) {
-            return res.status(400).json({ error: 'Passkey challenge mismatch.' });
-        }
-
-        const allowedOrigins = getPasskeyAllowedOrigins(req);
-        if (allowedOrigins.length > 0) {
-            const normalizedOrigin = String(clientData.origin || '').trim().toLowerCase();
-            if (!allowedOrigins.includes(normalizedOrigin)) {
-                return res.status(400).json({ error: 'Passkey origin mismatch.' });
-            }
-        }
-
-        const parsedAuthData = parseAuthenticatorData(authenticatorData);
-        if (!verifyRpIdHash(parsedAuthData.rpIdHash, challenge.rpId)) {
-            return res.status(400).json({ error: 'Passkey RP mismatch.' });
-        }
-        if (!parsedAuthData.userPresent) {
-            return res.status(400).json({ error: 'Passkey user presence check failed.' });
-        }
-
-        const normalizedCredentialId = normalizeCredentialId(rawId || credentialId);
-        if (!normalizedCredentialId) {
-            return res.status(400).json({ error: 'Invalid credential id.' });
-        }
-
-        const publicKeyBytes = fromBase64Url(publicKey);
-        if (!publicKeyBytes || publicKeyBytes.length === 0) {
-            return res.status(400).json({ error: 'Invalid passkey public key.' });
-        }
-
-        const saved = await prisma.$transaction(async (tx) => {
-            await tx.passkeyChallenge.update({
-                where: { id: challenge.id },
-                data: { consumedAt: new Date() },
-            });
-
-            const existing = await tx.userPasskey.findUnique({
-                where: { credentialId: normalizedCredentialId },
-            });
-
-            if (existing) {
-                if (existing.userId !== userId) {
-                    throw new Error('Passkey is already linked to another account.');
-                }
-                return tx.userPasskey.update({
-                    where: { id: existing.id },
-                    data: {
-                        credentialPublicKey: publicKeyBytes.toString('base64'),
-                        counter: parsedAuthData.counter,
-                        transportsJson: JSON.stringify(Array.isArray(transports) ? transports : []),
-                        nickname: typeof nickname === 'string' && nickname.trim() ? nickname.trim() : existing.nickname,
-                    },
-                });
-            }
-
-            return tx.userPasskey.create({
-                data: {
-                    userId,
-                    credentialId: normalizedCredentialId,
-                    credentialPublicKey: publicKeyBytes.toString('base64'),
-                    counter: parsedAuthData.counter,
-                    transportsJson: JSON.stringify(Array.isArray(transports) ? transports : []),
-                    nickname: typeof nickname === 'string' && nickname.trim() ? nickname.trim() : null,
-                },
-            });
-        });
-
-        await logActivityEvent({
-            userId,
-            category: 'security',
-            action: 'passkey_registered',
-            status: 'success',
-            targetType: 'passkey',
-            targetId: saved.id,
-            targetLabel: saved.nickname || 'Passkey',
-            req,
-        });
-
-        return res.json({
-            passkey: {
-                id: saved.id,
-                credentialId: saved.credentialId,
-                nickname: saved.nickname || 'Passkey',
-                createdAt: saved.createdAt,
-                lastUsedAt: saved.lastUsedAt,
-            },
-        });
-    } catch (err) {
-        const message = String(err?.message || '');
-        if (message.includes('already linked to another account')) {
-            return res.status(400).json({ error: message });
-        }
-        console.error(err.message);
-        return res.status(500).json({ error: 'Server error' });
-    }
-});
-
-router.post('/passkeys/assertion/options', auth, async (req, res) => {
-    try {
-        const userId = req.user.user.id;
-        const rpId = getPasskeyRpId(req);
-        const userPasskeys = await prisma.userPasskey.findMany({
-            where: { userId },
-            orderBy: { createdAt: 'desc' },
-        });
-
-        if (userPasskeys.length === 0) {
-            return res.status(400).json({ error: 'No passkeys are configured for this account.' });
-        }
-
-        const challenge = await createPasskeyChallenge({
-            userId,
-            purpose: 'assertion_verify',
-            rpId,
-        });
-
-        return res.json({
-            challengeId: challenge.challengeId,
-            expiresAt: challenge.expiresAt,
-            publicKey: {
-                challenge: challenge.challenge,
-                rpId,
-                timeout: 60000,
-                userVerification: 'preferred',
-                allowCredentials: buildAllowCredentials(userPasskeys),
-            },
-        });
-    } catch (err) {
-        console.error(err.message);
-        return res.status(500).json({ error: 'Server error' });
-    }
-});
-
-router.post('/passkeys/assertion/verify', auth, async (req, res) => {
-    try {
-        const userId = req.user.user.id;
-        const {
-            challengeId,
-            credentialId,
-            rawId,
-            authenticatorData,
-            clientDataJSON,
-            signature,
-        } = req.body || {};
-
-        if (
-            typeof challengeId !== 'string'
-            || typeof authenticatorData !== 'string'
-            || typeof clientDataJSON !== 'string'
-            || typeof signature !== 'string'
-        ) {
-            return res.status(400).json({ error: 'Missing required passkey assertion fields.' });
-        }
-
-        const challenge = await prisma.passkeyChallenge.findUnique({
-            where: { id: challengeId.trim() },
-        });
-        if (!challenge || challenge.userId !== userId || challenge.purpose !== 'assertion_verify') {
-            return res.status(400).json({ error: 'Invalid passkey challenge.' });
-        }
-        if (challenge.consumedAt) {
-            return res.status(400).json({ error: 'Passkey challenge already used.' });
-        }
-        if (challenge.expiresAt.getTime() < Date.now()) {
-            return res.status(400).json({ error: 'Passkey challenge expired.' });
-        }
-
-        const normalizedCredentialId = normalizeCredentialId(rawId || credentialId);
-        if (!normalizedCredentialId) {
-            return res.status(400).json({ error: 'Invalid credential id.' });
-        }
-
-        const passkey = await prisma.userPasskey.findFirst({
-            where: {
-                userId,
-                credentialId: normalizedCredentialId,
-            },
-        });
-        if (!passkey) {
-            return res.status(400).json({ error: 'Passkey not recognized for this account.' });
-        }
-
-        const { bytes: clientDataJsonBytes, json: clientData } = decodeClientDataJson(clientDataJSON);
-        if (clientData.type !== 'webauthn.get') {
-            return res.status(400).json({ error: 'Invalid passkey assertion type.' });
-        }
-        if (hashChallenge(clientData.challenge) !== challenge.challengeHash) {
-            return res.status(400).json({ error: 'Passkey challenge mismatch.' });
-        }
-
-        const allowedOrigins = getPasskeyAllowedOrigins(req);
-        if (allowedOrigins.length > 0) {
-            const normalizedOrigin = String(clientData.origin || '').trim().toLowerCase();
-            if (!allowedOrigins.includes(normalizedOrigin)) {
-                return res.status(400).json({ error: 'Passkey origin mismatch.' });
-            }
-        }
-
-        const parsedAuthData = parseAuthenticatorData(authenticatorData);
-        if (!verifyRpIdHash(parsedAuthData.rpIdHash, challenge.rpId)) {
-            return res.status(400).json({ error: 'Passkey RP mismatch.' });
-        }
-        if (!parsedAuthData.userPresent) {
-            return res.status(400).json({ error: 'Passkey user presence check failed.' });
-        }
-
-        const signatureBytes = fromBase64Url(signature);
-        const signatureValid = verifyPasskeyAssertionSignature({
-            credentialPublicKeyBase64: passkey.credentialPublicKey,
-            authenticatorData: parsedAuthData.data,
-            clientDataJsonBytes,
-            signature: signatureBytes,
-        });
-        if (!signatureValid) {
-            return res.status(400).json({ error: 'Passkey signature validation failed.' });
-        }
-
-        const nextCounter = parsedAuthData.counter;
-        const currentCounter = Number(passkey.counter) || 0;
-        if (nextCounter !== 0 && currentCounter !== 0 && nextCounter <= currentCounter) {
-            return res.status(400).json({ error: 'Passkey counter check failed.' });
-        }
-
-        await prisma.$transaction(async (tx) => {
-            await tx.passkeyChallenge.update({
-                where: { id: challenge.id },
-                data: { consumedAt: new Date() },
-            });
-            await tx.userPasskey.update({
-                where: { id: passkey.id },
-                data: {
-                    counter: nextCounter > currentCounter ? nextCounter : currentCounter,
-                    lastUsedAt: new Date(),
-                },
-            });
-        });
-
-        await logActivityEvent({
-            userId,
-            category: 'security',
-            action: 'passkey_verified',
-            status: 'success',
-            targetType: 'passkey',
-            targetId: passkey.id,
-            targetLabel: passkey.nickname || 'Passkey',
-            req,
-        });
-        await markSessionStepUp(String(req.user?.sessionId || ''), 'passkey');
-
-        return res.json({
-            verified: true,
-            passkeyId: passkey.id,
-        });
-    } catch (err) {
-        console.error(err.message);
-        return res.status(500).json({ error: 'Server error' });
-    }
-});
-
-router.delete('/passkeys/:passkeyId', auth, async (req, res) => {
+router.delete('/passkeys/:passkeyId', auth, requireStepUp('remove_passkey'), async (req, res) => {
     try {
         const userId = req.user.user.id;
         const passkeyId = typeof req.params?.passkeyId === 'string' ? req.params.passkeyId.trim() : '';
@@ -2616,7 +1915,7 @@ router.delete('/passkeys/:passkeyId', auth, async (req, res) => {
             return res.status(404).json({ error: 'Passkey not found.' });
         }
 
-        await prisma.userPasskey.delete({ where: { id: passkeyId } });
+        await prisma.userPasskey.deleteMany({ where: { id: passkeyId, userId } });
         await logActivityEvent({
             userId,
             category: 'security',
@@ -2630,7 +1929,7 @@ router.delete('/passkeys/:passkeyId', auth, async (req, res) => {
 
         return res.json({ message: 'Passkey removed.' });
     } catch (err) {
-        console.error(err.message);
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -2653,8 +1952,8 @@ router.post('/register', async (req, res) => {
         }
 
         const normalizedEmail = normalizeEmail(email);
-        if (normalizedEmail.length === 0 || password.length === 0) {
-            return res.status(400).json({ error: 'Email and auth secret cannot be empty.' });
+        if (!isValidEmailAddress(normalizedEmail) || !normalizedEmail.split('@')[1].includes('.') || !password) {
+            return res.status(400).json({ error: 'A valid email address and auth secret are required.' });
         }
 
         if (!looksLikeAuthSecret(password)) {
@@ -2672,16 +1971,35 @@ router.post('/register', async (req, res) => {
         if (authSalt !== kdfMaterial.kdfSalt) {
             return res.status(400).json({ error: 'authSalt must match kdfMaterial.kdfSalt' });
         }
+        const hasIndependentProfiles = kdfMaterial.masterWrapProfile !== undefined || kdfMaterial.recoveryWrapProfile !== undefined;
+        const profiles = {};
+        if (hasIndependentProfiles) {
+            const master = parseRootWrapProfile(kdfMaterial.masterWrapProfile, 'master');
+            const recovery = parseRootWrapProfile(kdfMaterial.recoveryWrapProfile, 'recovery');
+            if (!master || !recovery || master.generation !== 1 || recovery.generation !== 1
+                || master.memoryKib < ARGON_CALIBRATION_MIN_MEMORY_KIB || master.iterations < ARGON_CALIBRATION_MIN_ITERATIONS
+                || recovery.memoryKib < ARGON_CALIBRATION_MIN_MEMORY_KIB || recovery.iterations < ARGON_CALIBRATION_MIN_ITERATIONS
+                || kdfMaterial.rootGeneration !== 1 || kdfMaterial.keyVersion !== 1
+                || kdfMaterial.kdfAlgorithm !== DUAL_SECRET_KDF_ALGORITHM
+                || !sameArgonProfile(master, historicalArgonProfile(kdfMaterial))
+                || new Set([master.salt, recovery.salt, authSalt]).size !== 3 || !isFixedBase64(authSalt, 16)
+                || !isFixedBase64(kdfMaterial.vaultKeyWrappedByMaster, 48)
+                || !isFixedBase64(kdfMaterial.vaultKeyWrappedByRecovery, 48)
+                || !isFixedBase64(kdfMaterial.masterWrapNonce, 12) || !isFixedBase64(kdfMaterial.recoveryWrapNonce, 12)) {
+                return res.status(400).json({ error: 'Invalid independent vault root wrap profiles.' });
+            }
+            profiles.masterWrapProfile = JSON.stringify(master);
+            profiles.recoveryWrapProfile = JSON.stringify(recovery);
+        }
 
         const effectiveRecoverySecret = recoverySecret.trim();
         if (!looksLikeRecoverySecret(effectiveRecoverySecret)) {
             return res.status(400).json({ error: 'Invalid recovery secret format.' });
         }
 
-        const emailLookupHash = hashEmailLookup(normalizedEmail);
         const existingUser = await findUserByNormalizedEmail(normalizedEmail);
         if (existingUser) {
-            return res.status(400).json({ error: 'User already exists' });
+            throw new AccountIdentityConflict();
         }
 
         const [passwordHash, recoveryHash] = await Promise.all([
@@ -2689,49 +2007,37 @@ router.post('/register', async (req, res) => {
             Promise.resolve(hashRecoveryVerifier(effectiveRecoverySecret)),
         ]);
 
-        const createdUser = await prisma.$transaction(async (tx) => {
-            const userId = crypto.randomUUID();
-            const user = await tx.user.create({
-                data: {
-                    id: userId,
-                    emailLookupHash,
-                    emailEncrypted: encryptEmail(normalizedEmail),
-                    passwordHash,
-                    recoveryHash,
-                },
-            });
-
-            await tx.userKdfMaterial.create({
-                data: {
-                    userId: user.id,
-                    kdfAlgorithm: kdfMaterial.kdfAlgorithm,
-                    kdfSalt: kdfMaterial.kdfSalt,
-                    argon2MemoryKib: kdfMaterial.argon2MemoryKib,
-                    argon2Iterations: kdfMaterial.argon2Iterations,
-                    argon2Parallelism: kdfMaterial.argon2Parallelism,
-                    vaultKeyWrappedByMaster: kdfMaterial.vaultKeyWrappedByMaster,
-                    masterWrapNonce: kdfMaterial.masterWrapNonce,
-                    vaultKeyWrappedByRecovery: kdfMaterial.vaultKeyWrappedByRecovery,
-                    recoveryWrapNonce: kdfMaterial.recoveryWrapNonce,
-                    keyVersion: kdfMaterial.keyVersion,
-                },
-            });
-
-            const keyEnvelopeData = materialToKeyEnvelopeData(kdfMaterial, {
-                argonProfileVersion: ROOT_KEY_TARGET_ARGON_PROFILE_VERSION,
-                wrapVersion: kdfMaterial.keyVersion,
-                migrationState: ROOT_KEY_MIGRATION_ACTIVE,
-            });
-            if (keyEnvelopeData) {
-                await tx.userKeyEnvelope.create({
-                    data: {
-                        userId: user.id,
-                        ...keyEnvelopeData,
+        const keyEnvelopeData = materialToKeyEnvelopeData({ ...kdfMaterial, ...profiles }, {
+            argonProfileVersion: ROOT_KEY_TARGET_ARGON_PROFILE_VERSION,
+            wrapVersion: kdfMaterial.keyVersion,
+            migrationState: ROOT_KEY_MIGRATION_ACTIVE,
+        });
+        const createdUser = await createAccount(prisma, {
+            email: normalizedEmail,
+            postgresql: usesPostgresql(),
+            select: { id: true, kdfMaterial: true, keyEnvelope: true },
+            verifyCreated: hasIndependentProfiles ? ({ kdfMaterial: saved, keyEnvelope }) =>
+                requirePersistedVaultProfile(saved, keyEnvelope, { ...kdfMaterial, ...profiles }, keyEnvelopeData) : undefined,
+            data: {
+                passwordHash,
+                recoveryHash,
+                kdfMaterial: {
+                    create: {
+                        kdfAlgorithm: kdfMaterial.kdfAlgorithm,
+                        kdfSalt: kdfMaterial.kdfSalt,
+                        argon2MemoryKib: kdfMaterial.argon2MemoryKib,
+                        argon2Iterations: kdfMaterial.argon2Iterations,
+                        argon2Parallelism: kdfMaterial.argon2Parallelism,
+                        vaultKeyWrappedByMaster: kdfMaterial.vaultKeyWrappedByMaster,
+                        masterWrapNonce: kdfMaterial.masterWrapNonce,
+                        vaultKeyWrappedByRecovery: kdfMaterial.vaultKeyWrappedByRecovery,
+                        recoveryWrapNonce: kdfMaterial.recoveryWrapNonce,
+                        keyVersion: kdfMaterial.keyVersion,
+                        ...profiles,
                     },
-                });
-            }
-
-            return user;
+                },
+                ...(keyEnvelopeData && { keyEnvelope: { create: keyEnvelopeData } }),
+            },
         });
         await logActivityEvent({
             userId: createdUser.id,
@@ -2747,9 +2053,14 @@ router.post('/register', async (req, res) => {
         return res.status(201).json({
             message: 'User created successfully',
             userId: createdUser.id,
+            ...(hasIndependentProfiles && { kdfMaterial: buildKdfMaterialResponse(createdUser.kdfMaterial, createdUser.keyEnvelope) }),
         });
     } catch (err) {
-        console.error(err.message);
+        if (err instanceof AccountIdentityConflict) {
+            return res.status(400).json({ error: 'Account registration is unavailable for this address.' });
+        }
+        if (respondToSecretHashBusy(res, err)) return;
+        console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -2761,35 +2072,26 @@ router.post('/login', async (req, res) => {
         if (requestContainsRawAccountKey(req.body)) {
             return res.status(400).json({ error: 'Raw account key must never be sent to the server.' });
         }
-        const loginAttemptKey = buildLoginAttemptKey(req, email);
-        const loginRateState = loginAttemptLimiter.check(loginAttemptKey);
-        if (loginRateState.blocked) {
-            return sendRateLimited(res, loginRateState.retryAfterMs);
-        }
+        if (!await guardAuthAttempt(res, 'password', emailThrottleSubject(email))) return;
 
         if (typeof email !== 'string' || typeof password !== 'string') {
-            loginAttemptLimiter.fail(loginAttemptKey);
             return res.status(400).json({ error: 'Email and password are required.' });
         }
         if (
             Object.prototype.hasOwnProperty.call(req.body || {}, 'legacyPassword')
             || Object.prototype.hasOwnProperty.call(req.body || {}, 'rawPassword')
         ) {
-            loginAttemptLimiter.fail(loginAttemptKey);
             return res.status(400).json({ error: 'Legacy login fields are no longer supported.' });
         }
         if (!looksLikeAuthSecret(password)) {
-            loginAttemptLimiter.fail(loginAttemptKey);
             return res.status(400).json({ error: 'Invalid auth secret format.' });
         }
         if (!attachValidatedDeviceKeyRegistration(req, res)) {
-            loginAttemptLimiter.fail(loginAttemptKey);
             return;
         }
 
         const normalizedEmail = normalizeEmail(email);
         if (!normalizedEmail) {
-            loginAttemptLimiter.fail(loginAttemptKey);
             return res.status(400).json({ error: 'Invalid credentials' });
         }
         const user = await findUserByNormalizedEmail(normalizedEmail, {
@@ -2799,29 +2101,23 @@ router.post('/login', async (req, res) => {
         });
 
         if (!user) {
-            loginAttemptLimiter.fail(loginAttemptKey);
             return res.status(400).json({ error: 'Invalid credentials' });
         }
 
         const deletionState = await getAccountDeletionState(prisma, user.id);
         if (deletionState.due) {
-            await prisma.user.delete({ where: { id: user.id } }).catch(() => null);
-            loginAttemptLimiter.success(loginAttemptKey);
-            return res.status(403).json({ error: 'Account permanently deleted after waiting window.' });
+            return res.status(403).json({ error: 'Account deletion waiting window has elapsed. Access is locked pending deletion processing.' });
         }
         if (deletionState.pending) {
-            loginAttemptLimiter.success(loginAttemptKey);
             return res.status(403).json({ error: 'Account deletion is scheduled. Access is locked during grace window.' });
         }
         if (!user.kdfMaterial) {
-            loginAttemptLimiter.success(loginAttemptKey);
             return res.status(400).json({ error: 'Account vault profile is missing. Please reset account.' });
         }
 
         const isMatch = await verifyAuthVerifier(password, user.passwordHash);
 
         if (!isMatch) {
-            loginAttemptLimiter.fail(loginAttemptKey);
             await logActivityEvent({
                 userId: user.id,
                 category: 'auth',
@@ -2832,16 +2128,11 @@ router.post('/login', async (req, res) => {
             });
             return res.status(400).json({ error: 'Invalid credentials' });
         }
-        if (isBcryptHash(user.passwordHash)) {
-            await upgradeUserVerifierHash(user.id, 'passwordHash', hashAuthVerifier(password));
-        }
-
         const twoFactorRecord = user.twoFactor;
         const twoFactorEnabled = Boolean(twoFactorRecord?.isEnabled && twoFactorRecord?.secretEncrypted);
 
         if (twoFactorEnabled) {
-            loginAttemptLimiter.success(loginAttemptKey);
-            const challenge = await createLoginTwoFactorChallenge(user.id, req);
+            const challenge = await createLoginTwoFactorChallenge(user, req);
             await logActivityEvent({
                 userId: user.id,
                 category: 'auth',
@@ -2857,14 +2148,21 @@ router.post('/login', async (req, res) => {
             return res.json(createTwoFactorChallengeResponse(challenge));
         }
 
-        loginAttemptLimiter.success(loginAttemptKey);
         const loginResponse = await completeLoginAndBuildResponse(user, normalizedEmail, req, res, {
             action: 'login_success',
             status: 'success',
         });
+        if (loginResponse.verifierUpgradeRequired) {
+            const upgraded = await upgradeUserVerifierHash(user.id, 'passwordHash', user.passwordHash, hashAuthVerifier(password));
+            loginResponse.verifierUpgradeRequired = !upgraded;
+        }
         return res.json(loginResponse);
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        if (err instanceof AuthStateChangedError || err instanceof VaultCryptographicConflict) {
+            return res.status(409).json({ error: 'Account security settings changed. Please sign in again.' });
+        }
+        console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -2872,18 +2170,11 @@ router.post('/login', async (req, res) => {
 router.post('/login/2fa-verify', async (req, res) => {
     try {
         const { challengeId, code, recoveryCode } = req.body || {};
-        const twoFactorAttemptKey = buildTwoFactorAttemptKey(req, challengeId);
-        const twoFactorRateState = twoFactorAttemptLimiter.check(twoFactorAttemptKey);
-        if (twoFactorRateState.blocked) {
-            return sendRateLimited(res, twoFactorRateState.retryAfterMs);
-        }
 
         if (typeof challengeId !== 'string' || challengeId.trim().length === 0) {
-            twoFactorAttemptLimiter.fail(twoFactorAttemptKey);
             return res.status(400).json({ error: 'challengeId is required.' });
         }
         if (!attachValidatedDeviceKeyRegistration(req, res)) {
-            twoFactorAttemptLimiter.fail(twoFactorAttemptKey);
             return;
         }
 
@@ -2901,48 +2192,40 @@ router.post('/login/2fa-verify', async (req, res) => {
         });
 
         if (!challenge || challenge.purpose !== 'login') {
-            twoFactorAttemptLimiter.fail(twoFactorAttemptKey);
+            if (!await guardAuthAttempt(res, 'otp-invalid-source', sourceThrottleSubject(req))) return;
             return res.status(400).json({ error: 'Invalid login challenge.' });
         }
         const incomingDeviceId = getDeviceIdFromRequest(req);
-        if (challenge.deviceId && incomingDeviceId && challenge.deviceId !== incomingDeviceId) {
-            twoFactorAttemptLimiter.fail(twoFactorAttemptKey);
+        if (challenge.deviceId && challenge.deviceId !== incomingDeviceId) {
             return res.status(400).json({ error: 'Challenge does not match this device. Please sign in again.' });
         }
         if (challenge.consumedAt) {
-            twoFactorAttemptLimiter.fail(twoFactorAttemptKey);
             return res.status(400).json({ error: 'Login challenge already used.' });
         }
         if (challenge.expiresAt < new Date()) {
-            twoFactorAttemptLimiter.fail(twoFactorAttemptKey);
             return res.status(400).json({ error: 'Login challenge expired. Please sign in again.' });
         }
 
         const user = challenge.user;
         const deletionState = await getAccountDeletionState(prisma, challenge.userId);
         if (deletionState.due) {
-            await prisma.user.delete({ where: { id: challenge.userId } }).catch(() => null);
-            twoFactorAttemptLimiter.success(twoFactorAttemptKey);
-            return res.status(403).json({ error: 'Account permanently deleted after waiting window.' });
+            return res.status(403).json({ error: 'Account deletion waiting window has elapsed. Access is locked pending deletion processing.' });
         }
         if (deletionState.pending) {
-            twoFactorAttemptLimiter.success(twoFactorAttemptKey);
             return res.status(403).json({ error: 'Account deletion is scheduled. Access is locked during grace window.' });
         }
         if (!user?.kdfMaterial) {
-            twoFactorAttemptLimiter.success(twoFactorAttemptKey);
             return res.status(400).json({ error: 'Account vault profile is missing. Please reset account.' });
         }
 
         const twoFactorRecord = user.twoFactor;
         if (!twoFactorRecord?.isEnabled || !twoFactorRecord?.secretEncrypted) {
-            twoFactorAttemptLimiter.fail(twoFactorAttemptKey);
             return res.status(400).json({ error: '2FA is not enabled for this account.' });
         }
 
-        const verification = verifyTwoFactorInput(twoFactorRecord, { code, recoveryCode });
+        if (!await guardAuthAttempt(res, 'otp-account', user.id)) return;
+        const verification = await verifyTwoFactorInput(twoFactorRecord, { code, recoveryCode });
         if (!verification.valid) {
-            twoFactorAttemptLimiter.fail(twoFactorAttemptKey);
             await logActivityEvent({
                 userId: user.id,
                 category: 'auth',
@@ -2952,30 +2235,12 @@ router.post('/login/2fa-verify', async (req, res) => {
                 targetId: challenge.id,
                 req,
                 metadata: {
-                    reason: verification.error || 'invalid_two_factor',
+                    reason: verification.reason || 'invalid_two_factor',
                 },
             });
-            return res.status(400).json({ error: verification.error || 'Invalid two-factor code.' });
+            return res.status(400).json({ code: verification.code, error: verification.error || 'Invalid two-factor code.' });
         }
 
-        await prisma.$transaction(async (tx) => {
-            await tx.loginTwoFactorChallenge.update({
-                where: { id: challenge.id },
-                data: { consumedAt: new Date() },
-            });
-
-            if (verification.method === 'recovery_code' && verification.nextRecoveryHashes) {
-                await tx.userTwoFactor.update({
-                    where: { userId: user.id },
-                    data: {
-                        recoveryCodesHashJson: JSON.stringify(verification.nextRecoveryHashes),
-                    },
-                });
-            }
-        });
-
-        await cleanupExpiredTwoFactorChallenges(user.id);
-        twoFactorAttemptLimiter.success(twoFactorAttemptKey);
         const loginResponse = await completeLoginAndBuildResponse(
             user,
             decryptEmail(user.emailEncrypted) || '',
@@ -2984,13 +2249,16 @@ router.post('/login/2fa-verify', async (req, res) => {
             {
             action: 'login_2fa_verified',
             status: 'success',
-            markStepUp: true,
-            stepUpMethod: verification.method || 'totp',
+            consumeSecondFactor: async tx => {
+                await consumeAuthChallenge(tx.loginTwoFactorChallenge, challenge.id);
+                await consumeTwoFactorInput(tx, twoFactorRecord, verification);
+            },
             metadata: {
                 method: verification.method,
             },
             }
         );
+        await cleanupExpiredTwoFactorChallenges(user.id);
         return res.json({
             ...loginResponse,
             twoFactor: {
@@ -2999,7 +2267,11 @@ router.post('/login/2fa-verify', async (req, res) => {
             },
         });
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        if (err instanceof AuthStateChangedError || err instanceof VaultCryptographicConflict) {
+            return res.status(400).json({ error: 'Challenge or verification code expired or already used.' });
+        }
+        console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -3011,7 +2283,7 @@ router.get('/2fa/status', auth, async (req, res) => {
         });
         return res.json(getTwoFactorPublicStatus(record));
     } catch (err) {
-        console.error(err.message);
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -3019,6 +2291,7 @@ router.get('/2fa/status', auth, async (req, res) => {
 router.post('/2fa/setup', auth, async (req, res) => {
     try {
         const userId = req.user.user.id;
+        if (!await guardAuthAttempt(res, 'otp-enrollment', userId)) return;
         const forceRegenerate = Boolean(req.body?.forceRegenerate);
         const existing = await prisma.userTwoFactor.findUnique({
             where: { userId },
@@ -3099,7 +2372,7 @@ router.post('/2fa/setup', auth, async (req, res) => {
             digits: 6,
         });
     } catch (err) {
-        console.error(err.message);
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -3107,6 +2380,7 @@ router.post('/2fa/setup', auth, async (req, res) => {
 router.post('/2fa/enable', auth, async (req, res) => {
     try {
         const userId = req.user.user.id;
+        if (!await guardAuthAttempt(res, 'otp-enrollment', userId)) return;
         const code = normalizeOtpCode(req.body?.code);
         if (!/^\d{6}$/.test(code)) {
             return res.status(400).json({ error: 'Enter a valid 6-digit authenticator code.' });
@@ -3115,7 +2389,7 @@ router.post('/2fa/enable', auth, async (req, res) => {
         const record = await prisma.userTwoFactor.findUnique({
             where: { userId },
         });
-        if (!record?.pendingSecretEncrypted || !record?.pendingExpiresAt) {
+        if (record?.isEnabled || !record?.pendingSecretEncrypted || !record?.pendingExpiresAt) {
             return res.status(400).json({ error: '2FA setup is not initialized. Start setup first.' });
         }
         if (record.pendingExpiresAt < new Date()) {
@@ -3123,35 +2397,37 @@ router.post('/2fa/enable', auth, async (req, res) => {
         }
 
         const pendingSecret = decryptTwoFactorSecret(record.pendingSecretEncrypted);
-        // Setup phase is authenticated and one-time; allow wider skew for user devices with bad clock sync.
-        const verification = verifyTotpCode(pendingSecret, code, { windowSteps: 10 });
+        const verification = verifyTotpCode(pendingSecret, code);
         if (!verification.valid) {
-            const expectedNow = generateTotpCode(pendingSecret);
-            const expectedNext = generateTotpCode(pendingSecret, Date.now() + (TOTP_STEP_SECONDS * 1000));
-            if (process.env.NODE_ENV !== 'production') {
-                console.warn(
-                    `[2fa/setup] invalid code user=${userId} code=${code} expectedNow=${expectedNow} expectedNext=${expectedNext} at=${new Date().toISOString()}`
-                );
-            }
             return res.status(400).json({
                 error: 'Invalid authenticator code. If you used Regenerate/Start setup again, your old app secret may now be invalid. Re-add the authenticator entry using the latest shown secret.',
             });
         }
 
         const recoveryCodes = generateRecoveryCodes(8);
-        const recoveryHashes = hashRecoveryCodes(recoveryCodes);
+        const recoveryHashes = await hashRecoveryCodes(recoveryCodes);
 
-        const updated = await prisma.userTwoFactor.update({
-            where: { userId },
+        const updated = await prisma.userTwoFactor.updateMany({
+            where: {
+                userId,
+                isEnabled: false,
+                pendingSecretEncrypted: record.pendingSecretEncrypted,
+                pendingExpiresAt: { gt: new Date() },
+            },
             data: {
                 isEnabled: true,
                 secretEncrypted: encryptTwoFactorSecret(pendingSecret),
+                lastUsedStep: verification.step,
                 recoveryCodesHashJson: JSON.stringify(recoveryHashes),
                 pendingSecretEncrypted: null,
                 pendingExpiresAt: null,
                 enabledAt: new Date(),
             },
         });
+        if (updated.count !== 1) {
+            return res.status(409).json({ error: '2FA setup changed. Start setup again.' });
+        }
+        const enabledRecord = await prisma.userTwoFactor.findUnique({ where: { userId } });
         await logActivityEvent({
             userId,
             category: 'security',
@@ -3164,11 +2440,12 @@ router.post('/2fa/enable', auth, async (req, res) => {
         });
 
         return res.json({
-            ...getTwoFactorPublicStatus(updated),
+            ...getTwoFactorPublicStatus(enabledRecord),
             recoveryCodes,
         });
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -3183,7 +2460,8 @@ router.post('/2fa/recovery/regenerate', auth, requireStepUp('recovery_settings_c
             return res.status(400).json({ error: '2FA is not enabled.' });
         }
 
-        const verification = verifyTwoFactorInput(record, {
+        if (!await guardAuthAttempt(res, 'otp-account', userId)) return;
+        const verification = await verifyTwoFactorInput(record, {
             code: req.body?.code,
             recoveryCode: req.body?.recoveryCode,
         });
@@ -3191,45 +2469,13 @@ router.post('/2fa/recovery/regenerate', auth, requireStepUp('recovery_settings_c
             return res.status(400).json({ error: verification.error || 'Invalid verification code.' });
         }
 
-        const recoveryCodes = generateRecoveryCodes(8);
-        const recoveryHashes = hashRecoveryCodes(recoveryCodes);
-
-        const updated = await prisma.userTwoFactor.update({
-            where: { userId },
-            data: {
-                recoveryCodesHashJson: JSON.stringify(recoveryHashes),
-            },
-        });
-        await logActivityEvent({
-            userId,
-            category: 'security',
-            action: 'two_factor_recovery_codes_regenerated',
-            status: 'info',
-            req,
-            metadata: {
-                recoveryCodesCount: recoveryCodes.length,
-            },
-        });
-        await logActivityEvent({
-            userId,
-            category: 'recovery',
-            action: 'recovery_settings_changed',
-            status: 'info',
-            targetType: 'recovery',
-            targetLabel: 'Recovery codes',
-            req,
-            metadata: {
-                changeType: 'two_factor_recovery_codes_regenerated',
-                recoveryCodesCount: recoveryCodes.length,
-            },
-        });
-
-        return res.json({
-            ...getTwoFactorPublicStatus(updated),
-            recoveryCodes,
-        });
+        return res.json(await applyTwoFactorManagement(req, record, verification, { disable: false }));
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        if (err instanceof AuthStateChangedError) {
+            return res.status(409).json({ error: '2FA state changed. Use a fresh verification code.' });
+        }
+        console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -3244,7 +2490,8 @@ router.post('/2fa/disable', auth, requireStepUp('disable_mfa'), async (req, res)
             return res.status(400).json({ error: '2FA is already disabled.' });
         }
 
-        const verification = verifyTwoFactorInput(record, {
+        if (!await guardAuthAttempt(res, 'otp-account', userId)) return;
+        const verification = await verifyTwoFactorInput(record, {
             code: req.body?.code,
             recoveryCode: req.body?.recoveryCode,
         });
@@ -3252,32 +2499,13 @@ router.post('/2fa/disable', auth, requireStepUp('disable_mfa'), async (req, res)
             return res.status(400).json({ error: verification.error || 'Invalid verification code.' });
         }
 
-        const updated = await prisma.userTwoFactor.update({
-            where: { userId },
-            data: {
-                isEnabled: false,
-                secretEncrypted: null,
-                recoveryCodesHashJson: null,
-                pendingSecretEncrypted: null,
-                pendingExpiresAt: null,
-                enabledAt: null,
-            },
-        });
-
-        await prisma.loginTwoFactorChallenge.deleteMany({
-            where: { userId },
-        });
-        await logActivityEvent({
-            userId,
-            category: 'security',
-            action: 'two_factor_disabled',
-            status: 'warning',
-            req,
-        });
-
-        return res.json(getTwoFactorPublicStatus(updated));
+        return res.json(await applyTwoFactorManagement(req, record, verification, { disable: true }));
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        if (err instanceof AuthStateChangedError) {
+            return res.status(409).json({ error: '2FA state changed. Use a fresh verification code.' });
+        }
+        console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -3285,6 +2513,7 @@ router.post('/2fa/disable', auth, requireStepUp('disable_mfa'), async (req, res)
 router.post('/account-deletion/cancel', async (req, res) => {
     try {
         const { email, recoverySecret } = req.body || {};
+        if (!await guardAuthAttempt(res, 'recovery', emailThrottleSubject(email))) return;
         if (typeof email !== 'string' || typeof recoverySecret !== 'string') {
             return res.status(400).json({ error: 'Email and recovery secret are required.' });
         }
@@ -3299,15 +2528,6 @@ router.post('/account-deletion/cancel', async (req, res) => {
             return res.status(400).json({ error: 'Invalid recovery credentials' });
         }
 
-        const deletionState = await getAccountDeletionState(prisma, user.id);
-        if (deletionState.due) {
-            await prisma.user.delete({ where: { id: user.id } }).catch(() => null);
-            return res.status(403).json({ error: 'Account permanently deleted after waiting window.' });
-        }
-        if (!deletionState.pending) {
-            return res.status(400).json({ error: 'No pending account deletion request found.' });
-        }
-
         const verification = await validateRecoveryCredential(user, recoverySecret);
         if (!verification.valid) {
             await createRecoveryAuditLog(user.id, 'account_deletion_cancel_failed', req);
@@ -3319,6 +2539,14 @@ router.post('/account-deletion/cancel', async (req, res) => {
                 req,
             });
             return res.status(400).json({ error: 'Invalid recovery credentials' });
+        }
+
+        const deletionState = await getAccountDeletionState(prisma, user.id);
+        if (deletionState.due) {
+            return res.status(403).json({ error: 'Account deletion waiting window has elapsed. Access is locked pending deletion processing.' });
+        }
+        if (!deletionState.pending) {
+            return res.status(400).json({ error: 'No pending account deletion request found.' });
         }
 
         const removed = await prisma.notification.deleteMany({
@@ -3347,7 +2575,8 @@ router.post('/account-deletion/cancel', async (req, res) => {
             message: 'Account deletion cancelled. You can login again.',
         });
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -3356,6 +2585,7 @@ router.post('/account-deletion/cancel', async (req, res) => {
 router.post('/recovery/unlock', async (req, res) => {
     try {
         const { email, recoverySecret } = req.body || {};
+        if (!await guardAuthAttempt(res, 'recovery', emailThrottleSubject(email))) return;
         if (typeof email !== 'string' || typeof recoverySecret !== 'string') {
             return res.status(400).json({ error: 'Email and recovery secret are required.' });
         }
@@ -3364,24 +2594,15 @@ router.post('/recovery/unlock', async (req, res) => {
             return res.status(400).json({ error: 'Email and recovery secret are required.' });
         }
 
-        const user = await findUserByNormalizedEmail(normalizedEmail, { kdfMaterial: true, keyEnvelope: true });
+        const user = await timedRecoveryPhase('unlock_account_lookup', () =>
+            findUserByNormalizedEmail(normalizedEmail, { kdfMaterial: true, keyEnvelope: true }));
 
         if (!user) {
             return res.status(400).json({ error: 'Invalid recovery credentials' });
         }
 
-        const deletionState = await getAccountDeletionState(prisma, user.id);
-        if (deletionState.due) {
-            await prisma.user.delete({ where: { id: user.id } }).catch(() => null);
-            return res.status(403).json({ error: 'Account permanently deleted after waiting window.' });
-        }
-        if (deletionState.pending) {
-            return res.status(403).json({
-                error: 'Account deletion is scheduled. Cancel deletion request first, then recover password.',
-            });
-        }
-
-        const verification = await validateRecoveryCredential(user, recoverySecret);
+        const verification = await timedRecoveryPhase('unlock_proof', () =>
+            validateRecoveryCredential(user, recoverySecret));
         if (!verification.valid) {
             await createRecoveryAuditLog(user.id, 'recovery_attempt_failed', req);
             await logActivityEvent({
@@ -3400,6 +2621,16 @@ router.post('/recovery/unlock', async (req, res) => {
                 recipientEmail: normalizedEmail,
             });
             return res.status(400).json({ error: 'Invalid recovery credentials' });
+        }
+
+        const deletionState = await getAccountDeletionState(prisma, user.id);
+        if (deletionState.due) {
+            return res.status(403).json({ error: 'Account deletion waiting window has elapsed. Access is locked pending deletion processing.' });
+        }
+        if (deletionState.pending) {
+            return res.status(403).json({
+                error: 'Account deletion is scheduled. Cancel deletion request first, then recover password.',
+            });
         }
         const recoveryResetChallenge = await createRecoveryResetChallenge(user.id, req);
 
@@ -3439,16 +2670,21 @@ router.post('/recovery/unlock', async (req, res) => {
             recoveryResetChallengeExpiresAt: recoveryResetChallenge.expiresAt,
         });
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
 });
 
 // Recovery step 2: set new password and rotate master-wrap.
 router.post('/recovery/reset', async (req, res) => {
+    let phase = 'input validation';
     try {
         if (requestContainsRawAccountKey(req.body)) {
             return res.status(400).json({ error: 'Raw account key must never be sent to the server.' });
+        }
+        if (Object.hasOwn(req.body || {}, 'newRecoveryKey')) {
+            return res.status(400).json({ error: 'Derive the recovery verifier and vault key wrap on the client.' });
         }
         const {
             email,
@@ -3458,8 +2694,13 @@ router.post('/recovery/reset', async (req, res) => {
             newVaultKeyWrappedByMaster,
             newMasterWrapNonce,
             nextKdfAlgorithm,
-            newRecoveryKey,
-        } = req.body;
+            newRecoverySecret,
+            newVaultKeyWrappedByRecovery,
+            newRecoveryWrapNonce,
+            expectedKeyVersion,
+            expectedRootGeneration,
+        } = req.body || {};
+        if (!await guardAuthAttempt(res, 'recovery', emailThrottleSubject(email))) return;
 
         if (
             typeof email !== 'string' ||
@@ -3474,6 +2715,15 @@ router.post('/recovery/reset', async (req, res) => {
 
         if (!isBase64(newVaultKeyWrappedByMaster) || !isBase64(newMasterWrapNonce)) {
             return res.status(400).json({ error: 'Invalid wrapped key format.' });
+        }
+        const rotatesRecovery = [newRecoverySecret, newVaultKeyWrappedByRecovery, newRecoveryWrapNonce]
+            .some((value) => value !== undefined);
+        if (rotatesRecovery && (
+            !looksLikeRecoverySecret(newRecoverySecret) || newRecoverySecret === recoverySecret.trim()
+            || !isBase64(newVaultKeyWrappedByRecovery) || Buffer.from(newVaultKeyWrappedByRecovery, 'base64').length !== KEY_LENGTH_BYTES + 16
+            || !isBase64(newRecoveryWrapNonce) || Buffer.from(newRecoveryWrapNonce, 'base64').length !== 12
+        )) {
+            return res.status(400).json({ error: 'Recovery rotation requires a new derived verifier, wrapped root key, and nonce.' });
         }
         const resolvedNextKdfAlgorithm = typeof nextKdfAlgorithm === 'string'
             ? nextKdfAlgorithm.trim()
@@ -3494,24 +2744,19 @@ router.post('/recovery/reset', async (req, res) => {
             return res.status(400).json({ error: 'Invalid recovery request' });
         }
 
-        const user = await findUserByNormalizedEmail(normalizedEmail, { kdfMaterial: true, keyEnvelope: true });
+        const user = await timedRecoveryPhase('reset_account_lookup', () =>
+            findUserByNormalizedEmail(normalizedEmail, { kdfMaterial: true, keyEnvelope: true }));
 
         if (!user || !user.kdfMaterial) {
             return res.status(400).json({ error: 'Invalid recovery request' });
         }
-
-        const deletionState = await getAccountDeletionState(prisma, user.id);
-        if (deletionState.due) {
-            await prisma.user.delete({ where: { id: user.id } }).catch(() => null);
-            return res.status(403).json({ error: 'Account permanently deleted after waiting window.' });
-        }
-        if (deletionState.pending) {
-            return res.status(403).json({
-                error: 'Account deletion is scheduled. Cancel deletion request first, then recover password.',
-            });
+        if (resolvedNextKdfAlgorithm === LEGACY_KDF_ALGORITHM && user.kdfMaterial.kdfAlgorithm === DUAL_SECRET_KDF_ALGORITHM) {
+            return res.status(400).json({ error: 'This vault profile requires its Account Secret Key.' });
         }
 
-        const verification = await validateRecoveryCredential(user, recoverySecret);
+        phase = 'credential verification';
+        const verification = await timedRecoveryPhase('reset_proof', () =>
+            validateRecoveryCredential(user, recoverySecret, { upgrade: false }));
         if (!verification.valid) {
             await createRecoveryAuditLog(user.id, 'recovery_reset_failed', req);
             await logActivityEvent({
@@ -3531,11 +2776,18 @@ router.post('/recovery/reset', async (req, res) => {
             });
             return res.status(400).json({ error: 'Invalid recovery request' });
         }
-        const challengeValidation = await consumeRecoveryResetChallenge(
-            user.id,
-            recoveryResetChallengeId,
-            req
-        );
+
+        const deletionState = await getAccountDeletionState(prisma, user.id);
+        if (deletionState.due) {
+            return res.status(403).json({ error: 'Account deletion waiting window has elapsed. Access is locked pending deletion processing.' });
+        }
+        if (deletionState.pending) {
+            return res.status(403).json({
+                error: 'Account deletion is scheduled. Cancel deletion request first, then recover password.',
+            });
+        }
+        const challengeValidation = await timedRecoveryPhase('reset_challenge_lookup', () =>
+            validateRecoveryResetChallenge(user.id, recoveryResetChallengeId, req));
         if (!challengeValidation.valid) {
             await createRecoveryAuditLog(user.id, 'recovery_reset_failed', req);
             await logActivityEvent({
@@ -3561,52 +2813,61 @@ router.post('/recovery/reset', async (req, res) => {
             });
             return res.status(400).json({ error: 'Recovery reset challenge is invalid or expired.' });
         }
+        checkExpectedCryptographicState(user.kdfMaterial, expectedKeyVersion, expectedRootGeneration, true);
+        const wrapProfiles = validateReplacementWrapProfiles(user.kdfMaterial, req.body, rotatesRecovery);
+        if (!wrapProfiles) return res.status(400).json({ error: 'Invalid recovery root wrap profiles.' });
 
-        const passwordHash = hashAuthVerifier(newPassword);
-        const trimmedNewRecoveryKey = typeof newRecoveryKey === 'string' ? newRecoveryKey.trim() : '';
-        const rotatedRecoverySecret = trimmedNewRecoveryKey
-            ? await deriveRecoverySecretForEmail(trimmedNewRecoveryKey, normalizedEmail)
-            : '';
-        const recoveryHash =
-            rotatedRecoverySecret
-                ? hashRecoveryVerifier(rotatedRecoverySecret)
-                : user.recoveryHash;
+        const passwordHash = await timedRecoveryPhase('reset_new_auth_hash', () => recoveryHashing.hashAuthVerifier(newPassword));
+        const recoveryHash = rotatesRecovery
+            ? await recoveryHashing.hashRecoveryVerifier(newRecoverySecret)
+            : user.recoveryHash;
 
-        const updated = await prisma.$transaction(async (tx) => {
-            const updatedUser = await tx.user.update({
-                where: { id: user.id },
+        phase = 'profile transaction';
+        const updated = await timedRecoveryPhase('reset_transaction', () => prisma.$transaction(async (tx) => {
+            await timedRecoveryPhase('reset_lock_query', () => lockAccountCryptography(tx, user.id));
+            await consumeAuthChallenge(tx.loginTwoFactorChallenge, challengeValidation.challengeId);
+            const updatedUser = await tx.user.updateMany({
+                where: { id: user.id, passwordHash: user.passwordHash, recoveryHash: user.recoveryHash },
                 data: {
                     passwordHash,
                     recoveryHash,
                 },
             });
+            if (updatedUser.count !== 1) throw new AuthStateChangedError();
 
             const nextWrapVersion = (
                 toPositiveVersion(user.keyEnvelope?.wrapVersion, 0)
                 || toPositiveVersion(user.kdfMaterial?.keyVersion, 1)
             ) + 1;
 
+            const replacement = {
+                vaultKeyWrappedByMaster: newVaultKeyWrappedByMaster,
+                masterWrapNonce: newMasterWrapNonce,
+                ...(rotatesRecovery ? {
+                    vaultKeyWrappedByRecovery: newVaultKeyWrappedByRecovery,
+                    recoveryWrapNonce: newRecoveryWrapNonce,
+                } : {}),
+                kdfAlgorithm: resolvedNextKdfAlgorithm || user.kdfMaterial.kdfAlgorithm || LEGACY_KDF_ALGORITHM,
+                keyVersion: user.kdfMaterial.keyVersion + 1,
+                ...wrapProfiles,
+            };
             const updatedMaterial = await tx.userKdfMaterial.update({
-                where: { userId: user.id },
-                data: {
-                    vaultKeyWrappedByMaster: newVaultKeyWrappedByMaster,
-                    masterWrapNonce: newMasterWrapNonce,
-                    kdfAlgorithm: resolvedNextKdfAlgorithm || user.kdfMaterial.kdfAlgorithm || LEGACY_KDF_ALGORITHM,
-                    keyVersion: user.kdfMaterial.keyVersion + 1,
-                },
+                where: { userId: user.id, keyVersion: user.kdfMaterial.keyVersion },
+                data: replacement,
             });
 
-            const envelopeData = materialToKeyEnvelopeData(updatedMaterial, {
+            const expectedMaterial = { ...user.kdfMaterial, ...replacement };
+            const envelopeData = materialToKeyEnvelopeData(expectedMaterial, {
                 kdfVersion: user.keyEnvelope?.kdfVersion || ROOT_KEY_KDF_VERSION,
                 argonProfileVersion: user.keyEnvelope?.argonProfileVersion || ROOT_KEY_ARGON_PROFILE_VERSION,
                 wrapVersion: nextWrapVersion,
                 migrationState: ROOT_KEY_MIGRATION_ACTIVE,
                 wrappedRootKeyByUnlock: newVaultKeyWrappedByMaster,
                 unlockWrapNonce: newMasterWrapNonce,
-                wrappedRootKeyByRecovery: user.keyEnvelope?.wrappedRootKeyByRecovery
-                    || user.kdfMaterial.vaultKeyWrappedByRecovery,
-                recoveryWrapNonce: user.keyEnvelope?.recoveryWrapNonce
-                    || user.kdfMaterial.recoveryWrapNonce,
+                ...(!expectedMaterial.masterWrapProfile && !rotatesRecovery && {
+                    wrappedRootKeyByRecovery: user.keyEnvelope?.wrappedRootKeyByRecovery || user.kdfMaterial.vaultKeyWrappedByRecovery,
+                    recoveryWrapNonce: user.keyEnvelope?.recoveryWrapNonce || user.kdfMaterial.recoveryWrapNonce,
+                }),
             });
             const updatedKeyEnvelope = await tx.userKeyEnvelope.upsert({
                 where: { userId: user.id },
@@ -3619,9 +2880,19 @@ router.post('/recovery/reset', async (req, res) => {
                 },
             });
 
-            return { updatedUser, updatedMaterial, updatedKeyEnvelope };
-        });
+            if (expectedMaterial.masterWrapProfile) {
+                const persisted = await timedRecoveryPhase('reset_profile_readback', () => tx.user.findUnique({
+                    where: { id: user.id },
+                    select: { kdfMaterial: true, keyEnvelope: true },
+                }));
+                requirePersistedVaultProfile(persisted?.kdfMaterial, persisted?.keyEnvelope, expectedMaterial, envelopeData);
+            }
+            await timedRecoveryPhase('reset_revoke_sessions', () => revokeCredentialSessions(tx, user.id));
+            await tx.loginTwoFactorChallenge.deleteMany({ where: { userId: user.id, consumedAt: null } });
+            return { updatedMaterial, updatedKeyEnvelope };
+        }));
 
+        phase = 'committed profile readback';
         await createRecoveryAuditLog(user.id, 'recovery_reset_success', req);
         await logActivityEvent({
             userId: user.id,
@@ -3630,7 +2901,7 @@ router.post('/recovery/reset', async (req, res) => {
             status: 'success',
             req,
             metadata: {
-                rotatedRecoveryKey: typeof newRecoveryKey === 'string' && newRecoveryKey.trim().length > 0,
+                rotatedRecoveryKey: rotatesRecovery,
                 keyVersion: updated.updatedMaterial.keyVersion,
                 wrapVersion: updated.updatedKeyEnvelope.wrapVersion,
             },
@@ -3653,7 +2924,12 @@ router.post('/recovery/reset', async (req, res) => {
             kdfMaterial: buildKdfMaterialResponse(updated.updatedMaterial, updated.updatedKeyEnvelope),
         });
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        if (err instanceof AuthStateChangedError || err instanceof VaultCryptographicConflict || err?.code === 'P2025') {
+            return res.status(409).json({ error: 'Account recovery state changed. Restart recovery.' });
+        }
+        const code = typeof err?.code === 'string' && /^P\d{4}$/.test(err.code) ? ' (' + err.code + ')' : '';
+        logFailure('Account recovery reset during ' + phase + code);
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -3734,7 +3010,7 @@ router.post('/recovery/cancel-active', auth, requireStepUp('recovery_settings_ch
             cancelledChallenges: cancelled.count,
         });
     } catch (err) {
-        console.error(err.message);
+        logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -3748,6 +3024,8 @@ router.post('/master-key/rotate', auth, requireStepUp('rotate_master_key'), asyn
             newPassword,
             newVaultKeyWrappedByMaster,
             newMasterWrapNonce,
+            expectedKeyVersion,
+            expectedRootGeneration,
         } = req.body || {};
 
         if (
@@ -3780,6 +3058,7 @@ router.post('/master-key/rotate', auth, requireStepUp('rotate_master_key'), asyn
             return res.status(400).json({ error: 'Account vault profile is missing. Please reset account.' });
         }
 
+        if (!await guardAuthAttempt(res, 'password', emailThrottleSubject(decryptEmail(user.emailEncrypted)))) return;
         const isCurrentMatch = await verifyAuthVerifier(currentPassword, user.passwordHash);
         if (!isCurrentMatch) {
             await logActivityEvent({
@@ -3797,27 +3076,34 @@ router.post('/master-key/rotate', auth, requireStepUp('rotate_master_key'), asyn
             return res.status(400).json({ error: 'Current key is invalid.' });
         }
 
+        checkExpectedCryptographicState(user.kdfMaterial, expectedKeyVersion, expectedRootGeneration, true);
+        const wrapProfiles = validateReplacementWrapProfiles(user.kdfMaterial, req.body);
+        if (!wrapProfiles) return res.status(400).json({ error: 'Invalid master root wrap profile.' });
+        const passwordHash = await hashAuthVerifier(newPassword);
         const updated = await prisma.$transaction(async (tx) => {
-            const updatedUser = await tx.user.update({
-                where: { id: userId },
-                data: {
-                    passwordHash: hashAuthVerifier(newPassword),
-                },
+            await lockAccountCryptography(tx, userId);
+            const updatedUser = await tx.user.updateMany({
+                where: { id: userId, passwordHash: user.passwordHash },
+                data: { passwordHash },
             });
+            if (updatedUser.count !== 1) throw new AuthStateChangedError();
 
             const nextWrapVersion = (
                 toPositiveVersion(user.keyEnvelope?.wrapVersion, 0)
                 || toPositiveVersion(user.kdfMaterial?.keyVersion, 1)
             ) + 1;
 
-            const updatedMaterial = await tx.userKdfMaterial.update({
-                where: { userId },
+            const materialWrite = await tx.userKdfMaterial.updateMany({
+                where: { userId, keyVersion: user.kdfMaterial.keyVersion },
                 data: {
                     vaultKeyWrappedByMaster: newVaultKeyWrappedByMaster,
                     masterWrapNonce: newMasterWrapNonce,
                     keyVersion: user.kdfMaterial.keyVersion + 1,
+                    ...wrapProfiles,
                 },
             });
+            if (materialWrite.count !== 1) throw new AuthStateChangedError();
+            const updatedMaterial = await tx.userKdfMaterial.findUniqueOrThrow({ where: { userId } });
 
             const envelopeData = materialToKeyEnvelopeData(updatedMaterial, {
                 kdfVersion: user.keyEnvelope?.kdfVersion || ROOT_KEY_KDF_VERSION,
@@ -3842,7 +3128,9 @@ router.post('/master-key/rotate', auth, requireStepUp('rotate_master_key'), asyn
                 },
             });
 
-            return { updatedUser, updatedMaterial, updatedKeyEnvelope };
+            await revokeCredentialSessions(tx, userId, req.user.sessionId);
+            await tx.loginTwoFactorChallenge.deleteMany({ where: { userId, purpose: 'login' } });
+            return { updatedMaterial, updatedKeyEnvelope };
         });
 
         await logActivityEvent({
@@ -3864,7 +3152,11 @@ router.post('/master-key/rotate', auth, requireStepUp('rotate_master_key'), asyn
             kdfMaterial: buildKdfMaterialResponse(updated.updatedMaterial, updated.updatedKeyEnvelope),
         });
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        if (err instanceof AuthStateChangedError || err instanceof VaultCryptographicConflict) {
+            return res.status(409).json({ error: 'Account keys changed. Reload your vault and try again.' });
+        }
+        console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -3880,6 +3172,8 @@ router.post('/vault-root-key/rotate', auth, requireStepUp('rotate_vault_root_key
             newVaultKeyWrappedByRecovery,
             newRecoveryWrapNonce,
             vaultItemEnvelopeUpdates,
+            expectedKeyVersion,
+            expectedRootGeneration,
         } = req.body || {};
 
         if (
@@ -3895,10 +3189,10 @@ router.post('/vault-root-key/rotate', auth, requireStepUp('rotate_vault_root_key
             return res.status(400).json({ error: 'Invalid auth secret format.' });
         }
         if (
-            !isBase64(newVaultKeyWrappedByMaster)
-            || !isBase64(newMasterWrapNonce)
-            || !isBase64(newVaultKeyWrappedByRecovery)
-            || !isBase64(newRecoveryWrapNonce)
+            !isFixedBase64(newVaultKeyWrappedByMaster, 48)
+            || !isFixedBase64(newMasterWrapNonce, 12)
+            || !isFixedBase64(newVaultKeyWrappedByRecovery, 48)
+            || !isFixedBase64(newRecoveryWrapNonce, 12)
         ) {
             return res.status(400).json({ error: 'Invalid wrapped key format.' });
         }
@@ -3915,7 +3209,11 @@ router.post('/vault-root-key/rotate', auth, requireStepUp('rotate_vault_root_key
         if (!user || !user.kdfMaterial) {
             return res.status(400).json({ error: 'Account vault profile is missing. Please reset account.' });
         }
+        checkExpectedCryptographicState(user.kdfMaterial, expectedKeyVersion, expectedRootGeneration, true);
+        const wrapProfiles = validateReplacementWrapProfiles(user.kdfMaterial, req.body, true);
+        if (!wrapProfiles) return res.status(400).json({ error: 'Invalid vault root wrap profiles.' });
 
+        if (!await guardAuthAttempt(res, 'password', emailThrottleSubject(decryptEmail(user.emailEncrypted)))) return;
         const isCurrentMatch = await verifyAuthVerifier(currentPassword, user.passwordHash);
         if (!isCurrentMatch) {
             await logActivityEvent({
@@ -3932,75 +3230,50 @@ router.post('/vault-root-key/rotate', auth, requireStepUp('rotate_vault_root_key
             });
             return res.status(400).json({ error: 'Current key is invalid.' });
         }
-        if (isBcryptHash(user.passwordHash)) {
-            await upgradeUserVerifierHash(userId, 'passwordHash', hashAuthVerifier(currentPassword));
-        }
-
-        const vaultItems = await prisma.vaultPassword.findMany({
-            where: { userId },
-            select: {
-                id: true,
-                deletedAt: true,
-                itemKeyEnvelope: {
-                    select: {
-                        itemEncVersion: true,
-                    },
-                },
-            },
-        });
-        const legacyItemIds = vaultItems
-            .filter((item) => !item.itemKeyEnvelope)
-            .map((item) => item.id);
-        if (legacyItemIds.length > 0) {
-            return res.status(400).json({
-                error: 'Vault root key rotation requires envelope migration for all items first.',
-                legacyItemCount: legacyItemIds.length,
-            });
-        }
-
-        const expectedItemIds = new Set(vaultItems.map((item) => item.id));
-        if (expectedItemIds.size !== parsedEnvelopeUpdates.updates.length) {
-            return res.status(400).json({
-                error: 'Vault root key rotation payload must include all vault item envelopes.',
-                expectedCount: expectedItemIds.size,
-                providedCount: parsedEnvelopeUpdates.updates.length,
-            });
-        }
-        for (const update of parsedEnvelopeUpdates.updates) {
-            if (!expectedItemIds.has(update.vaultItemId)) {
-                return res.status(400).json({
-                    error: `Vault item envelope update contains unknown item id: ${update.vaultItemId}`,
-                });
-            }
-        }
-
-        const includesDeletedItems = vaultItems.some((item) => Boolean(item.deletedAt));
-
         const updated = await prisma.$transaction(async (tx) => {
+            await lockAccountCryptography(tx, userId);
+            const current = await tx.user.findUnique({ where: { id: userId }, include: { kdfMaterial: true } });
+            if (!current?.kdfMaterial || current.passwordHash !== user.passwordHash) throw new VaultCryptographicConflict();
+            checkExpectedCryptographicState(current.kdfMaterial, expectedKeyVersion, expectedRootGeneration, true);
+            const vaultItems = await tx.vaultPassword.findMany({
+                where: { userId },
+                select: { id: true, deletedAt: true, itemKeyEnvelope: { select: { vaultItemId: true } } },
+            });
+            if (vaultItems.some(item => !item.itemKeyEnvelope)) throw new LegacyVaultItemError();
+            const expectedItemIds = new Set(vaultItems.map(item => item.id));
+            if (expectedItemIds.size !== parsedEnvelopeUpdates.updates.length) throw new VaultCryptographicConflict();
             const nextWrapVersion = (
                 toPositiveVersion(user.keyEnvelope?.wrapVersion, 0)
                 || toPositiveVersion(user.kdfMaterial?.keyVersion, 1)
             ) + 1;
 
             for (const update of parsedEnvelopeUpdates.updates) {
-                await tx.vaultItemKeyEnvelope.update({
-                    where: { vaultItemId: update.vaultItemId },
+                if (!expectedItemIds.has(update.vaultItemId)) throw new VaultCryptographicConflict();
+                const changed = await tx.vaultItemKeyEnvelope.updateMany({
+                    where: {
+                        vaultItemId: update.vaultItemId,
+                        wrappedItemKey: update.expectedWrappedItemKey,
+                        itemKeyWrapNonce: update.expectedItemKeyWrapNonce,
+                        itemEncVersion: update.itemEncVersion,
+                    },
                     data: {
                         wrappedItemKey: update.wrappedItemKey,
                         itemKeyWrapNonce: update.itemKeyWrapNonce,
-                        itemEncVersion: toPositiveVersion(update.itemEncVersion, 1),
                     },
                 });
+                if (changed.count !== 1) throw new VaultCryptographicConflict();
             }
 
             const updatedMaterial = await tx.userKdfMaterial.update({
-                where: { userId },
+                where: { userId, keyVersion: expectedKeyVersion },
                 data: {
                     vaultKeyWrappedByMaster: newVaultKeyWrappedByMaster,
                     masterWrapNonce: newMasterWrapNonce,
                     vaultKeyWrappedByRecovery: newVaultKeyWrappedByRecovery,
                     recoveryWrapNonce: newRecoveryWrapNonce,
                     keyVersion: user.kdfMaterial.keyVersion + 1,
+                    rootGeneration: { increment: 1 },
+                    ...wrapProfiles,
                 },
             });
 
@@ -4025,7 +3298,8 @@ router.post('/vault-root-key/rotate', auth, requireStepUp('rotate_vault_root_key
                 },
             });
 
-            return { updatedMaterial, updatedKeyEnvelope };
+            await revokeCredentialSessions(tx, userId, req.user.sessionId);
+            return { updatedMaterial, updatedKeyEnvelope, includesDeletedItems: vaultItems.some(item => Boolean(item.deletedAt)) };
         });
 
         await logActivityEvent({
@@ -4038,7 +3312,7 @@ router.post('/vault-root-key/rotate', auth, requireStepUp('rotate_vault_root_key
             req,
             metadata: {
                 rotatedItemCount: parsedEnvelopeUpdates.updates.length,
-                includesDeletedItems,
+                includesDeletedItems: updated.includesDeletedItems,
                 keyVersion: updated.updatedMaterial.keyVersion,
                 wrapVersion: updated.updatedKeyEnvelope.wrapVersion,
             },
@@ -4050,7 +3324,14 @@ router.post('/vault-root-key/rotate', auth, requireStepUp('rotate_vault_root_key
             kdfMaterial: buildKdfMaterialResponse(updated.updatedMaterial, updated.updatedKeyEnvelope),
         });
     } catch (err) {
-        console.error(err.message);
+        if (respondToSecretHashBusy(res, err)) return;
+        if (err instanceof LegacyVaultItemError) {
+            return res.status(400).json({ error: 'Vault root rotation requires an item key envelope for every item.' });
+        }
+        if (err instanceof VaultCryptographicConflict || err?.code === 'P2034') {
+            return res.status(409).json({ error: 'Vault changed during rotation. Refresh the vault and prepare a new rotation.' });
+        }
+        console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
 });

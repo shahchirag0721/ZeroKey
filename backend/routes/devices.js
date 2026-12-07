@@ -1,3 +1,4 @@
+const { logFailure } = require('../lib/secretSecurity');
 const crypto = require('node:crypto');
 const express = require('express');
 const prisma = require('../prisma/client');
@@ -218,7 +219,7 @@ async function requireSignedDeviceAssertion(req, res, next) {
 
         return next();
     } catch (error) {
-        console.error(`[devices] assertion verify failed: ${error.message}`);
+        logFailure('[devices] assertion verify failed');
         return res.status(500).json({ error: 'Server error' });
     }
 }
@@ -270,7 +271,7 @@ router.get('/', auth, async (req, res) => {
             stats,
         });
     } catch (error) {
-        console.error(`[devices] list failed: ${error.message}`);
+        logFailure('[devices] list failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -329,7 +330,7 @@ router.post('/assertion/challenge', auth, async (req, res) => {
             expiresAt: challenge.expiresAt,
         });
     } catch (error) {
-        console.error(`[devices] assertion challenge failed: ${error.message}`);
+        logFailure('[devices] assertion challenge failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -376,7 +377,7 @@ router.patch('/:id/trust', auth, requireSignedDeviceAssertion, async (req, res) 
             },
         });
     } catch (error) {
-        console.error(`[devices] trust update failed: ${error.message}`);
+        logFailure('[devices] trust update failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -471,7 +472,7 @@ router.delete('/:id', auth, requireSignedDeviceAssertion, async (req, res) => {
             deviceRemoved: remainingActiveSessions < 1,
         });
     } catch (error) {
-        console.error(`[devices] revoke failed: ${error.message}`);
+        logFailure('[devices] revoke failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -571,7 +572,7 @@ router.post('/revoke-remote', auth, requireSignedDeviceAssertion, async (req, re
             revokedCount: remoteSessionIds.length,
         });
     } catch (error) {
-        console.error(`[devices] revoke remote failed: ${error.message}`);
+        logFailure('[devices] revoke remote failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });

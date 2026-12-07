@@ -1,6 +1,6 @@
 import axios from 'axios';
 import { apiUrl } from '@/lib/apiBase';
-import { getAuthToken } from '@/lib/authToken';
+import { getAuthSessionGeneration, getAuthToken } from '@/lib/authToken';
 
 export type SyncedSecurityPreferences = {
   darkMode: boolean;
@@ -19,6 +19,31 @@ export type SyncedTwoFactorStatus = {
   setupPending: boolean;
   recoveryCodesRemaining: number;
 };
+
+function newSyncState() {
+  return {
+    generation: getAuthSessionGeneration(),
+    revision: 0,
+    pending: 0,
+    tail: Promise.resolve(),
+  };
+}
+
+let syncState = newSyncState();
+
+function getSyncState() {
+  if (syncState.generation !== getAuthSessionGeneration()) syncState = newSyncState();
+  return syncState;
+}
+
+function readPreferenceSnapshot() {
+  const state = getSyncState();
+  const revision = state.revision;
+  const saving = state.pending > 0;
+  return (value: unknown) => !saving && getSyncState() === state && state.pending === 0 && state.revision === revision
+    ? normalizeRemotePayload(value)
+    : null;
+}
 
 function toBool(value: unknown, fallback: boolean) {
   return typeof value === 'boolean' ? value : fallback;
@@ -40,7 +65,7 @@ function normalizeRemotePayload(raw: unknown): SyncedSecurityPreferences | null 
   if (!raw || typeof raw !== 'object') return null;
   const payload = raw as Partial<SyncedSecurityPreferences>;
   return {
-    darkMode: true,
+    darkMode: false,
     autoLock: toBool(payload.autoLock, true),
     autoLockMinutes: clampAutoLockMinutes(payload.autoLockMinutes, 15),
     clipboardClear: toBool(payload.clipboardClear, true),
@@ -72,9 +97,9 @@ function getAuthHeaders() {
 export async function fetchSecurityPreferencesFromServer(): Promise<SyncedSecurityPreferences | null> {
   const config = getAuthHeaders();
   if (!config) return null;
+  const readSnapshot = readPreferenceSnapshot();
   const res = await axios.get(apiUrl('/api/preferences/security'), config);
-  const normalized = normalizeRemotePayload(res.data?.preferences);
-  return normalized;
+  return readSnapshot(res.data?.preferences);
 }
 
 export async function saveSecurityPreferencesToServer(
@@ -82,20 +107,30 @@ export async function saveSecurityPreferencesToServer(
 ): Promise<SyncedSecurityPreferences | null> {
   const config = getAuthHeaders();
   if (!config) return null;
-  const res = await axios.put(
-    apiUrl('/api/preferences/security'),
-    {
-      darkMode: true,
+  const state = getSyncState();
+  state.pending++;
+  const revision = ++state.revision;
+  const task = state.tail.then(async () => {
+    // Only the latest unsent edit needs a write. Finish any write already in flight.
+    if (getSyncState() !== state || state.revision !== revision) return null;
+    const res = await axios.put(apiUrl('/api/preferences/security'), {
+      darkMode: false,
       autoLock: payload.autoLock,
       autoLockMinutes: clampAutoLockMinutes(payload.autoLockMinutes, 15),
       clipboardClear: payload.clipboardClear,
       sessionExpiryEnabled: payload.sessionExpiryEnabled,
       sessionExpiryMinutes: clampSessionExpiryMinutes(payload.sessionExpiryMinutes, 30),
-    },
-    config
-  );
-  const normalized = normalizeRemotePayload(res.data?.preferences);
-  return normalized;
+    }, { ...config, timeout: 10000 });
+    return getSyncState() === state && state.revision === revision
+      ? normalizeRemotePayload(res.data?.preferences)
+      : null;
+  });
+  state.tail = task.then(() => undefined, () => undefined);
+  try {
+    return await task;
+  } finally {
+    state.pending--;
+  }
 }
 
 export async function fetchSecuritySyncSnapshot(): Promise<{
@@ -112,9 +147,10 @@ export async function fetchSecuritySyncSnapshot(): Promise<{
     };
   }
 
+  const readSnapshot = readPreferenceSnapshot();
   const res = await axios.get(apiUrl('/api/preferences/snapshot'), config);
   return {
-    preferences: normalizeRemotePayload(res.data?.preferences),
+    preferences: readSnapshot(res.data?.preferences),
     twoFactor: normalizeTwoFactorPayload(res.data?.twoFactor),
     serverTime: typeof res.data?.serverTime === 'string' ? res.data.serverTime : null,
   };

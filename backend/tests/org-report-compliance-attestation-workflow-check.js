@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { grantFixtureActions } = require('./fixtures/scopedStepUp');
 const crypto = require('node:crypto');
 const http = require('node:http');
 
@@ -167,6 +168,7 @@ async function run() {
         await seedMembership(organization.id, manager.userId, 'manager');
         await seedMembership(organization.id, auditor.userId, 'auditor');
 
+        await grantFixtureActions(prisma, owner, 'org_policy_update');
         const mappingUpdate = await request(`/api/orgs/${organization.id}/reports/compliance/control-mappings`, {
             method: 'PUT',
             headers: owner.headers,
@@ -272,6 +274,7 @@ async function run() {
         });
         assert.equal(auditorDecisionForbidden.status, 403, 'auditor must not decide attestations');
 
+        await grantFixtureActions(prisma, manager, 'org_policy_update');
         const managerApprove = await request(`/api/orgs/${organization.id}/reports/compliance/attestations/${attestationId}/decision`, {
             method: 'POST',
             headers: manager.headers,

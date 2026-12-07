@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" fill="none">
+  <title>ZeroKey</title>
+  <path d="M15 3h18l12 12v18L33 45H15L3 33V15L15 3Z" fill="#173B63"/>
+  <path d="M13 13h22v6L22 29h13v6H13v-6l13-10H13v-6Z" fill="#fff"/>
+  <path d="M29 29h6v6h-6v-6Z" fill="#73C9B6"/>
+</svg>

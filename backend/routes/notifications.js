@@ -1,3 +1,4 @@
+const { logFailure } = require('../lib/secretSecurity');
 const express = require('express');
 const prisma = require('../prisma/client');
 const auth = require('../middleware/auth');
@@ -58,15 +59,11 @@ router.get('/', auth, async (req, res) => {
 
         const rows = await prisma.notification.findMany({
             where,
-            orderBy: { createdAt: 'desc' },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
             take: limit,
         });
-
         const unreadCount = await prisma.notification.count({
-            where: {
-                userId,
-                isRead: false,
-            },
+            where: { userId, isRead: false },
         });
 
         return res.json({
@@ -75,7 +72,7 @@ router.get('/', auth, async (req, res) => {
             count: rows.length,
         });
     } catch (error) {
-        console.error(`[notifications] list failed: ${error.message}`);
+        logFailure('[notifications] list failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -91,7 +88,7 @@ router.get('/unread-count', auth, async (req, res) => {
         });
         return res.json({ unreadCount });
     } catch (error) {
-        console.error(`[notifications] unread count failed: ${error.message}`);
+        logFailure('[notifications] unread count failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -104,28 +101,22 @@ router.post('/:id/read', auth, async (req, res) => {
             return res.status(400).json({ error: 'Invalid notification id.' });
         }
 
-        const existing = await prisma.notification.findUnique({
-            where: { id },
+        const updated = await prisma.$transaction(async tx => {
+            await tx.notification.updateMany({
+                where: { id, userId, isRead: false },
+                data: { isRead: true, readAt: new Date() },
+            });
+            return tx.notification.findFirst({ where: { id, userId } });
         });
-        if (!existing || existing.userId !== userId) {
+        if (!updated) {
             return res.status(404).json({ error: 'Notification not found.' });
         }
-
-        const updated = existing.isRead
-            ? existing
-            : await prisma.notification.update({
-                where: { id },
-                data: {
-                    isRead: true,
-                    readAt: new Date(),
-                },
-            });
 
         return res.json({
             notification: serializeNotification(updated),
         });
     } catch (error) {
-        console.error(`[notifications] read failed: ${error.message}`);
+        logFailure('[notifications] read failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -150,7 +141,7 @@ router.post('/read-all', auth, async (req, res) => {
             updated: result.count,
         });
     } catch (error) {
-        console.error(`[notifications] read-all failed: ${error.message}`);
+        logFailure('[notifications] read-all failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });

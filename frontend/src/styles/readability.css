@@ -1,0 +1,51 @@
+/* Keep the existing typefaces and heading hierarchy; strengthen reading text. */
+:root { --color-text-muted: #515b6b; }
+html[data-app-surface='workspace'] body,
+html[data-app-surface='workspace'] .zk-workspace,
+html .auth-screen,
+html .auth-dialog { font-weight: 500; }
+
+.zk-workspace :is(.font-light, .font-extralight, .font-thin),
+.auth-screen :is(.font-light, .font-extralight, .font-thin) { font-weight: 500; }
+html[data-app-surface='workspace'] :is(input, textarea, select) { font-weight: 500; }
+html[data-app-surface='workspace'] :is(button, a)[data-slot='button'] { font-weight: 500; }
+html[data-app-surface='workspace'] :is(button, a)[data-slot='button'][data-variant='outline'] { color: #40536d; }
+html[data-app-surface='workspace'] :is(button, a)[data-slot='button'][data-variant='ghost'] { color: #4b5f78; }
+.zk-workspace :is(.zk-w-breadcrumb strong, .zk-w-inbox-empty strong, .zk-w-notification strong, .zk-unlock-form label),
+html[data-app-surface='workspace'] body th { font-weight: 500; }
+
+/* Metadata remains secondary through size and spacing, not faint strokes. */
+.zk-settings .zk-settings-control .text-muted-foreground { color: #4b5f78; font-weight: 500; }
+.zk-settings .zk-settings-control p.uppercase { color: #405775; font-weight: 500; }
+.zk-workspace .zk-breach-incidents dt { color: #625347; font-weight: 500; }
+.zk-workspace .zk-breach-incidents dd { color: #4d4035; font-weight: 500; }
+.zk-workspace .zk-breach-incident-email { color: #5b4b40; font-weight: 500; }
+.zk-workspace .zk-breach-incidents article > header > span { color: #745232; font-weight: 500; }
+.zk-workspace .zk-travel-item-copy p { color: #496354; font-weight: 500; }
+.zk-workspace .zk-travel-item-copy small { color: #4d6255; font-size: 11px; font-weight: 500; }
+
+/* Auth/public reading copy was inheriting 300. Keep dark-surface colors intact. */
+html .zk-marketing, html .zk-plans, html .zk-mobile-panel { font-weight: 400; }
+html .zk-marketing p, html .zk-plans-heading > p,
+html .zk-dropdown-intro p, html .zk-dropdown-link p,
+html .zk-announcement-inner, html .zk-dropdown-eyebrow { font-weight: 400; }
+html .auth-dialog :is(.auth-link, .auth-secondary), html .auth-key-box p { font-weight: 500; }
+
+/* Composite search fields have a visible :focus-within ring on their wrapper. */
+html[data-app-surface='workspace'] :is(
+  .zk-access-search,
+  .zk-od-table-tools > label,
+  .zk-ov-search,
+  .zk-act-search,
+  .zk-dev-search,
+  .zk-history-search,
+  .zk-import-search,
+  .zk-share-search,
+  .zk-travel-search
+) > input {
+  --workspace-field-background: transparent;
+  --workspace-field-radius: 0;
+  border: 0;
+  outline: none;
+  box-shadow: none;
+}

@@ -1,0 +1,62 @@
+// Isolated presentation interactions; no application controllers, APIs or real files.
+const fs=require('node:fs'),path=require('node:path'),assert=require('node:assert/strict');
+const {spawnSync}=require('node:child_process');
+const {pathToFileURL}=require('node:url');
+const {buildSync}=require('esbuild');
+const output=fs.mkdtempSync(path.resolve('../runtime/session-interactions-'));
+const code=`
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {flushSync} from 'react-dom';
+import Devices from './src/components/workspace/DevicesWorkspace';
+import Activity from './src/components/workspace/ActivityWorkspace';
+import History from './src/components/workspace/HistoryWorkspace';
+import Settings, {SETTINGS_SECTIONS} from './src/components/workspace/SettingsWorkspace';
+import {MemoryRouter} from 'react-router-dom';
+import Import from './src/components/workspace/ImportWorkspace';
+import {devicesProps,activityProps,historyProps,importProps} from './scripts/ui-preview-fixtures.cjs';
+let devices={...devicesProps},activity={...activityProps},history={...historyProps,records:Array.from({length:45},(_,i)=>({...historyProps.records[i%6],id:'fictional-history-'+i}))},importer={...importProps};
+let section='profile',profileName='Example User';
+const calls=[];let checks=0;
+const root=createRoot(document.getElementById('root'));
+const recalc=()=>{activity={...activity,filtered:activity.records.filter(record=>(activity.category==='all'||record.category===activity.category)&&(activity.status==='all'||(activity.status==='attention'?['warning','failed','error'].includes(record.status):record.status===activity.status))&&(record.title+' '+record.detail).toLowerCase().includes(activity.query.toLowerCase()))};};
+const render=()=>flushSync(()=>root.render(<MemoryRouter><History {...history} onStatus={value=>{history={...history,status:value};render();}}/><Import {...importer} onSource={sourceId=>{calls.push('source:'+sourceId);importer={...importer,sourceId};render();}}/><Devices {...devices} onTrust={device=>{calls.push('trust:'+device.id);devices={...devices,devices:devices.devices.map(row=>row.id===device.id?{...row,trusted:!row.trusted}:row)};render();}} onRevoke={device=>{calls.push('revoke:'+device.id);devices={...devices,devices:devices.devices.filter(row=>row.id!==device.id)};render();}} onRevokeRemote={()=>{calls.push('revoke:remote');devices={...devices,devices:devices.devices.filter(row=>row.current)};render();}} onCopyFingerprint={()=>calls.push('copy:fingerprint')} onHealthMode={healthMode=>{devices={...devices,healthMode,health:{...devices.health,score:healthMode==='strict'?46:65}};render();}}/><Activity {...activity} onCategory={category=>{activity={...activity,category};recalc();render();}} onStatus={status=>{activity={...activity,status};recalc();render();}} onQuery={query=>{activity={...activity,query};recalc();render();}} onExport={()=>calls.push('export:'+activity.filtered.length)}/><Settings activeSection={section} onSectionChange={value=>{section=value;render();}} unlocked={false} autoLock clipboardClear {...Object.fromEntries(SETTINGS_SECTIONS.map(item=>[item.id,<div className="zk-settings-control"><h2>{item.label}</h2>{item.id==='profile'&&<input aria-label="Example profile name" value={profileName} onChange={e=>{profileName=e.target.value;render();}}/>}</div>]))}/></MemoryRouter>));
+const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
+const button=(selector,text)=>$$(selector).find(el=>el.textContent.trim()===text);
+const wait=()=>new Promise(resolve=>setTimeout(resolve,70));
+const check=(condition,label)=>{if(!condition)throw Error(label);checks++;};
+const input=(selector,value)=>{const el=$(selector);Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(el,value);el.dispatchEvent(new Event('input',{bubbles:true}));};
+const select=(selector,value)=>{const el=$(selector);el.value=value;el.dispatchEvent(new Event('change',{bubbles:true}));};
+(async()=>{
+render();await wait();
+for(const selector of ['.zk-history-scroll','.zk-import-source-list']){const el=$(selector);check(el.scrollHeight>el.clientHeight,selector+' has actual inner overflow');el.scrollTop=45;check(el.scrollTop>0,selector+' scrolls independently');}
+check($$('.zk-history-event').length===12,'History initially renders 12 records');$('.zk-history-more').click();await wait();check($$('.zk-history-event').length===24,'History can load another batch within its box');
+button('.zk-history-filters button','Info').click();await wait();check($$('.zk-history-event-meta em').every(el=>el.textContent==='Info'),'History filter still works inside scroller');
+input('[aria-label="Search import sources"]','1Password');await wait();check($$('.zk-import-source-list>button').length===1,'Import source search includes full catalog');$('.zk-import-source-list>button').click();await wait();check(calls.includes('source:onepassword'),'Source selection delegates correct ID');
+check($('.zk-dev-detail').textContent.includes('Example work browser'),'Current device selected initially');$$('.zk-dev-list-row')[1].click();await wait();check($('.zk-dev-detail').textContent.includes('Example phone'),'Device selection updates detail pane');
+button('.zk-dev-detail button','Remove trust').click();await wait();check(calls.includes('trust:fictional-phone')&&$('.zk-dev-detail').textContent.includes('Mark as trusted'),'Trust delegates existing action and reflects changed state');
+button('.zk-dev-detail button','Sign out session').click();await wait();check($('.zk-dev-confirm')&&!calls.some(call=>call.startsWith('revoke:')),'Sign out first requires confirmation');button('.zk-dev-confirm button','Cancel').click();await wait();check(!$('.zk-dev-confirm')&&!calls.some(call=>call.startsWith('revoke:')),'Sign out cancel is non-mutating');
+button('.zk-dev-detail button','Sign out session').click();await wait();button('.zk-dev-confirm button','Confirm sign out').click();await wait();check(calls.includes('revoke:fictional-phone')&&devices.devices.some(device=>device.current),'Confirmed sign out affects only selected other device');
+button('.zk-dev-inventory>header button','Sign out other sessions').click();await wait();button('.zk-dev-confirm button','Confirm sign out').click();await wait();check(devices.devices.length===1&&devices.devices[0].current,'Bulk sign out preserves current device');
+button('.zk-fingerprint-footer button','Copy fingerprint').click();check(calls.includes('copy:fingerprint'),'Fingerprint delegates copy without accessing the clipboard');
+button('.zk-dev-health-modes button','strict').click();await wait();check(devices.healthMode==='strict','Review mode switch delegates state');check($('.zk-review-dial').getAttribute('aria-valuenow')==='46'&&$('.zk-review-arc').getAttribute('stroke-dashoffset')==='54','Review dial and value update together');
+button('.zk-act-categories button','Access logs').click();await wait();check($$('.zk-act-event-name').length===2,'Activity category filter');select('[aria-label="Activity outcome"]','failed');await wait();check($$('.zk-act-event-name').length===1&&$('.zk-act-event-name').textContent.includes('Login failed'),'Outcome composes with category');
+$('.zk-act-events summary').click();check($('.zk-act-events details').open,'Activity event expands');button('.zk-act-heading button','Export locked PDF').click();check(calls.includes('export:1'),'PDF callback gets current filtered context without real download');
+input('[aria-label="Search activity"]','does not exist');await wait();check($('.zk-act-empty').textContent.includes('No matching events'),'Activity no-match state');button('.zk-act-empty button','Reset filters').click();await wait();check($$('.zk-act-event-name').length===6,'Reset restores categories, outcome and search');
+$('.zk-act-latest button').click();await wait();check($$('.zk-act-event-name').length===2&&activity.status==='attention','Review shortcut selects all flagged outcomes');
+devices={...devices,managementAvailable:false,devices:devicesProps.devices.filter(device=>!device.current)};render();await wait();check($$('.zk-dev-detail footer button').every(el=>el.disabled),'Fallback disables trust and revoke controls');
+check(!$('.zk-review-dial').hasAttribute('aria-valuenow'),'Unavailable registry hides numeric review score');
+input('[aria-label="Example profile name"]','Example edited name');await wait();
+for(const item of SETTINGS_SECTIONS){button('.zk-settings-navigation button',item.label).click();await wait();check($('.zk-settings-panel').dataset.section===item.id&&document.activeElement.id==='zk-settings-panel','Settings navigation and keyboard focus: '+item.id);}
+button('.zk-settings-navigation button','Your profile').click();await wait();check($('[aria-label="Example profile name"]').value==='Example edited name','Settings section changes preserve parent-controlled field state');check($('.zk-settings-vault-state').textContent.includes('Vault locked'),'Settings header reflects actual locked state');
+return {passed:true,checks,calls};
+})().catch(error=>({passed:false,checks,calls,error:error.message})).then(result=>{const pre=document.createElement('pre');pre.id='session-result';pre.textContent=JSON.stringify(result);document.body.append(pre);});
+`;
+const built=buildSync({stdin:{contents:code,resolveDir:process.cwd(),loader:'jsx'},jsx:'automatic',bundle:true,write:false,minify:true,format:'iife',platform:'browser',alias:{'@':path.resolve('src')},loader:{'.css':'empty'},define:{'process.env.NODE_ENV':'"production"'}});
+const css=['history','import','devices','activity','settings'].map(name=>fs.readFileSync('src/styles/'+name+'-workspace.css','utf8')).join('\n')+fs.readFileSync('src/styles/device-review-cards.css','utf8');
+const html=path.join(output,'fixture.html');
+fs.writeFileSync(html,`<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;"><style>*{box-sizing:border-box}body{font-family:Arial,sans-serif;margin:24px}#root{max-width:1100px;margin:auto;display:grid;gap:40px}button,input,select{font:inherit}${css}</style></head><body><div id="root"></div><script>${built.outputFiles[0].text.replaceAll('</script','<\\/script')}</script></body></html>`);
+const result=spawnSync('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',['--headless','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--disable-extensions','--user-data-dir='+path.join(output,'profile'),'--window-size=1200,900','--virtual-time-budget=12000','--dump-dom',pathToFileURL(html).href],{windowsHide:true,encoding:'utf8',timeout:30000,maxBuffer:5*1024*1024});
+if(result.error)throw result.error;
+const match=result.stdout.match(/<pre id="session-result">([^<]+)<\/pre>/);assert.ok(match,'Offline interactions must finish');
+const measured=JSON.parse(match[1].replaceAll('&quot;','"'));fs.writeFileSync(path.join(output,'results.json'),JSON.stringify(measured,null,2));console.log(JSON.stringify(measured));assert.ok(measured.passed,measured.error);console.log('RESULTS='+output);

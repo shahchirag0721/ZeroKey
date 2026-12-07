@@ -1,5 +1,8 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import LoadingState, { WorkspaceLoadError } from '@/components/LoadingState';
 import { useSearchParams } from 'react-router-dom';
+import { useWorkspaceLifetime } from '@/hooks/useWorkspaceLifetime';
+import { beginVaultRead } from '@/lib/vaultOperationGuard';
 import axios from 'axios';
 import { AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { toast } from 'sonner';
@@ -499,12 +502,86 @@ function toShortTargetLabel(event: OrganizationActivityEvent) {
 
 export default function AdminConsolePage() {
   const [searchParams, setSearchParams] = useSearchParams();
-  const activeTab = normalizeAdminTab(searchParams.get('tab'));
   const requestedOrganizationId = String(searchParams.get('org') || '').trim();
   const [organizations, setOrganizations] = useState<AdminOrganizationSummary[]>([]);
-  const [selectedOrganizationId, setSelectedOrganizationId] = useState('');
-  const [isOrganizationsLoading, setIsOrganizationsLoading] = useState(false);
+  const [isOrganizationsLoading, setIsOrganizationsLoading] = useState(true);
+  const [directoryFailed, setDirectoryFailed] = useState(false);
+  const [directoryFailure, setDirectoryFailure] = useState<unknown>(null);
+  const directoryRequest = useRef(0);
+  const selectedOrganization = organizations.find((org) => org.id === requestedOrganizationId) ?? organizations[0] ?? null;
+
+  const refreshOrganizations = useCallback(async () => {
+    const request = ++directoryRequest.current;
+    try {
+      setIsOrganizationsLoading(true);
+      const rows = await listAdminOrganizations();
+      if (request !== directoryRequest.current) return;
+      setOrganizations(rows);
+      setDirectoryFailed(false);
+      setDirectoryFailure(null);
+    } catch (error: unknown) {
+      if (request !== directoryRequest.current) return;
+      setDirectoryFailed(true);
+      setDirectoryFailure(error);
+      toast.error(getApiErrorMessage(error, 'Unable to load organizations.'));
+    } finally {
+      if (request === directoryRequest.current) setIsOrganizationsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshOrganizations();
+    return () => { directoryRequest.current += 1; };
+  }, [refreshOrganizations]);
+
+  const selectOrganization = useCallback((id: string) => {
+    if (!organizations.some((organization) => organization.id === id)) return;
+    setSearchParams((current) => {
+      const next = new URLSearchParams(current);
+      next.set('org', id);
+      return next;
+    }, { replace: true });
+  }, [organizations, setSearchParams]);
+
+  useEffect(() => {
+    if (selectedOrganization && selectedOrganization.id !== requestedOrganizationId) selectOrganization(selectedOrganization.id);
+  }, [requestedOrganizationId, selectedOrganization, selectOrganization]);
+
+  // Every tenant owns its own resource state, pending actions and secret input fields.
+  return <AdminOrganizationWorkspace
+    key={JSON.stringify([selectedOrganization?.id, selectedOrganization?.memberId, selectedOrganization?.role])}
+    organizations={organizations}
+    selectedOrganization={selectedOrganization}
+    selectOrganization={selectOrganization}
+    isOrganizationsLoading={isOrganizationsLoading}
+    directoryFailed={directoryFailed}
+    directoryFailure={directoryFailure}
+    refreshOrganizations={refreshOrganizations}
+  />;
+}
+
+function AdminOrganizationWorkspace({
+  organizations, selectedOrganization, selectOrganization, isOrganizationsLoading,
+  directoryFailed, directoryFailure, refreshOrganizations,
+}: {
+  organizations: AdminOrganizationSummary[];
+  selectedOrganization: AdminOrganizationSummary | null;
+  selectOrganization: (id: string) => void;
+  isOrganizationsLoading: boolean;
+  directoryFailed: boolean;
+  directoryFailure: unknown;
+  refreshOrganizations: () => Promise<void>;
+}) {
+  const [searchParams, setSearchParams] = useSearchParams();
+  const activeTab = normalizeAdminTab(searchParams.get('tab'));
+  const selectedOrganizationId = selectedOrganization?.id ?? '';
+  const getLifetime = useWorkspaceLifetime(selectedOrganizationId);
+  const [contentFailure, setContentFailure] = useState<unknown>(null);
   const [isDataLoading, setIsDataLoading] = useState(false);
+  const [readyOrganizationId, setReadyOrganizationId] = useState('');
+  const [failedOrganizationId, setFailedOrganizationId] = useState('');
+  const adminRequest = useRef(0);
+  const approvalRequest = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const timerId = window.setTimeout(() => {
@@ -579,24 +656,20 @@ export default function AdminConsolePage() {
   const [billingProviderActionUpdatingKey, setBillingProviderActionUpdatingKey] = useState('');
   const [approvalDecisionQueueKey, setApprovalDecisionQueueKey] = useState('');
 
-  const selectedOrganization = useMemo(
-    () => organizations.find((org) => org.id === selectedOrganizationId) || null,
-    [organizations, selectedOrganizationId],
-  );
-
   const adminRoleScope = getAdminRoleScope(selectedOrganization?.role || '');
+  const activeRoleContext = readyOrganizationId === selectedOrganizationId ? adminOverview?.roleContext : undefined;
 
   const activeDelegatedPersonas = useMemo(
-    () => adminOverview?.roleContext.delegatedPersonas || selectedOrganization?.delegatedPersonas || [],
-    [adminOverview?.roleContext.delegatedPersonas, selectedOrganization?.delegatedPersonas],
+    () => activeRoleContext?.delegatedPersonas || selectedOrganization?.delegatedPersonas || [],
+    [activeRoleContext?.delegatedPersonas, selectedOrganization?.delegatedPersonas],
   );
   const roleContextAllowedTabs = useMemo(
-    () => adminOverview?.roleContext.allowedTabs || selectedOrganization?.allowedTabs || [],
-    [adminOverview?.roleContext.allowedTabs, selectedOrganization?.allowedTabs],
+    () => activeRoleContext?.allowedTabs || selectedOrganization?.allowedTabs || [],
+    [activeRoleContext?.allowedTabs, selectedOrganization?.allowedTabs],
   );
   const roleContextAdminCapabilities = useMemo(
-    () => adminOverview?.roleContext.adminCapabilities || selectedOrganization?.adminCapabilities || [],
-    [adminOverview?.roleContext.adminCapabilities, selectedOrganization?.adminCapabilities],
+    () => activeRoleContext?.adminCapabilities || selectedOrganization?.adminCapabilities || [],
+    [activeRoleContext?.adminCapabilities, selectedOrganization?.adminCapabilities],
   );
   const roleContextAdminCapabilitySet = useMemo(
     () => new Set(roleContextAdminCapabilities.map((capability) => String(capability || '').trim()).filter(Boolean)),
@@ -652,45 +725,10 @@ export default function AdminConsolePage() {
     [adminRoleScope, roleContextAllowedTabs],
   );
 
-  const refreshOrganizations = useCallback(async () => {
-    try {
-      setIsOrganizationsLoading(true);
-      const rows = await listAdminOrganizations();
-      setOrganizations(rows);
-      setSelectedOrganizationId((previous) => {
-        if (previous && rows.some((row) => row.id === previous)) return previous;
-        if (requestedOrganizationId && rows.some((row) => row.id === requestedOrganizationId)) return requestedOrganizationId;
-        return rows[0]?.id || '';
-      });
-    } catch (error: unknown) {
-      toast.error(getApiErrorMessage(error, 'Unable to load organizations.'));
-      setOrganizations([]);
-      setSelectedOrganizationId('');
-    } finally {
-      setIsOrganizationsLoading(false);
-    }
-  }, [requestedOrganizationId]);
-
-  useEffect(() => {
-    void refreshOrganizations();
-  }, [refreshOrganizations]);
-
-  useEffect(() => {
-    if (!requestedOrganizationId) return;
-    if (requestedOrganizationId === selectedOrganizationId) return;
-    if (!organizations.some((org) => org.id === requestedOrganizationId)) return;
-    setSelectedOrganizationId(requestedOrganizationId);
-  }, [organizations, requestedOrganizationId, selectedOrganizationId]);
-
-  useEffect(() => {
-    if (!selectedOrganizationId) return;
-    if (requestedOrganizationId === selectedOrganizationId) return;
-    const next = new URLSearchParams(searchParams);
-    next.set('org', selectedOrganizationId);
-    setSearchParams(next, { replace: true });
-  }, [requestedOrganizationId, searchParams, selectedOrganizationId, setSearchParams]);
-
   const refreshAdminData = useCallback(async (organizationId: string) => {
+    const lifetime = getLifetime();
+    if (!lifetime || organizationId !== selectedOrganizationId) return;
+    const request = ++adminRequest.current;
     if (!organizationId) {
       setMembers([]);
       setMemberStats(EMPTY_MEMBER_STATS);
@@ -768,6 +806,7 @@ export default function AdminConsolePage() {
         fetchAdminBillingState(organizationId).catch(() => null),
       ]);
 
+      if (lifetime !== getLifetime() || request !== adminRequest.current) return;
       setAdminOverview(adminOverviewPayload);
       setMembers(membersPayload.members);
       setMemberStats(membersPayload.stats);
@@ -785,9 +824,6 @@ export default function AdminConsolePage() {
       setIntegrations(integrationsPayload.settings);
       setIntegrationDraft(integrationsPayload.settings);
       setPolicyDraft(policiesPayload.policy);
-      setApprovalConfig(DEFAULT_APPROVAL_CONFIG);
-      setApprovalMatrixDraft([]);
-      setApprovalQueue([]);
       setIdentityDraft(identityPayload.settings);
       setIdentityProviderTestEndpoint(identityPayload.settings.scimBaseUrl || '');
       setLastPolicyUpdatedAt(policiesPayload.updatedAt || '');
@@ -816,7 +852,14 @@ export default function AdminConsolePage() {
       setBillingSubscriptionDraft(resolvedBillingState.subscription);
       setBillingLifecycleDraft(buildBillingLifecycleDraftFromState(resolvedBillingState));
       setBillingLifecycleQuote(null);
+      setFailedOrganizationId('');
+      setReadyOrganizationId(organizationId);
+      setContentFailure(null);
     } catch (error: unknown) {
+      if (lifetime !== getLifetime() || request !== adminRequest.current) return;
+      setFailedOrganizationId(organizationId);
+      setContentFailure(error);
+      setReadyOrganizationId('');
       setAdminOverview(null);
       setContinuityStatusDraftByPackageId({});
       setIsContinuityPackageCreating(false);
@@ -843,12 +886,15 @@ export default function AdminConsolePage() {
         toast.error(getApiErrorMessage(error, 'Unable to load admin console data.'));
       }
     } finally {
-      setIsDataLoading(false);
+      if (lifetime === getLifetime() && request === adminRequest.current) setIsDataLoading(false);
     }
-  }, []);
+  }, [getLifetime, selectedOrganizationId]);
 
   useEffect(() => {
     if (!selectedOrganizationId || !canUseAdminConsole) {
+      setReadyOrganizationId('');
+      setFailedOrganizationId('');
+      setIsDataLoading(false);
       setMembers([]);
       setMemberStats(EMPTY_MEMBER_STATS);
       setGroups([]);
@@ -907,6 +953,7 @@ export default function AdminConsolePage() {
       return;
     }
     void refreshAdminData(selectedOrganizationId);
+    return () => { adminRequest.current += 1; };
   }, [canUseAdminConsole, refreshAdminData, selectedOrganizationId]);
 
   useEffect(() => {
@@ -1207,12 +1254,12 @@ export default function AdminConsolePage() {
   }, [billingInsights.pendingPercent, billingInsights.utilizationPercent]);
   const billingReconciliationStatusTone = useMemo(() => {
     if (billingState.reconciliation.status === 'critical') {
-      return 'border-rose-500/35 bg-rose-500/10 text-rose-100';
+      return 'border-rose-500/35 bg-rose-500/10 text-rose-700';
     }
     if (billingState.reconciliation.status === 'warning') {
-      return 'border-amber-500/35 bg-amber-500/10 text-amber-100';
+      return 'border-amber-500/35 bg-amber-500/10 text-amber-700';
     }
-    return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-100';
+    return 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700';
   }, [billingState.reconciliation.status]);
   const billingProviderActions = useMemo<AdminBillingProviderAction[]>(() => (
     billingState.webhookEvents
@@ -1295,10 +1342,15 @@ export default function AdminConsolePage() {
   }, [selectedOrganizationId]);
 
   const handleRefreshApprovalQueue = useCallback(async (notify = true) => {
-    if (!selectedOrganizationId) return;
+    const lifetime = getLifetime();
+    if (!selectedOrganizationId || !lifetime) return;
+    const request = beginVaultRead(lifetime, approvalRequest.current);
+    approvalRequest.current = request;
+    const isCurrent = () => !request.signal.aborted && getLifetime() === lifetime;
     try {
       setIsApprovalQueueLoading(true);
-      const snapshot = await listOrganizationApprovalQueue(selectedOrganizationId);
+      const snapshot = await listOrganizationApprovalQueue(selectedOrganizationId, request.signal);
+      if (!isCurrent()) return;
       setApprovalQueue(snapshot.pending);
       setApprovalConfig(snapshot.config);
       setApprovalMatrixDraft(snapshot.config.matrix);
@@ -1306,13 +1358,13 @@ export default function AdminConsolePage() {
         toast.success('Approval queue refreshed.');
       }
     } catch (error: unknown) {
-      if (notify) {
+      if (isCurrent() && notify) {
         toast.error(getApiErrorMessage(error, 'Unable to refresh approval queue.'));
       }
     } finally {
-      setIsApprovalQueueLoading(false);
+      if (isCurrent()) setIsApprovalQueueLoading(false);
     }
-  }, [selectedOrganizationId]);
+  }, [getLifetime, selectedOrganizationId]);
 
   const handleSaveApprovalConfig = useCallback(async () => {
     if (!selectedOrganizationId) return;
@@ -1492,11 +1544,11 @@ export default function AdminConsolePage() {
       setLastScimSyncResult(result.sync);
       setLastIdentityUpdatedAt(new Date().toISOString());
       if (result.sync.status === 'failed') {
-        toast.error('SCIM sync completed with failure.');
+        toast.error('SCIM discovery failed.');
       } else if (result.sync.status === 'warning') {
-        toast.warning('SCIM sync completed with warnings.');
+        toast.warning('SCIM discovery completed with warnings.');
       } else {
-        toast.success('SCIM sync completed.');
+        toast.success(`SCIM discovery found ${result.sync.discoveredMembers ?? 0} users and ${result.sync.discoveredGroups ?? 0} groups.`);
       }
     } catch (error: unknown) {
       toast.error(getApiErrorMessage(error, 'Unable to run SCIM sync now.'));
@@ -2260,15 +2312,12 @@ export default function AdminConsolePage() {
 
   useEffect(() => {
     if (!selectedOrganizationId || activeTab !== 'approvals-exceptions') return;
-    if (!canUseAdminConsole) return;
+    if (!canUseAdminConsole || readyOrganizationId !== selectedOrganizationId) return;
     void handleRefreshApprovalQueue(false);
-  }, [activeTab, canUseAdminConsole, handleRefreshApprovalQueue, selectedOrganizationId]);
+  }, [activeTab, canUseAdminConsole, handleRefreshApprovalQueue, readyOrganizationId, selectedOrganizationId]);
 
-  const panelLoadingFallback = (
-    <section className="rounded-xl border border-white/10 bg-slate-950/35 p-4 text-sm text-slate-300">
-      Loading admin tools...
-    </section>
-  );
+  const panelLoadingFallback = <LoadingState workspace title="Opening Admin Console" description="Loading administration tools for this organization." />;
+  const activeDataReady = readyOrganizationId === selectedOrganizationId;
 
   return (
     <div className="space-y-8 max-w-7xl mx-auto">
@@ -2278,7 +2327,7 @@ export default function AdminConsolePage() {
         roleLabels={ROLE_LABELS}
         isOrganizationsLoading={isOrganizationsLoading}
         isDataLoading={isDataLoading}
-        onSelectOrganization={setSelectedOrganizationId}
+        onSelectOrganization={selectOrganization}
         onRefreshOrganizations={() => {
           void refreshOrganizations();
         }}
@@ -2291,8 +2340,12 @@ export default function AdminConsolePage() {
         onSelectTab={selectAdminTab}
       />
 
-      {!selectedOrganization ? (
-        <section className="rounded-xl border border-white/10 bg-slate-950/35 p-4 text-sm text-slate-300">
+      {!selectedOrganization && isOrganizationsLoading && !directoryFailed ? panelLoadingFallback : null}
+      {!selectedOrganization && directoryFailed ? (
+        <WorkspaceLoadError title="Couldn’t load managed organizations" error={directoryFailure} retrying={isOrganizationsLoading} onRetry={refreshOrganizations} />
+      ) : null}
+      {!selectedOrganization && !isOrganizationsLoading && !directoryFailed ? (
+        <section className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
           Select an organization to open Admin Console controls.
         </section>
       ) : null}
@@ -2300,10 +2353,10 @@ export default function AdminConsolePage() {
       {selectedOrganization && !canUseAdminConsole ? (
         <section className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4">
           <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 h-5 w-5 text-amber-300" />
+            <AlertTriangle className="mt-0.5 h-5 w-5 text-amber-700" />
             <div>
-              <p className="text-sm font-semibold text-amber-100">Admin access is role-protected</p>
-              <p className="mt-1 text-sm text-amber-100/90">
+              <p className="text-sm font-semibold text-amber-700">Admin access is role-protected</p>
+              <p className="mt-1 text-sm text-amber-700">
                 Current role: <span className="font-semibold">{ROLE_LABELS[selectedOrganization.role]}</span>. Delegated admin role required for this workspace.
               </p>
             </div>
@@ -2311,7 +2364,13 @@ export default function AdminConsolePage() {
         </section>
       ) : null}
 
-      {selectedOrganization && canUseAdminConsole && activeTab === 'dashboard' ? (
+      {selectedOrganization && canUseAdminConsole && !activeDataReady ? (
+        failedOrganizationId === selectedOrganizationId
+          ? <WorkspaceLoadError title="Couldn’t load Admin Console" error={contentFailure} retrying={isDataLoading} onRetry={() => refreshAdminData(selectedOrganizationId)} />
+          : panelLoadingFallback
+      ) : null}
+
+      {selectedOrganization && canUseAdminConsole && activeDataReady && activeTab === 'dashboard' ? (
         <Suspense fallback={panelLoadingFallback}>
           <AdminConsoleDashboardPanel
             selectedOrganizationName={selectedOrganization.name}
@@ -2350,7 +2409,7 @@ export default function AdminConsolePage() {
         </Suspense>
       ) : null}
 
-      {selectedOrganization && canUseAdminConsole && activeTab === 'members-admin' ? (
+      {selectedOrganization && canUseAdminConsole && activeDataReady && activeTab === 'members-admin' ? (
         <Suspense fallback={panelLoadingFallback}>
           <AdminConsoleMembersAdminPanel
             privilegedMembers={privilegedMembers}
@@ -2381,7 +2440,7 @@ export default function AdminConsolePage() {
         </Suspense>
       ) : null}
 
-      {selectedOrganization && canUseAdminConsole && activeTab === 'groups-admin' ? (
+      {selectedOrganization && canUseAdminConsole && activeDataReady && activeTab === 'groups-admin' ? (
         <Suspense fallback={panelLoadingFallback}>
           <AdminConsoleGroupsAdminPanel
             groups={groups}
@@ -2390,7 +2449,7 @@ export default function AdminConsolePage() {
         </Suspense>
       ) : null}
 
-      {selectedOrganization && canUseAdminConsole && activeTab === 'policies' ? (
+      {selectedOrganization && canUseAdminConsole && activeDataReady && activeTab === 'policies' ? (
         <Suspense fallback={panelLoadingFallback}>
           <AdminConsolePoliciesPanel
             canEditAdminPolicies={canEditAdminPolicies}
@@ -2412,7 +2471,7 @@ export default function AdminConsolePage() {
         </Suspense>
       ) : null}
 
-      {selectedOrganization && canUseAdminConsole && activeTab === 'approvals-exceptions' ? (
+      {selectedOrganization && canUseAdminConsole && activeDataReady && activeTab === 'approvals-exceptions' ? (
         <Suspense fallback={panelLoadingFallback}>
           <AdminConsoleApprovalsPanel
             canDecideApprovals={canDecideAdminApprovals}
@@ -2444,7 +2503,7 @@ export default function AdminConsolePage() {
         </Suspense>
       ) : null}
 
-      {selectedOrganization && canUseAdminConsole && activeTab === 'identity-integrations' ? (
+      {selectedOrganization && canUseAdminConsole && activeDataReady && activeTab === 'identity-integrations' ? (
         <Suspense fallback={panelLoadingFallback}>
           <AdminConsoleIdentityIntegrationsPanel
             canEditAdminIdentity={canEditAdminIdentity}
@@ -2487,7 +2546,7 @@ export default function AdminConsolePage() {
         </Suspense>
       ) : null}
 
-      {selectedOrganization && canUseAdminConsole && activeTab === 'audit-logs' ? (
+      {selectedOrganization && canUseAdminConsole && activeDataReady && activeTab === 'audit-logs' ? (
         <Suspense fallback={panelLoadingFallback}>
           <AdminConsoleAuditLogsPanel
             reportReadinessLabel={reportReadinessLabel}
@@ -2502,7 +2561,7 @@ export default function AdminConsolePage() {
         </Suspense>
       ) : null}
 
-      {selectedOrganization && canUseAdminConsole && activeTab === 'recovery-continuity' ? (
+      {selectedOrganization && canUseAdminConsole && activeDataReady && activeTab === 'recovery-continuity' ? (
         <Suspense fallback={panelLoadingFallback}>
           <AdminConsoleRecoveryContinuityPanel
             continuityReadinessLabel={continuityReadinessLabel}
@@ -2533,7 +2592,7 @@ export default function AdminConsolePage() {
         </Suspense>
       ) : null}
 
-      {selectedOrganization && canUseAdminConsole && activeTab === 'billing' ? (
+      {selectedOrganization && canUseAdminConsole && activeDataReady && activeTab === 'billing' ? (
         <Suspense fallback={panelLoadingFallback}>
           <AdminConsoleBillingPanel
             selectedOrganizationRole={selectedOrganization.role}
@@ -2590,7 +2649,7 @@ export default function AdminConsolePage() {
         </Suspense>
       ) : null}
 
-      {selectedOrganization && canUseAdminConsole && activeTab === 'integrations' ? (
+      {selectedOrganization && canUseAdminConsole && activeDataReady && activeTab === 'integrations' ? (
         <Suspense fallback={panelLoadingFallback}>
           <AdminConsoleIntegrationsPanel
             canEditAdminIntegrations={canEditAdminIntegrations}
@@ -2629,12 +2688,12 @@ export default function AdminConsolePage() {
       ) : null}
 
       {isDataLoading ? (
-        <section className="rounded-2xl border border-white/10 bg-background/30 p-4 text-xs text-slate-400">
+        <section className="rounded-2xl border border-border bg-background/30 p-4 text-xs text-muted-foreground">
           Syncing admin console data...
         </section>
       ) : null}
 
-      <section className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-4 text-xs text-emerald-100">
+      <section className="rounded-2xl border border-emerald-500/20 bg-emerald-500/10 p-4 text-xs text-emerald-700">
         <div className="flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4" />
           Admin Console is separated from Organization workspace and aligned to Admin whitepaper domains.

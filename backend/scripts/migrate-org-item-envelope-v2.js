@@ -1,6 +1,3 @@
-require('dotenv').config();
-
-const prisma = require('../prisma/client');
 const { decryptAtRest, encryptAtRest, isBase64 } = require('../lib/security');
 
 const ORG_ITEM_ENVELOPE_V2_KIND = 'organization-item-envelope-v2';
@@ -135,6 +132,14 @@ function classifyAndMaybeConvert(rawCiphertext, createdAt) {
         return { status: 'already_v2', convertedCiphertext: safeCiphertext };
     }
 
+    const kind = String(parsed.kind || '').trim();
+    if (
+        (Object.hasOwn(parsed, 'v') && parsed.v !== 1 && parsed.v !== '1')
+        || /-v(?:[2-9]|[1-9][0-9]+)$/.test(kind)
+    ) {
+        return { status: 'preserved_versioned_payload', convertedCiphertext: '' };
+    }
+
     const collector = { plainFieldDetected: false };
     const fields = {};
     for (const canonicalField of Object.keys(FIELD_ALIASES)) {
@@ -191,8 +196,8 @@ function bump(counter, key) {
     counter[key] = Number(counter[key] || 0) + 1;
 }
 
-async function tableColumns(tableName) {
-    const rows = await prisma.$queryRawUnsafe(`PRAGMA table_info(${tableName})`);
+async function tableColumns(client, tableName) {
+    const rows = await client.$queryRawUnsafe(`PRAGMA table_info(${tableName})`);
     return new Set(
         (Array.isArray(rows) ? rows : [])
             .map((row) => String(row?.name || '').trim())
@@ -200,13 +205,12 @@ async function tableColumns(tableName) {
     );
 }
 
-async function syncV2TagsIfSupported(tableName, rowId) {
-    const columns = await tableColumns(tableName);
+async function syncV2TagsIfSupported(client, tableName, columns, rowId) {
     const hasCipher = columns.has('ciphertextVersion') && columns.has('ciphertextKind');
     if (!hasCipher) return;
     const hasWrap = columns.has('wrapHintVersion') && columns.has('wrapHintKind');
     if (hasWrap) {
-        await prisma.$executeRawUnsafe(
+        await client.$executeRawUnsafe(
             `UPDATE ${tableName} SET ciphertextVersion = 2, ciphertextKind = ?, wrapHintVersion = COALESCE(wrapHintVersion, 2), wrapHintKind = COALESCE(NULLIF(wrapHintKind, ''), ?) WHERE id = ?`,
             ORG_ITEM_ENVELOPE_V2_KIND,
             'organization-item-wrap-hint',
@@ -214,7 +218,7 @@ async function syncV2TagsIfSupported(tableName, rowId) {
         );
         return;
     }
-    await prisma.$executeRawUnsafe(
+    await client.$executeRawUnsafe(
         `UPDATE ${tableName} SET ciphertextVersion = 2, ciphertextKind = ? WHERE id = ?`,
         ORG_ITEM_ENVELOPE_V2_KIND,
         String(rowId)
@@ -222,6 +226,7 @@ async function syncV2TagsIfSupported(tableName, rowId) {
 }
 
 async function migrateModel({
+    client,
     modelName,
     tableName,
     rows,
@@ -234,6 +239,7 @@ async function migrateModel({
         updated: 0,
         samples: [],
     };
+    const columns = apply ? await tableColumns(client, tableName) : new Set();
 
     for (const row of rows) {
         const rawCiphertext = decryptAtRest(row.ciphertext, 'orgs.item_ciphertext');
@@ -257,25 +263,26 @@ async function migrateModel({
         if (!apply) continue;
 
         const encryptedAtRest = encryptAtRest(result.convertedCiphertext, 'orgs.item_ciphertext');
-        if (modelName === 'organizationItem') {
-            await prisma.organizationItem.update({
-                where: { id: row.id },
+        const updated = await client.$transaction(async (tx) => {
+            const result = await tx[modelName].updateMany({
+                where: { id: row.id, ciphertext: row.ciphertext },
                 data: { ciphertext: encryptedAtRest },
             });
-        } else {
-            await prisma.organizationItemVersion.update({
-                where: { id: row.id },
-                data: { ciphertext: encryptedAtRest },
-            });
+            if (result.count !== 1) return false;
+            await syncV2TagsIfSupported(tx, tableName, columns, row.id);
+            return true;
+        });
+        if (!updated) {
+            bump(summary.statusCounts, 'skipped_changed_since_scan');
+            continue;
         }
-        await syncV2TagsIfSupported(tableName, row.id);
         summary.updated += 1;
     }
 
     return summary;
 }
 
-async function main() {
+async function main(prisma) {
     const apply = process.argv.includes('--apply');
     const [items, versions] = await Promise.all([
         prisma.organizationItem.findMany({
@@ -288,20 +295,20 @@ async function main() {
         }),
     ]);
 
-    const [itemSummary, versionSummary] = await Promise.all([
-        migrateModel({
-            modelName: 'organizationItem',
-            tableName: 'OrganizationItem',
-            rows: items,
-            apply,
-        }),
-        migrateModel({
-            modelName: 'organizationItemVersion',
-            tableName: 'OrganizationItemVersion',
-            rows: versions,
-            apply,
-        }),
-    ]);
+    const itemSummary = await migrateModel({
+        client: prisma,
+        modelName: 'organizationItem',
+        tableName: 'OrganizationItem',
+        rows: items,
+        apply,
+    });
+    const versionSummary = await migrateModel({
+        client: prisma,
+        modelName: 'organizationItemVersion',
+        tableName: 'OrganizationItemVersion',
+        rows: versions,
+        apply,
+    });
 
     const output = {
         mode: apply ? 'apply' : 'dry-run',
@@ -314,11 +321,17 @@ async function main() {
     console.log(JSON.stringify(output, null, 2));
 }
 
-main()
-    .catch((error) => {
-        console.error('[org-item-envelope-v2-migration] failed', error);
-        process.exitCode = 1;
-    })
-    .finally(async () => {
-        await prisma.$disconnect().catch(() => null);
-    });
+if (require.main === module) {
+    require('dotenv').config();
+    const prisma = require('../prisma/client');
+    main(prisma)
+        .catch(() => {
+            console.error('[org-item-envelope-v2-migration] failed');
+            process.exitCode = 1;
+        })
+        .finally(async () => {
+            await prisma.$disconnect().catch(() => null);
+        });
+}
+
+module.exports = { classifyAndMaybeConvert };

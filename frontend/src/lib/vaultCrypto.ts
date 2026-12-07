@@ -1,30 +1,34 @@
-import { argon2idAsync } from '@noble/hashes/argon2.js';
 import { normalizeAccountKeyForCrypto } from '@/lib/accountKey';
+import { deriveBrowserArgon2id as deriveArgon2Bytes } from './crypto/browserArgon2.ts';
+import type { Argon2Profile } from './crypto/nobleArgon2.ts';
+import {
+  ARGON2ID_VERSION, IDENTITY_PROOF_ARGON2, MASTER_WRAP_CONTEXT, RECOVERY_WRAP_CONTEXT, VAULT_WRAP_ARGON2,
+} from './crypto/argon2Policy.ts';
+import {
+  DUAL_SECRET_KDF_ALGORITHM, LEGACY_KDF_ALGORITHM, WRAP_NONCE_BYTES as IV_LENGTH_BYTES,
+  WRAP_SALT_BYTES as SALT_LENGTH_BYTES, historicalArgonProfile as getArgon2ProfileFromMaterial,
+  PERSONAL_ITEM_ENVELOPE_CURRENT as VAULT_ITEM_ENCRYPTION_VERSION_AAD, PERSONAL_ITEM_ENVELOPE_LEGACY,
+  isSupportedArgonProfile, isValidVaultKdfMaterial, matchesVaultProfileReadback, parsePersonalItemEnvelope,
+  type RootWrapProfile, type RootWrapPurpose, type VaultKdfMaterial,
+} from '../../../backend/lib/vaultProfileContract.mjs';
+import { normalizeRecoveryKeyInput } from './recoveryKey.ts';
+
+export type { Argon2Profile } from './crypto/nobleArgon2.ts';
+export { generateRecoveryKey, normalizeRecoveryKeyInput } from './recoveryKey.ts';
+export { DUAL_SECRET_KDF_ALGORITHM, LEGACY_KDF_ALGORITHM, isValidVaultKdfMaterial };
+export { VAULT_ITEM_ENCRYPTION_VERSION_AAD, PERSONAL_ITEM_ENVELOPE_LEGACY, parsePersonalItemEnvelope };
+export type { RootWrapProfile, VaultKdfMaterial };
 
 const VAULT_KDF_MATERIAL_KEY = 'zerokey_vault_kdf_material';
 const KEY_LENGTH_BITS = 256;
 const KEY_LENGTH_BYTES = KEY_LENGTH_BITS / 8;
-const IV_LENGTH_BYTES = 12;
-const SALT_LENGTH_BYTES = 16;
 
-const DEFAULT_ARGON2_PROFILE = {
-  memoryKib: 64 * 1024,
-  iterations: 3,
-  parallelism: 1,
-} as const;
+const DEFAULT_ARGON2_PROFILE = VAULT_WRAP_ARGON2;
+const AUTH_ARGON2_PROFILE = IDENTITY_PROOF_ARGON2;
 
-const AUTH_ARGON2_PROFILE = {
-  memoryKib: 32 * 1024,
-  iterations: 2,
-  parallelism: 1,
-} as const;
-
-export const LEGACY_KDF_ALGORITHM = 'argon2id';
-export const DUAL_SECRET_KDF_ALGORITHM = 'argon2id+account-key';
 const HKDF_CONTEXT_PREFIX = 'zerokey:v2:domain:';
 const HKDF_SALT_BYTES = new TextEncoder().encode('zerokey:v2:hkdf-salt');
 export const PERSONAL_VAULT_BINDING_ID = 'personal-vault';
-export const VAULT_ITEM_ENCRYPTION_VERSION_AAD = 2;
 
 export const HKDF_INFO_LABELS = {
   vaultItem: 'vault-item',
@@ -35,35 +39,7 @@ export const HKDF_INFO_LABELS = {
   auditBlob: 'audit-blob',
 } as const;
 
-type Argon2WorkerResponse =
-  | { id: number; ok: true; bytes: ArrayBuffer }
-  | { id: number; ok: false; error?: string };
-
-let argon2Worker: Worker | null = null;
-let argon2RequestId = 0;
-const pendingArgon2 = new Map<
-  number,
-  { resolve: (bytes: Uint8Array) => void; reject: (err: Error) => void }
->();
-
-export type Argon2Profile = {
-  memoryKib: number;
-  iterations: number;
-  parallelism: number;
-};
-
-export type VaultKdfMaterial = {
-  kdfAlgorithm: typeof LEGACY_KDF_ALGORITHM | typeof DUAL_SECRET_KDF_ALGORITHM;
-  kdfSalt: string;
-  argon2MemoryKib: number;
-  argon2Iterations: number;
-  argon2Parallelism: number;
-  vaultKeyWrappedByMaster: string;
-  masterWrapNonce: string;
-  vaultKeyWrappedByRecovery: string;
-  recoveryWrapNonce: string;
-  keyVersion: number;
-};
+type RootWrapBinding = Pick<VaultKdfMaterial, 'rootGeneration' | 'kdfAlgorithm' | 'kdfSalt'>;
 
 export type EncryptedSecret = {
   ciphertext: string;
@@ -96,6 +72,8 @@ export type VaultItemEnvelopeRotationUpdate = {
   wrappedItemKey: string;
   itemKeyWrapNonce: string;
   itemEncVersion: number;
+  expectedWrappedItemKey: string;
+  expectedItemKeyWrapNonce: string;
 };
 
 export type VaultFieldBindingContext = {
@@ -165,138 +143,28 @@ function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-function isValidArgon2Profile(value: unknown): value is Argon2Profile {
-  if (!value || typeof value !== 'object') return false;
-  const profile = value as Partial<Argon2Profile>;
-  return (
-    Number.isInteger(profile.memoryKib) &&
-    Number(profile.memoryKib) > 0 &&
-    Number.isInteger(profile.iterations) &&
-    Number(profile.iterations) > 0 &&
-    Number.isInteger(profile.parallelism) &&
-    Number(profile.parallelism) > 0
-  );
-}
-
-function getArgon2ProfileFromMaterial(material: VaultKdfMaterial): Argon2Profile {
-  return {
-    memoryKib: material.argon2MemoryKib,
-    iterations: material.argon2Iterations,
-    parallelism: material.argon2Parallelism,
-  };
-}
-
-async function deriveArgon2Bytes(
-  secret: string,
-  salt: Uint8Array,
-  profile: Argon2Profile,
-  lengthBytes: number
-): Promise<Uint8Array> {
-  const worker = getArgon2Worker();
-  if (!worker) {
-    return argon2idAsync(secret, salt, {
-      t: profile.iterations,
-      m: profile.memoryKib,
-      p: profile.parallelism,
-      dkLen: lengthBytes,
-      maxmem: 2 ** 32 - 1,
-      asyncTick: 10,
-      version: 0x13,
-    });
-  }
-
-  try {
-    return await runArgon2InWorker(worker, secret, salt, profile, lengthBytes);
-  } catch {
-    return argon2idAsync(secret, salt, {
-      t: profile.iterations,
-      m: profile.memoryKib,
-      p: profile.parallelism,
-      dkLen: lengthBytes,
-      maxmem: 2 ** 32 - 1,
-      asyncTick: 10,
-      version: 0x13,
-    });
-  }
-}
-
-function getArgon2Worker(): Worker | null {
-  if (typeof Worker === 'undefined') {
-    return null;
-  }
-
-  if (!argon2Worker) {
-    argon2Worker = new Worker(new URL('../workers/argon2Worker.ts', import.meta.url), {
-      type: 'module',
-    });
-
-    argon2Worker.onmessage = (event: MessageEvent<Argon2WorkerResponse>) => {
-      const payload = event.data;
-      const pending = pendingArgon2.get(payload.id);
-      if (!pending) {
-        return;
-      }
-      pendingArgon2.delete(payload.id);
-      if (payload.ok) {
-        pending.resolve(new Uint8Array(payload.bytes));
-      } else {
-        pending.reject(new Error(payload.error || 'Argon2 worker failed'));
-      }
-    };
-
-    argon2Worker.onerror = () => {
-      for (const [, pending] of pendingArgon2.entries()) {
-        pending.reject(new Error('Argon2 worker error'));
-      }
-      pendingArgon2.clear();
-      argon2Worker = null;
-    };
-  }
-
-  return argon2Worker;
-}
-
-function runArgon2InWorker(
-  worker: Worker,
-  secret: string,
-  salt: Uint8Array,
-  profile: Argon2Profile,
-  lengthBytes: number
-): Promise<Uint8Array> {
-  return new Promise((resolve, reject) => {
-    const id = ++argon2RequestId;
-    pendingArgon2.set(id, { resolve, reject });
-    worker.postMessage({
-      id,
-      secret,
-      saltBase64: toBase64(salt),
-      profile,
-      lengthBytes,
-    });
-  });
-}
-
 async function importAesKey(rawBytes: Uint8Array): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    'raw',
-    toArrayBuffer(rawBytes),
-    { name: 'AES-GCM', length: KEY_LENGTH_BITS },
-    false,
-    ['encrypt', 'decrypt']
-  );
+  const input = toArrayBuffer(rawBytes);
+  try {
+    return await crypto.subtle.importKey(
+      'raw', input, { name: 'AES-GCM', length: KEY_LENGTH_BITS }, false, ['encrypt', 'decrypt']
+    );
+  } finally {
+    new Uint8Array(input).fill(0);
+  }
 }
 
 export async function deriveVaultDomainKeyBytes(
   rootKeyBytes: Uint8Array,
   label: VaultDomainLabel
 ): Promise<Uint8Array> {
-  const rootKey = await crypto.subtle.importKey(
-    'raw',
-    toArrayBuffer(rootKeyBytes),
-    'HKDF',
-    false,
-    ['deriveBits']
-  );
+  const input = toArrayBuffer(rootKeyBytes);
+  let rootKey: CryptoKey;
+  try {
+    rootKey = await crypto.subtle.importKey('raw', input, 'HKDF', false, ['deriveBits']);
+  } finally {
+    new Uint8Array(input).fill(0);
+  }
 
   const bits = await crypto.subtle.deriveBits(
     {
@@ -316,7 +184,11 @@ async function deriveDomainWrapKeyFromRoot(
   label: VaultDomainLabel
 ): Promise<CryptoKey> {
   const keyBytes = await deriveVaultDomainKeyBytes(rootKeyBytes, label);
-  return importAesKey(keyBytes);
+  try {
+    return await importAesKey(keyBytes);
+  } finally {
+    keyBytes.fill(0);
+  }
 }
 
 export async function importVaultKeyFromRawBytes(rawBytes: Uint8Array): Promise<CryptoKey> {
@@ -337,15 +209,13 @@ async function encryptBytesWithKey(
   if (aad) {
     aesParams.additionalData = toArrayBuffer(aad);
   }
-  const encrypted = await crypto.subtle.encrypt(
-    aesParams,
-    key,
-    toArrayBuffer(data)
-  );
-  return {
-    ciphertext: toBase64(new Uint8Array(encrypted)),
-    nonce: toBase64(nonce),
-  };
+  const plaintext = toArrayBuffer(data);
+  try {
+    const encrypted = await crypto.subtle.encrypt(aesParams, key, plaintext);
+    return { ciphertext: toBase64(new Uint8Array(encrypted)), nonce: toBase64(nonce) };
+  } finally {
+    new Uint8Array(plaintext).fill(0);
+  }
 }
 
 async function decryptBytesWithKey(
@@ -369,27 +239,6 @@ async function decryptBytesWithKey(
   return new Uint8Array(decrypted);
 }
 
-function isValidVaultKdfMaterial(value: unknown): value is VaultKdfMaterial {
-  if (!value || typeof value !== 'object') return false;
-  const material = value as Partial<VaultKdfMaterial>;
-  return (
-    (material.kdfAlgorithm === LEGACY_KDF_ALGORITHM || material.kdfAlgorithm === DUAL_SECRET_KDF_ALGORITHM) &&
-    typeof material.kdfSalt === 'string' &&
-    material.kdfSalt.length > 0 &&
-    isValidArgon2Profile({
-      memoryKib: material.argon2MemoryKib,
-      iterations: material.argon2Iterations,
-      parallelism: material.argon2Parallelism,
-    }) &&
-    typeof material.vaultKeyWrappedByMaster === 'string' &&
-    typeof material.masterWrapNonce === 'string' &&
-    typeof material.vaultKeyWrappedByRecovery === 'string' &&
-    typeof material.recoveryWrapNonce === 'string' &&
-    Number.isInteger(material.keyVersion) &&
-    Number(material.keyVersion) > 0
-  );
-}
-
 export function getStoredVaultKdfMaterial(): VaultKdfMaterial | null {
   try {
     const raw = localStorage.getItem(VAULT_KDF_MATERIAL_KEY);
@@ -405,6 +254,7 @@ export function getStoredVaultKdfMaterial(): VaultKdfMaterial | null {
 }
 
 export function storeVaultKdfMaterial(material: VaultKdfMaterial) {
+  if (!isValidVaultKdfMaterial(material)) return;
   try {
     localStorage.setItem(VAULT_KDF_MATERIAL_KEY, JSON.stringify(material));
   } catch {
@@ -432,6 +282,23 @@ export function getDefaultAuthArgon2Profile(): Argon2Profile {
   };
 }
 
+export function resolveSafeAuthArgon2Profile(source?: {
+  argon2MemoryKib?: unknown;
+  argon2Iterations?: unknown;
+  argon2Parallelism?: unknown;
+} | null): Argon2Profile {
+  const defaults = getDefaultAuthArgon2Profile();
+  const clamp = (value: unknown, fallback: number, minimum: number, maximum: number) => {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? Math.min(maximum, Math.max(minimum, Math.round(parsed))) : fallback;
+  };
+  return {
+    memoryKib: clamp(source?.argon2MemoryKib, defaults.memoryKib, 8 * 1024, 64 * 1024),
+    iterations: clamp(source?.argon2Iterations, defaults.iterations, 1, 4),
+    parallelism: clamp(source?.argon2Parallelism, defaults.parallelism, 1, 2),
+  };
+}
+
 function buildMasterSecret(masterPassword: string, accountKey?: string, requireAccountKey = false) {
   if (!requireAccountKey) {
     if (!accountKey) return masterPassword;
@@ -447,8 +314,13 @@ function buildMasterSecret(masterPassword: string, accountKey?: string, requireA
   return `${masterPassword}\u241f${normalized}`;
 }
 
-function requiresAccountKey(material: VaultKdfMaterial) {
-  return material.kdfAlgorithm === DUAL_SECRET_KDF_ALGORITHM;
+async function deriveEncodedProof(secret: string, salt: Uint8Array, profile: Argon2Profile): Promise<string> {
+  const bytes = await deriveArgon2Bytes(secret, salt, profile, KEY_LENGTH_BYTES);
+  try {
+    return toBase64(bytes);
+  } finally {
+    bytes.fill(0);
+  }
 }
 
 export async function deriveAuthSecret(
@@ -459,188 +331,345 @@ export async function deriveAuthSecret(
 ): Promise<string> {
   const authSaltBytes = fromBase64(authSalt);
   const effectiveSecret = buildMasterSecret(masterPassword, accountKey, Boolean(accountKey));
-  const bytes = await deriveArgon2Bytes(effectiveSecret, authSaltBytes, profile, KEY_LENGTH_BYTES);
-  return toBase64(bytes);
+  return deriveEncodedProof(effectiveSecret, authSaltBytes, profile);
 }
 
 export async function deriveRecoverySecret(recoveryKey: string, email: string): Promise<string> {
   const recoverySalt = new TextEncoder().encode(`recovery:${normalizeEmail(email)}:zerokey:v2`);
-  const bytes = await deriveArgon2Bytes(recoveryKey, recoverySalt, AUTH_ARGON2_PROFILE, KEY_LENGTH_BYTES);
-  return toBase64(bytes);
+  return deriveEncodedProof(normalizeRecoveryKeyInput(recoveryKey), recoverySalt, AUTH_ARGON2_PROFILE);
 }
 
-export async function createVaultBootstrap(
+function getRootWrapProfile(material: VaultKdfMaterial, purpose: RootWrapPurpose): RootWrapProfile {
+  const explicit = purpose === 'master' ? material.masterWrapProfile : material.recoveryWrapProfile;
+  return explicit ?? {
+    version: 0,
+    algorithm: 'argon2id',
+    purpose,
+    salt: material.kdfSalt,
+    generation: 0,
+    ...getArgon2ProfileFromMaterial(material),
+  };
+}
+
+function freshRootWrapProfile(profile: Argon2Profile, purpose: RootWrapPurpose, generation: number): RootWrapProfile {
+  if (!isSupportedArgonProfile(profile)) throw new Error('Unsupported vault wrap parameters.');
+  return {
+    version: 1,
+    algorithm: 'argon2id',
+    purpose,
+    generation,
+    salt: toBase64(crypto.getRandomValues(new Uint8Array(SALT_LENGTH_BYTES))),
+    memoryKib: profile.memoryKib,
+    iterations: profile.iterations,
+    parallelism: profile.parallelism,
+  };
+}
+
+function masterWrapSecret(
+  password: string,
+  accountKey: string | undefined,
+  kdfAlgorithm: VaultKdfMaterial['kdfAlgorithm'],
+  profile: RootWrapProfile,
+): string {
+  const required = kdfAlgorithm === DUAL_SECRET_KDF_ALGORITHM;
+  if (profile.version === 0) return buildMasterSecret(password, accountKey, required);
+
+  const normalized = normalizeAccountKeyForCrypto(accountKey || '');
+  if (required && !normalized) throw new Error('Valid account key is required for this vault profile.');
+  return JSON.stringify([password, required ? normalized : null]);
+}
+
+function rootWrapAad(
+  profile: RootWrapProfile,
+  binding: RootWrapBinding,
+): string | undefined {
+  if (profile.version === 0) return undefined;
+  return JSON.stringify([
+    'zerokey:root-key-wrap', profile.version, profile.purpose, profile.algorithm, ARGON2ID_VERSION, KEY_LENGTH_BYTES, 'aes-256-gcm',
+    profile.salt, profile.memoryKib, profile.iterations, profile.parallelism, profile.generation,
+    binding.rootGeneration ?? 1, binding.kdfSalt, profile.purpose === 'master' ? binding.kdfAlgorithm : null,
+  ]);
+}
+
+async function deriveRootWrapKey(secret: string, profile: RootWrapProfile): Promise<CryptoKey> {
+  const personalization = profile.version === 1
+    ? (profile.purpose === 'master' ? MASTER_WRAP_CONTEXT : RECOVERY_WRAP_CONTEXT)
+    : undefined;
+  const bytes = await deriveArgon2Bytes(secret, fromBase64(profile.salt), profile, KEY_LENGTH_BYTES, personalization);
+  try {
+    return await importAesKey(bytes);
+  } finally {
+    bytes.fill(0);
+  }
+}
+
+async function openRootWrap(
+  payload: EncryptedSecret,
+  secret: string,
+  profile: RootWrapProfile,
+  material: VaultKdfMaterial,
+): Promise<Uint8Array> {
+  const key = await deriveRootWrapKey(secret, profile);
+  return decryptBytesWithKey(payload, key, rootWrapAad(profile, material));
+}
+
+async function sealRootWrap(
+  root: Uint8Array,
+  secret: string,
+  profile: RootWrapProfile,
+  binding: RootWrapBinding,
+  verify = false,
+  onVerifiedKey?: (key: CryptoKey) => void,
+): Promise<EncryptedSecret> {
+  const key = await deriveRootWrapKey(secret, profile);
+  const aad = rootWrapAad(profile, binding);
+  const wrapped = await encryptBytesWithKey(root, key, aad);
+  if (verify) {
+    const readback = await decryptBytesWithKey(wrapped, key, aad);
+    try {
+      if (!areByteArraysEqual(root, readback)) throw new Error('Vault root wrap verification failed.');
+      onVerifiedKey?.(key);
+    } finally {
+      readback.fill(0);
+    }
+  }
+  return wrapped;
+}
+
+export async function prepareVaultBootstrap(
   masterPassword: string,
   recoveryKey: string,
   accountKey?: string,
-  profile?: Argon2Profile
-): Promise<VaultKdfMaterial> {
-  const kdfSalt = crypto.getRandomValues(new Uint8Array(SALT_LENGTH_BYTES));
-  const vaultKeyBytes = crypto.getRandomValues(new Uint8Array(KEY_LENGTH_BYTES));
-  const wrapProfile = isValidArgon2Profile(profile)
-    ? profile
-    : DEFAULT_WRAP_ARGON2_PROFILE;
-  const normalizedAccountKey = normalizeAccountKeyForCrypto(accountKey || '');
-  if (!normalizedAccountKey) {
-    throw new Error('Account secret key is required for vault bootstrap.');
+  profile: Argon2Profile = DEFAULT_WRAP_ARGON2_PROFILE,
+) {
+  const authSalt = toBase64(crypto.getRandomValues(new Uint8Array(SALT_LENGTH_BYTES)));
+  const root = crypto.getRandomValues(new Uint8Array(KEY_LENGTH_BYTES));
+  const kdfAlgorithm = DUAL_SECRET_KDF_ALGORITHM;
+  const masterWrapProfile = freshRootWrapProfile(profile, 'master', 1);
+  const recoveryWrapProfile = freshRootWrapProfile(profile, 'recovery', 1);
+  const binding = { kdfAlgorithm, kdfSalt: authSalt, rootGeneration: 1 } as const;
+  try {
+    const masterSecret = masterWrapSecret(masterPassword, accountKey, kdfAlgorithm, masterWrapProfile);
+    let masterKey: CryptoKey | undefined;
+    let recoveryWrapKey: CryptoKey | undefined;
+    const wrappedByMaster = await sealRootWrap(root, masterSecret, masterWrapProfile, binding, true,
+      key => { masterKey = key; });
+    const wrappedByRecovery = await sealRootWrap(root, normalizeRecoveryKeyInput(recoveryKey), recoveryWrapProfile, binding, true,
+      key => { recoveryWrapKey = key; });
+    if (!masterKey || !recoveryWrapKey) throw new Error('Vault root wrap verification failed.');
+    const kdfMaterial: VaultKdfMaterial = {
+      ...binding,
+      argon2MemoryKib: profile.memoryKib,
+      argon2Iterations: profile.iterations,
+      argon2Parallelism: profile.parallelism,
+      vaultKeyWrappedByMaster: wrappedByMaster.ciphertext,
+      masterWrapNonce: wrappedByMaster.nonce,
+      vaultKeyWrappedByRecovery: wrappedByRecovery.ciphertext,
+      recoveryWrapNonce: wrappedByRecovery.nonce,
+      keyVersion: 1,
+      masterWrapProfile,
+      recoveryWrapProfile,
+    };
+    return { kdfMaterial, verifyCommittedRoot: verifyRootWithWrappingKeys(masterKey, recoveryWrapKey) };
+  } finally {
+    root.fill(0);
   }
-  const effectiveMasterSecret = buildMasterSecret(masterPassword, normalizedAccountKey, true);
+}
 
-  const masterKeyBytes = await deriveArgon2Bytes(
-    effectiveMasterSecret,
-    kdfSalt,
-    wrapProfile,
-    KEY_LENGTH_BYTES
-  );
-  const recoveryKeyBytes = await deriveArgon2Bytes(
-    recoveryKey,
-    kdfSalt,
-    wrapProfile,
-    KEY_LENGTH_BYTES
-  );
+export async function createVaultBootstrap(...args: Parameters<typeof prepareVaultBootstrap>): Promise<VaultKdfMaterial> {
+  return (await prepareVaultBootstrap(...args)).kdfMaterial;
+}
 
-  const [masterWrapKey, recoveryWrapKey] = await Promise.all([
-    importAesKey(masterKeyBytes),
-    importAesKey(recoveryKeyBytes),
-  ]);
-
-  const wrappedByMaster = await encryptBytesWithKey(vaultKeyBytes, masterWrapKey);
-  const wrappedByRecovery = await encryptBytesWithKey(vaultKeyBytes, recoveryWrapKey);
-
-  return {
-    kdfAlgorithm: DUAL_SECRET_KDF_ALGORITHM,
-    kdfSalt: toBase64(kdfSalt),
-    argon2MemoryKib: wrapProfile.memoryKib,
-    argon2Iterations: wrapProfile.iterations,
-    argon2Parallelism: wrapProfile.parallelism,
-    vaultKeyWrappedByMaster: wrappedByMaster.ciphertext,
-    masterWrapNonce: wrappedByMaster.nonce,
-    vaultKeyWrappedByRecovery: wrappedByRecovery.ciphertext,
-    recoveryWrapNonce: wrappedByRecovery.nonce,
-    keyVersion: 1,
-  };
+export function matchesRegisteredVaultProfile(expected: VaultKdfMaterial, actual: unknown): actual is VaultKdfMaterial {
+  return !!expected.masterWrapProfile && !!expected.recoveryWrapProfile && matchesVaultProfileReadback(expected, actual);
 }
 
 export async function unlockVaultKeyWithMaster(
   masterPassword: string,
   material: VaultKdfMaterial,
-  accountKey?: string
+  accountKey?: string,
 ): Promise<CryptoKey> {
-  const vaultKeyBytes = await unwrapVaultKeyBytesWithMaster(masterPassword, material, accountKey);
-  return importAesKey(vaultKeyBytes);
+  const root = await unwrapVaultKeyBytesWithMaster(masterPassword, material, accountKey);
+  try {
+    return await importAesKey(root);
+  } finally {
+    root.fill(0);
+  }
 }
 
 export async function unwrapVaultKeyBytesWithMaster(
   masterPassword: string,
   material: VaultKdfMaterial,
-  accountKey?: string
+  accountKey?: string,
 ): Promise<Uint8Array> {
-  const profile = getArgon2ProfileFromMaterial(material);
-  const effectiveMasterSecret = buildMasterSecret(
-    masterPassword,
-    accountKey,
-    requiresAccountKey(material)
-  );
-  const derivedMasterBytes = await deriveArgon2Bytes(
-    effectiveMasterSecret,
-    fromBase64(material.kdfSalt),
-    profile,
-    KEY_LENGTH_BYTES
-  );
-  const masterWrapKey = await importAesKey(derivedMasterBytes);
-  const vaultKeyBytes = await decryptBytesWithKey(
-    {
-      ciphertext: material.vaultKeyWrappedByMaster,
-      nonce: material.masterWrapNonce,
-    },
-    masterWrapKey
-  );
-
-  return vaultKeyBytes;
+  const key = await deriveMasterWrapKey(masterPassword, material, accountKey);
+  return readMasterWrappedRoot(material, key);
 }
 
-export async function createRecoveryResetPayload(
+async function deriveMasterWrapKey(masterPassword: string, material: VaultKdfMaterial, accountKey?: string): Promise<CryptoKey> {
+  if (!isValidVaultKdfMaterial(material)) throw new Error('Unsupported or incomplete vault cryptographic profile.');
+  const profile = getRootWrapProfile(material, 'master');
+  return deriveRootWrapKey(masterWrapSecret(masterPassword, accountKey, material.kdfAlgorithm, profile), profile);
+}
+
+function readMasterWrappedRoot(material: VaultKdfMaterial, key: CryptoKey): Promise<Uint8Array> {
+  return decryptBytesWithKey(
+    { ciphertext: material.vaultKeyWrappedByMaster, nonce: material.masterWrapNonce },
+    key, rootWrapAad(getRootWrapProfile(material, 'master'), material),
+  );
+}
+
+async function unwrapVaultKeyBytesWithRecovery(recoveryKey: string, material: VaultKdfMaterial): Promise<Uint8Array> {
+  if (!isValidVaultKdfMaterial(material)) throw new Error('Unsupported or incomplete vault cryptographic profile.');
+  return openRootWrap(
+    { ciphertext: material.vaultKeyWrappedByRecovery, nonce: material.recoveryWrapNonce },
+    normalizeRecoveryKeyInput(recoveryKey),
+    getRootWrapProfile(material, 'recovery'),
+    material,
+  );
+}
+
+export async function authenticateVaultRecoveryEnvelope(
+  recoveryKey: string,
+  material: VaultKdfMaterial,
+): Promise<void> {
+  const root = await unwrapVaultKeyBytesWithRecovery(recoveryKey, material);
+  root.fill(0);
+}
+
+function nextRootWrapProfile(material: VaultKdfMaterial, purpose: RootWrapPurpose): RootWrapProfile {
+  const current = getRootWrapProfile(material, purpose);
+  return material.masterWrapProfile
+    ? freshRootWrapProfile(current, purpose, current.generation + 1)
+    : current;
+}
+
+async function createMasterWrap(
+  root: Uint8Array,
+  masterPassword: string,
+  accountKey: string | undefined,
+  material: VaultKdfMaterial,
+  options: {
+    kdfAlgorithm?: VaultKdfMaterial['kdfAlgorithm'];
+    profile?: RootWrapProfile;
+    rootGeneration?: number;
+    verify?: boolean;
+    onVerifiedKey?: (key: CryptoKey) => void;
+  } = {},
+) {
+  const { kdfAlgorithm = material.kdfAlgorithm, profile = nextRootWrapProfile(material, 'master'),
+    rootGeneration = material.rootGeneration ?? 1, verify = false } = options;
+  const wrapped = await sealRootWrap(
+    root, masterWrapSecret(masterPassword, accountKey, kdfAlgorithm, profile), profile,
+    { kdfAlgorithm, kdfSalt: material.kdfSalt, rootGeneration }, verify, options.onVerifiedKey,
+  );
+  return {
+    expectedKeyVersion: material.keyVersion,
+    expectedRootGeneration: material.rootGeneration ?? 1,
+    newVaultKeyWrappedByMaster: wrapped.ciphertext,
+    newMasterWrapNonce: wrapped.nonce,
+    ...(profile.version === 1 ? { masterWrapProfile: profile } : {}),
+  };
+}
+
+async function createRecoveryWrap(
+  root: Uint8Array,
+  recoveryKey: string,
+  material: VaultKdfMaterial,
+  rootGeneration = material.rootGeneration ?? 1,
+  onVerifiedKey?: (key: CryptoKey) => void,
+) {
+  const profile = nextRootWrapProfile(material, 'recovery');
+  const wrapped = await sealRootWrap(root, normalizeRecoveryKeyInput(recoveryKey), profile,
+    { ...material, rootGeneration }, true, onVerifiedKey);
+  return {
+    newVaultKeyWrappedByRecovery: wrapped.ciphertext,
+    newRecoveryWrapNonce: wrapped.nonce,
+    ...(profile.version === 1 ? { recoveryWrapProfile: profile } : {}),
+  };
+}
+
+export async function prepareRecoveryReset(
   recoveryKey: string,
   newMasterPassword: string,
   material: VaultKdfMaterial,
-  accountKey?: string
-): Promise<{
-  newVaultKeyWrappedByMaster: string;
-  newMasterWrapNonce: string;
-  nextKdfAlgorithm: typeof LEGACY_KDF_ALGORITHM | typeof DUAL_SECRET_KDF_ALGORITHM;
-}> {
-  const profile = getArgon2ProfileFromMaterial(material);
-  const saltBytes = fromBase64(material.kdfSalt);
-
-  const recoveryDerivedBytes = await deriveArgon2Bytes(
-    recoveryKey,
-    saltBytes,
-    profile,
-    KEY_LENGTH_BYTES
+  accountKey?: string,
+  newRecoveryKey?: string,
+) {
+  if (!isValidVaultKdfMaterial(material)) throw new Error('Unsupported or incomplete vault cryptographic profile.');
+  const oldRecoveryProfile = getRootWrapProfile(material, 'recovery');
+  let recoveryWrapKey = await deriveRootWrapKey(normalizeRecoveryKeyInput(recoveryKey), oldRecoveryProfile);
+  const root = await decryptBytesWithKey(
+    { ciphertext: material.vaultKeyWrappedByRecovery, nonce: material.recoveryWrapNonce },
+    recoveryWrapKey, rootWrapAad(oldRecoveryProfile, material),
   );
-  const recoveryWrapKey = await importAesKey(recoveryDerivedBytes);
-  const vaultKeyBytes = await decryptBytesWithKey(
-    {
-      ciphertext: material.vaultKeyWrappedByRecovery,
-      nonce: material.recoveryWrapNonce,
-    },
-    recoveryWrapKey
-  );
-
-  const normalizedAccountKey = normalizeAccountKeyForCrypto(accountKey || '');
-  const materialRequiresAccountKey = requiresAccountKey(material);
-  if (materialRequiresAccountKey && !normalizedAccountKey) {
-    throw new Error('Account secret key is required for recovery reset on this vault profile.');
+  try {
+    const nextKdfAlgorithm = material.kdfAlgorithm === DUAL_SECRET_KDF_ALGORITHM || normalizeAccountKeyForCrypto(accountKey || '')
+      ? DUAL_SECRET_KDF_ALGORITHM : LEGACY_KDF_ALGORITHM;
+    let masterWrapKey: CryptoKey | undefined;
+    const master = await createMasterWrap(root, newMasterPassword, accountKey, material, {
+      kdfAlgorithm: nextKdfAlgorithm,
+      verify: true,
+      onVerifiedKey: key => { masterWrapKey = key; },
+    });
+    const recovery = newRecoveryKey
+      ? await createRecoveryWrap(root, newRecoveryKey, material, material.rootGeneration ?? 1,
+        key => { recoveryWrapKey = key; })
+      : undefined;
+    if (!masterWrapKey) throw new Error('Vault master wrap verification failed.');
+    return {
+      payload: { ...master, ...recovery, nextKdfAlgorithm },
+      verifyCommittedRoot: verifyRootWithWrappingKeys(masterWrapKey, recoveryWrapKey),
+    };
+  } finally {
+    root.fill(0);
   }
-  const useAccountKeyForNextWrap = materialRequiresAccountKey || Boolean(normalizedAccountKey);
-  const nextKdfAlgorithm = useAccountKeyForNextWrap ? DUAL_SECRET_KDF_ALGORITHM : LEGACY_KDF_ALGORITHM;
+}
 
-  const newMasterBytes = await deriveArgon2Bytes(
-    buildMasterSecret(
-      newMasterPassword,
-      useAccountKeyForNextWrap ? normalizedAccountKey : undefined,
-      useAccountKeyForNextWrap
-    ),
-    saltBytes,
-    profile,
-    KEY_LENGTH_BYTES
-  );
-  const newMasterWrapKey = await importAesKey(newMasterBytes);
-  const newMasterWrap = await encryptBytesWithKey(vaultKeyBytes, newMasterWrapKey);
+// Retain only the operation's nonextractable AES keys until the response is
+// checked. This authenticates the returned bytes without running Argon2 twice.
+function verifyRootWithWrappingKeys(masterKey: CryptoKey, recoveryKey: CryptoKey) {
+  return (committed: VaultKdfMaterial) => compareAuthenticatedRoots(() => readMasterWrappedRoot(committed, masterKey), () => {
+    const recoveryProfile = getRootWrapProfile(committed, 'recovery');
+    return decryptBytesWithKey(
+      { ciphertext: committed.vaultKeyWrappedByRecovery, nonce: committed.recoveryWrapNonce },
+      recoveryKey, rootWrapAad(recoveryProfile, committed),
+    );
+  });
+}
 
-  return {
-    newVaultKeyWrappedByMaster: newMasterWrap.ciphertext,
-    newMasterWrapNonce: newMasterWrap.nonce,
-    nextKdfAlgorithm,
-  };
+async function compareAuthenticatedRoots(readBefore: () => Promise<Uint8Array>, readAfter: () => Promise<Uint8Array>) {
+  const before = await readBefore();
+  try {
+    const after = await readAfter();
+    try {
+      return areByteArraysEqual(before, after);
+    } finally {
+      after.fill(0);
+    }
+  } finally {
+    before.fill(0);
+  }
+}
+
+export async function createRecoveryResetPayload(
+  ...args: Parameters<typeof prepareRecoveryReset>
+) {
+  return (await prepareRecoveryReset(...args)).payload;
 }
 
 export async function createMasterRotationPayload(
   currentMasterPassword: string,
   newMasterPassword: string,
   material: VaultKdfMaterial,
-  accountKey?: string
-): Promise<{
-  newVaultKeyWrappedByMaster: string;
-  newMasterWrapNonce: string;
-}> {
-  const profile = getArgon2ProfileFromMaterial(material);
-  const saltBytes = fromBase64(material.kdfSalt);
-
-  const vaultKeyBytes = await unwrapVaultKeyBytesWithMaster(currentMasterPassword, material, accountKey);
-  const newMasterBytes = await deriveArgon2Bytes(
-    buildMasterSecret(newMasterPassword, accountKey, requiresAccountKey(material)),
-    saltBytes,
-    profile,
-    KEY_LENGTH_BYTES
-  );
-  const newMasterWrapKey = await importAesKey(newMasterBytes);
-  const newMasterWrap = await encryptBytesWithKey(vaultKeyBytes, newMasterWrapKey);
-
-  return {
-    newVaultKeyWrappedByMaster: newMasterWrap.ciphertext,
-    newMasterWrapNonce: newMasterWrap.nonce,
-  };
+  accountKey?: string,
+) {
+  const root = await unwrapVaultKeyBytesWithMaster(currentMasterPassword, material, accountKey);
+  try {
+    return await createMasterWrap(root, newMasterPassword, accountKey, material, { verify: true });
+  } finally {
+    root.fill(0);
+  }
 }
 
 function areByteArraysEqual(left: Uint8Array, right: Uint8Array): boolean {
@@ -652,11 +681,26 @@ function areByteArraysEqual(left: Uint8Array, right: Uint8Array): boolean {
   return diff === 0;
 }
 
-function normalizeRotationItemEncVersion(value: number | null | undefined): number {
-  if (!Number.isInteger(value) || Number(value) < 1) {
-    return 1;
+export async function verifyOriginalRecoveryKey(
+  masterPassword: string,
+  recoveryKey: string,
+  material: VaultKdfMaterial,
+  accountKey?: string,
+  onEnvelope?: (phase: 'master-envelope' | 'recovery-envelope') => void,
+): Promise<boolean> {
+  onEnvelope?.('master-envelope');
+  const masterRoot = await unwrapVaultKeyBytesWithMaster(masterPassword, material, accountKey);
+  try {
+    onEnvelope?.('recovery-envelope');
+    const recoveryRoot = await unwrapVaultKeyBytesWithRecovery(recoveryKey, material);
+    try {
+      return areByteArraysEqual(masterRoot, recoveryRoot);
+    } finally {
+      recoveryRoot.fill(0);
+    }
+  } finally {
+    masterRoot.fill(0);
   }
-  return Number(value);
 }
 
 export async function createVaultRootKeyRotationPayload(params: {
@@ -665,145 +709,112 @@ export async function createVaultRootKeyRotationPayload(params: {
   material: VaultKdfMaterial;
   vaultItemEnvelopes: VaultItemEnvelopeRotationInput[];
   accountKey?: string;
-}): Promise<{
-  newVaultKeyWrappedByMaster: string;
-  newMasterWrapNonce: string;
-  newVaultKeyWrappedByRecovery: string;
-  newRecoveryWrapNonce: string;
-  vaultItemEnvelopeUpdates: VaultItemEnvelopeRotationUpdate[];
-}> {
-  const {
-    currentMasterPassword,
-    recoveryKey,
-    material,
-    vaultItemEnvelopes,
-    accountKey,
-  } = params;
+}) {
+  const { currentMasterPassword, material, accountKey, vaultItemEnvelopes } = params;
+  const recoveryKey = params.recoveryKey.trim();
+  if (!recoveryKey) throw new Error('Recovery key is required for vault root key rotation.');
 
-  const trimmedRecoveryKey = String(recoveryKey || '').trim();
-  if (!trimmedRecoveryKey) {
-    throw new Error('Recovery key is required for vault root key rotation.');
-  }
-  if (!Array.isArray(vaultItemEnvelopes)) {
-    throw new Error('Vault item envelope list is required.');
-  }
-
-  const profile = getArgon2ProfileFromMaterial(material);
-  const saltBytes = fromBase64(material.kdfSalt);
-  const oldRootKeyBytes = await unwrapVaultKeyBytesWithMaster(currentMasterPassword, material, accountKey);
-  const oldItemWrapKey = await deriveDomainWrapKeyFromRoot(oldRootKeyBytes, HKDF_INFO_LABELS.vaultItem);
-
-  const recoveryDerivedBytes = await deriveArgon2Bytes(
-    trimmedRecoveryKey,
-    saltBytes,
-    profile,
-    KEY_LENGTH_BYTES
-  );
-  const recoveryWrapKey = await importAesKey(recoveryDerivedBytes);
-  const rootKeyFromRecovery = await decryptBytesWithKey(
-    {
-      ciphertext: material.vaultKeyWrappedByRecovery,
-      nonce: material.recoveryWrapNonce,
-    },
-    recoveryWrapKey
-  );
-  if (!areByteArraysEqual(oldRootKeyBytes, rootKeyFromRecovery)) {
-    throw new Error('Recovery key is invalid for the current vault root key.');
-  }
-
-  const nextRootKeyBytes = crypto.getRandomValues(new Uint8Array(KEY_LENGTH_BYTES));
-  const newItemWrapKey = await deriveDomainWrapKeyFromRoot(nextRootKeyBytes, HKDF_INFO_LABELS.vaultItem);
-
-  const masterDerivedBytes = await deriveArgon2Bytes(
-    buildMasterSecret(
-      currentMasterPassword,
-      accountKey,
-      requiresAccountKey(material)
-    ),
-    saltBytes,
-    profile,
-    KEY_LENGTH_BYTES
-  );
-  const masterWrapKey = await importAesKey(masterDerivedBytes);
-  const [newMasterWrap, newRecoveryWrap] = await Promise.all([
-    encryptBytesWithKey(nextRootKeyBytes, masterWrapKey),
-    encryptBytesWithKey(nextRootKeyBytes, recoveryWrapKey),
-  ]);
-
-  const vaultItemEnvelopeUpdates: VaultItemEnvelopeRotationUpdate[] = [];
-  for (const entry of vaultItemEnvelopes) {
-    const vaultItemId = String(entry?.vaultItemId || '').trim();
-    const wrappedItemKey = String(entry?.wrappedItemKey || '').trim();
-    const itemKeyWrapNonce = String(entry?.itemKeyWrapNonce || '').trim();
-    if (!vaultItemId || !wrappedItemKey || !itemKeyWrapNonce) {
-      throw new Error('Each vault item envelope must include vaultItemId, wrappedItemKey, and itemKeyWrapNonce.');
+  const oldRoot = await unwrapVaultKeyBytesWithMaster(currentMasterPassword, material, accountKey);
+  const nextRoot = crypto.getRandomValues(new Uint8Array(KEY_LENGTH_BYTES));
+  const rootGeneration = (material.rootGeneration ?? 1) + 1;
+  try {
+    const recoveredRoot = await unwrapVaultKeyBytesWithRecovery(recoveryKey, material);
+    try {
+      if (!areByteArraysEqual(oldRoot, recoveredRoot)) throw new Error('Recovery key does not open the current vault root.');
+    } finally {
+      recoveredRoot.fill(0);
     }
+    const master = await createMasterWrap(nextRoot, currentMasterPassword, accountKey, material, { rootGeneration, verify: true });
+    const recovery = await createRecoveryWrap(nextRoot, recoveryKey, material, rootGeneration);
+    const [oldItemWrapKey, newItemWrapKey] = await Promise.all([
+      deriveDomainWrapKeyFromRoot(oldRoot, HKDF_INFO_LABELS.vaultItem),
+      deriveDomainWrapKeyFromRoot(nextRoot, HKDF_INFO_LABELS.vaultItem),
+    ]);
 
-    const itemKeyBytes = await decryptBytesWithKey(
-      { ciphertext: wrappedItemKey, nonce: itemKeyWrapNonce },
-      oldItemWrapKey
-    );
-    const rotatedEnvelope = await encryptBytesWithKey(itemKeyBytes, newItemWrapKey);
-    vaultItemEnvelopeUpdates.push({
-      vaultItemId,
-      wrappedItemKey: rotatedEnvelope.ciphertext,
-      itemKeyWrapNonce: rotatedEnvelope.nonce,
-      itemEncVersion: normalizeRotationItemEncVersion(entry.itemEncVersion),
-    });
+    const vaultItemEnvelopeUpdates: VaultItemEnvelopeRotationUpdate[] = [];
+    for (const entry of vaultItemEnvelopes) {
+      const vaultItemId = entry.vaultItemId.trim();
+      const current = parsePersonalItemEnvelope({ ...entry, itemEncVersion: entry.itemEncVersion ?? PERSONAL_ITEM_ENVELOPE_LEGACY });
+      if (!vaultItemId || !current) {
+        throw new Error('Every vault item must have an encrypted item key before rotating the root.');
+      }
+      const { wrappedItemKey, itemKeyWrapNonce, itemEncVersion } = current;
+      const itemKeyBytes = await decryptBytesWithKey({ ciphertext: wrappedItemKey, nonce: itemKeyWrapNonce }, oldItemWrapKey);
+      try {
+        const rotated = await encryptBytesWithKey(itemKeyBytes, newItemWrapKey);
+        vaultItemEnvelopeUpdates.push({
+          vaultItemId,
+          wrappedItemKey: rotated.ciphertext,
+          itemKeyWrapNonce: rotated.nonce,
+          itemEncVersion,
+          expectedWrappedItemKey: wrappedItemKey,
+          expectedItemKeyWrapNonce: itemKeyWrapNonce,
+        });
+      } finally {
+        itemKeyBytes.fill(0);
+      }
+    }
+    return { ...master, ...recovery, vaultItemEnvelopeUpdates };
+  } finally {
+    oldRoot.fill(0);
+    nextRoot.fill(0);
   }
-
-  return {
-    newVaultKeyWrappedByMaster: newMasterWrap.ciphertext,
-    newMasterWrapNonce: newMasterWrap.nonce,
-    newVaultKeyWrappedByRecovery: newRecoveryWrap.ciphertext,
-    newRecoveryWrapNonce: newRecoveryWrap.nonce,
-    vaultItemEnvelopeUpdates,
-  };
 }
 
-export async function createKdfProfileUpgradePayload(
+export async function prepareKdfProfileUpgrade(
   masterPassword: string,
   material: VaultKdfMaterial,
   targetWrapProfile: Argon2Profile,
-  accountKey?: string
-): Promise<{
-  newVaultKeyWrappedByMaster: string;
-  newMasterWrapNonce: string;
-  argon2MemoryKib: number;
-  argon2Iterations: number;
-  argon2Parallelism: number;
-}> {
-  if (!isValidArgon2Profile(targetWrapProfile)) {
-    throw new Error('Invalid target Argon2 profile for KDF upgrade.');
-  }
-
-  const currentProfile = getArgon2ProfileFromMaterial(material);
-  if (
-    targetWrapProfile.memoryKib < currentProfile.memoryKib
-    || targetWrapProfile.iterations < currentProfile.iterations
-    || targetWrapProfile.parallelism < currentProfile.parallelism
-  ) {
+  accountKey?: string,
+) {
+  const current = getRootWrapProfile(material, 'master');
+  if (targetWrapProfile.memoryKib < current.memoryKib || targetWrapProfile.iterations < current.iterations
+    || targetWrapProfile.parallelism < current.parallelism) {
     throw new Error('Target Argon2 profile cannot be weaker than current profile.');
   }
+  const profile = freshRootWrapProfile(targetWrapProfile, 'master', current.generation + 1);
+  const previousKey = await deriveMasterWrapKey(masterPassword, material, accountKey);
+  const root = await readMasterWrappedRoot(material, previousKey);
+  try {
+    let nextKey: CryptoKey | undefined;
+    const master = await createMasterWrap(root, masterPassword, accountKey, material, {
+      profile, verify: true, onVerifiedKey: key => { nextKey = key; },
+    });
+    if (!nextKey) throw new Error('Vault master wrap verification failed.');
+    const committedKey = nextKey;
+    return {
+      payload: {
+        ...master,
+        masterWrapProfile: profile,
+        recoveryWrapProfile: getRootWrapProfile(material, 'recovery'),
+        argon2MemoryKib: profile.memoryKib,
+        argon2Iterations: profile.iterations,
+        argon2Parallelism: profile.parallelism,
+      },
+      verifyCommittedRoot: (committed: VaultKdfMaterial) => compareAuthenticatedRoots(
+        () => readMasterWrappedRoot(material, previousKey), () => readMasterWrappedRoot(committed, committedKey),
+      ),
+    };
+  } finally {
+    root.fill(0);
+  }
+}
 
-  const saltBytes = fromBase64(material.kdfSalt);
-  const vaultKeyBytes = await unwrapVaultKeyBytesWithMaster(masterPassword, material, accountKey);
-  const upgradedMasterBytes = await deriveArgon2Bytes(
-    buildMasterSecret(masterPassword, accountKey, requiresAccountKey(material)),
-    saltBytes,
-    targetWrapProfile,
-    KEY_LENGTH_BYTES
+export async function createKdfProfileUpgradePayload(...args: Parameters<typeof prepareKdfProfileUpgrade>) {
+  return (await prepareKdfProfileUpgrade(...args)).payload;
+}
+
+export async function verifyVaultRootUnchanged(
+  masterPassword: string,
+  previous: VaultKdfMaterial,
+  current: VaultKdfMaterial,
+  accountKey?: string,
+  previousMasterPassword = masterPassword,
+): Promise<boolean> {
+  return compareAuthenticatedRoots(
+    () => unwrapVaultKeyBytesWithMaster(previousMasterPassword, previous, accountKey),
+    () => unwrapVaultKeyBytesWithMaster(masterPassword, current, accountKey),
   );
-  const upgradedMasterWrapKey = await importAesKey(upgradedMasterBytes);
-  const upgradedMasterWrap = await encryptBytesWithKey(vaultKeyBytes, upgradedMasterWrapKey);
-
-  return {
-    newVaultKeyWrappedByMaster: upgradedMasterWrap.ciphertext,
-    newMasterWrapNonce: upgradedMasterWrap.nonce,
-    argon2MemoryKib: targetWrapProfile.memoryKib,
-    argon2Iterations: targetWrapProfile.iterations,
-    argon2Parallelism: targetWrapProfile.parallelism,
-  };
 }
 
 export async function encryptSecretWithKey(
@@ -812,7 +823,11 @@ export async function encryptSecretWithKey(
   additionalData?: AeadAdditionalData
 ): Promise<EncryptedSecret> {
   const payload = new TextEncoder().encode(value);
-  return encryptBytesWithKey(payload, key, additionalData);
+  try {
+    return await encryptBytesWithKey(payload, key, additionalData);
+  } finally {
+    payload.fill(0);
+  }
 }
 
 export async function decryptSecretWithKey(
@@ -822,25 +837,32 @@ export async function decryptSecretWithKey(
   additionalData?: AeadAdditionalData
 ): Promise<string> {
   const decrypted = await decryptBytesWithKey({ ciphertext, nonce }, key, additionalData);
-  return new TextDecoder().decode(decrypted);
+  try {
+    return new TextDecoder().decode(decrypted);
+  } finally {
+    decrypted.fill(0);
+  }
 }
 
 export async function createVaultItemCryptoContext(
   rootKeyBytes: Uint8Array
 ): Promise<VaultItemCryptoContext> {
   const itemKeyBytes = crypto.getRandomValues(new Uint8Array(KEY_LENGTH_BYTES));
-  const itemKey = await importAesKey(itemKeyBytes);
-  const wrapKey = await deriveDomainWrapKeyFromRoot(rootKeyBytes, HKDF_INFO_LABELS.vaultItem);
-  const wrappedItemKey = await encryptBytesWithKey(itemKeyBytes, wrapKey);
-
-  return {
-    itemKey,
-    envelope: {
-      wrappedItemKey: wrappedItemKey.ciphertext,
-      itemKeyWrapNonce: wrappedItemKey.nonce,
-      itemEncVersion: VAULT_ITEM_ENCRYPTION_VERSION_AAD,
-    },
-  };
+  try {
+    const itemKey = await importAesKey(itemKeyBytes);
+    const wrapKey = await deriveDomainWrapKeyFromRoot(rootKeyBytes, HKDF_INFO_LABELS.vaultItem);
+    const wrappedItemKey = await encryptBytesWithKey(itemKeyBytes, wrapKey);
+    return {
+      itemKey,
+      envelope: {
+        wrappedItemKey: wrappedItemKey.ciphertext,
+        itemKeyWrapNonce: wrappedItemKey.nonce,
+        itemEncVersion: VAULT_ITEM_ENCRYPTION_VERSION_AAD,
+      },
+    };
+  } finally {
+    itemKeyBytes.fill(0);
+  }
 }
 
 export async function unwrapVaultItemKeyFromEnvelope(
@@ -855,5 +877,9 @@ export async function unwrapVaultItemKeyFromEnvelope(
     },
     wrapKey
   );
-  return importAesKey(itemKeyBytes);
+  try {
+    return await importAesKey(itemKeyBytes);
+  } finally {
+    itemKeyBytes.fill(0);
+  }
 }

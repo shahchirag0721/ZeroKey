@@ -1,3 +1,4 @@
+const { logFailure } = require('../lib/secretSecurity');
 const express = require('express');
 const prisma = require('../prisma/client');
 const auth = require('../middleware/auth');
@@ -130,7 +131,7 @@ router.get('/security', auth, async (req, res) => {
             preferences: serializeSecurityPreferences(record),
         });
     } catch (error) {
-        console.error(`[preferences] load security failed: ${error.message}`);
+        logFailure('[preferences] load security failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -158,7 +159,7 @@ router.get('/profile', auth, async (req, res) => {
             },
         });
     } catch (error) {
-        console.error(`[preferences] load profile failed: ${error.message}`);
+        logFailure('[preferences] load profile failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -172,7 +173,7 @@ router.get('/account-deletion/status', auth, async (req, res) => {
             serverTime: new Date().toISOString(),
         });
     } catch (error) {
-        console.error(`[preferences] load account deletion status failed: ${error.message}`);
+        logFailure('[preferences] load account deletion status failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -256,7 +257,7 @@ router.post('/account-deletion/request', auth, async (req, res) => {
             revokedSessions: scheduleResult.revokedCount,
         });
     } catch (error) {
-        console.error(`[preferences] schedule account deletion failed: ${error.message}`);
+        logFailure('[preferences] schedule account deletion failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -281,7 +282,7 @@ router.get('/snapshot', auth, async (req, res) => {
             serverTime: new Date().toISOString(),
         });
     } catch (error) {
-        console.error(`[preferences] snapshot failed: ${error.message}`);
+        logFailure('[preferences] snapshot failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -327,7 +328,7 @@ router.put('/security', auth, async (req, res) => {
             preferences: serializeSecurityPreferences(saved),
         });
     } catch (error) {
-        console.error(`[preferences] save security failed: ${error.message}`);
+        logFailure('[preferences] save security failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -338,7 +339,7 @@ router.get('/notifications', auth, async (req, res) => {
         const preferences = await getNotificationPreferences(prisma, userId);
         return res.json({ preferences });
     } catch (error) {
-        console.error(`[preferences] load notification prefs failed: ${error.message}`);
+        logFailure('[preferences] load notification prefs failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -368,7 +369,7 @@ router.put('/notifications', auth, async (req, res) => {
             preferences: saved,
         });
     } catch (error) {
-        console.error(`[preferences] save notification prefs failed: ${error.message}`);
+        logFailure('[preferences] save notification prefs failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });

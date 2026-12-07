@@ -26,7 +26,7 @@ const ROLE_TAB_ACCESS = Object.freeze({
     manager: ADMIN_TAB_IDS.filter((tabId) => tabId !== 'billing'),
     member: [],
     guest: [],
-    auditor: [],
+    auditor: ['dashboard', 'policies', 'approvals-exceptions', 'audit-logs', 'recovery-continuity', 'integrations'],
 });
 
 const PERSONA_TAB_ACCESS = Object.freeze({
@@ -400,6 +400,38 @@ function canManageDelegatedPersonas(role, personas) {
     return normalizeDelegatedPersonaList(personas).includes('identity_admin');
 }
 
+const OWNER_ONLY_PERSONAS = new Set(['security_admin', 'billing_admin', 'continuity_admin']);
+
+function canDelegatePersonaSet(actor, personas) {
+    const role = normalizeRole(actor?.role);
+    if (!canManageDelegatedPersonas(role, actor?.delegatedPersonas)) return false;
+    const normalized = normalizeDelegatedPersonaList(personas);
+    if (role === 'owner') return true;
+    if (role === 'admin') return normalized.every((persona) => !OWNER_ONLY_PERSONAS.has(persona));
+    return normalized.every((persona) => persona === 'helpdesk_admin');
+}
+
+function canChangeDelegatedPersonaAssignment(actor, target, { currentPersonas, nextPersonas, expiresAt }, now = Date.now()) {
+    if (!actor?.memberId || !target?.id || target.id === actor.memberId || target.role === 'owner') return false;
+    if (actor.role !== 'owner' && target.role === 'admin') return false;
+    if (!canDelegatePersonaSet(actor, currentPersonas) || !canDelegatePersonaSet(actor, nextPersonas)) return false;
+    if (normalizeDelegatedPersonaList(nextPersonas).length === 0) return true;
+    if (target.status !== 'active') return false;
+    if (actor.role === 'owner' || actor.role === 'admin') return true;
+    const nextExpiry = Date.parse(expiresAt);
+    const actorExpiry = actor.delegatedPersonaExpiresAt ? Date.parse(actor.delegatedPersonaExpiresAt) : Infinity;
+    return nextExpiry > now && nextExpiry <= actorExpiry;
+}
+
+async function resolveActiveDelegatedPersonaAssignment(prisma, organizationId, memberId, metadata, now = Date.now()) {
+    const stored = await adminPersonaStore.getDelegatedPersonaAssignmentByMemberFromStore(
+        prisma, organizationId, memberId, { includeExpired: true }
+    );
+    const assignment = stored || resolveMemberDelegatedPersonaAssignment(metadata, memberId, { includeExpired: true });
+    if (assignment?.expiresAt && !(Date.parse(assignment.expiresAt) > now)) return null;
+    return assignment;
+}
+
 function hasBillingReadAccess(membership) {
     return Array.isArray(membership?.allowedTabs) && membership.allowedTabs.includes('billing');
 }
@@ -444,19 +476,13 @@ async function resolveAdminMembership({
     if (!membership) return null;
     const role = normalizeRole(membership.role);
     const metadata = parseOrganizationPrivateMetadata(membership.organization?.encryptedPrivateMetadata);
-    let delegatedPersonas = [];
-    const storeAssignment = await adminPersonaStore.getDelegatedPersonaAssignmentByMemberFromStore(
+    const assignment = await resolveActiveDelegatedPersonaAssignment(
         prisma,
         membership.organization.id,
         membership.id,
-        { includeExpired: false }
-    ).catch(() => null);
-    if (storeAssignment && Array.isArray(storeAssignment.personas)) {
-        delegatedPersonas = normalizeDelegatedPersonaList(storeAssignment.personas);
-    } else {
-        delegatedPersonas = resolveMemberDelegatedPersonas(metadata, membership.id);
-    }
-    const accessContext = resolveEffectiveAdminAccessContext(role, delegatedPersonas);
+        metadata
+    );
+    const accessContext = resolveEffectiveAdminAccessContext(role, assignment?.personas || []);
     if (accessContext.allowedTabs.length < 1) return null;
 
     return {
@@ -464,6 +490,7 @@ async function resolveAdminMembership({
         role,
         memberStatus: membership.status,
         delegatedPersonas: accessContext.delegatedPersonas,
+        delegatedPersonaExpiresAt: assignment?.expiresAt || '',
         allowedTabs: accessContext.allowedTabs,
         allowedTabSources: accessContext.allowedTabSources,
         adminCapabilities: accessContext.adminCapabilities,
@@ -505,6 +532,9 @@ module.exports = {
     resolveEffectiveAdminCapabilities,
     resolveEffectiveAdminAccessContext,
     canManageDelegatedPersonas,
+    canDelegatePersonaSet,
+    canChangeDelegatedPersonaAssignment,
+    resolveActiveDelegatedPersonaAssignment,
     hasBillingReadAccess,
     hasBillingWriteAccess,
     resolveAdminMembership,

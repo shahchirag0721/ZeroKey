@@ -1,3 +1,4 @@
+const { usesPostgresql, queryStore, executeStore } = require('../prisma/storeSql');
 const crypto = require('node:crypto');
 
 const ADMIN_SECRET_STORE_METADATA_KEY = 'adminSecretStore';
@@ -22,6 +23,7 @@ function toObjectOrEmpty(value) {
 }
 
 function normalizeIsoDateOrEmpty(value) {
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString();
     const safe = String(value || '').trim();
     if (!safe) return '';
     const date = new Date(safe);
@@ -155,6 +157,7 @@ function normalizeAdminSecretRecordFromSqlRow(row) {
 }
 
 async function ensureAdminSecretReferenceTable(tx) {
+    if (usesPostgresql()) return;
     await tx.$executeRawUnsafe(`
 CREATE TABLE IF NOT EXISTS "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" (
   "id" TEXT PRIMARY KEY,
@@ -190,10 +193,13 @@ async function listAdminSecretReferencesFromStore(tx, organizationId, options = 
     const limit = Number.isFinite(Number(options.limit))
         ? Math.max(1, Math.min(1000, Number(options.limit)))
         : 300;
+    const activeSecretCondition = usesPostgresql()
+        ? '"revokedAt" IS NULL'
+        : '("revokedAt" IS NULL OR TRIM("revokedAt") = \'\')';
     const query = includeRevoked
         ? `SELECT * FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "createdAt" DESC, "id" DESC LIMIT ?`
-        : `SELECT * FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? AND ("revokedAt" IS NULL OR TRIM("revokedAt") = '') ORDER BY "createdAt" DESC, "id" DESC LIMIT ?`;
-    const rows = await tx.$queryRawUnsafe(query, orgId, limit);
+        : `SELECT * FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? AND ${activeSecretCondition} ORDER BY "createdAt" DESC, "id" DESC LIMIT ?`;
+    const rows = await queryStore(tx, query, orgId, limit);
     return (Array.isArray(rows) ? rows : [])
         .map((row) => normalizeAdminSecretRecordFromSqlRow(row))
         .filter(Boolean)
@@ -205,8 +211,11 @@ async function findActiveAdminSecretReferenceByPurpose(tx, organizationId, purpo
     const safePurpose = normalizeAdminSecretPurpose(purpose);
     if (!orgId || !safePurpose) return null;
     await ensureAdminSecretReferenceTable(tx);
-    const rows = await tx.$queryRawUnsafe(
-        `SELECT * FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? AND "purpose" = ? AND ("revokedAt" IS NULL OR TRIM("revokedAt") = '') ORDER BY "createdAt" DESC, "id" DESC LIMIT 1`,
+    const activeSecretCondition = usesPostgresql()
+        ? '"revokedAt" IS NULL'
+        : '("revokedAt" IS NULL OR TRIM("revokedAt") = \'\')';
+    const rows = await queryStore(tx,
+        `SELECT * FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? AND "purpose" = ? AND ${activeSecretCondition} ORDER BY "createdAt" DESC, "id" DESC LIMIT 1`,
         orgId,
         safePurpose
     );
@@ -219,7 +228,7 @@ async function findAdminSecretReferenceById(tx, organizationId, secretId) {
     const safeSecretId = sanitizeText(secretId, 120);
     if (!orgId || !safeSecretId) return null;
     await ensureAdminSecretReferenceTable(tx);
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await queryStore(tx,
         `SELECT * FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? AND "id" = ? LIMIT 1`,
         orgId,
         safeSecretId
@@ -244,12 +253,12 @@ async function migrateMetadataSecretStoreToTable(tx, options = {}) {
         if (!row) continue;
         const id = sanitizeText(row.id, 120);
         if (!id) continue;
-        await tx.$executeRawUnsafe(
-            `INSERT OR IGNORE INTO "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" (
+        await executeStore(tx,
+            `INSERT INTO "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" (
                 "id", "organizationId", "purpose", "encryptedSecret", "secretDigest",
                 "maskedPreview", "createdByMemberId", "createdAt", "rotatedAt",
                 "lastUsedAt", "revokedAt", "keyId", "version"
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
             id,
             orgId,
             normalizeAdminSecretPurpose(row.purpose),
@@ -288,7 +297,7 @@ async function upsertAdminSecretReferenceInStore(tx, options = {}) {
     const existing = await findActiveAdminSecretReferenceByPurpose(tx, orgId, purpose);
     if (existing) {
         const nextVersion = Math.max(1, Number.parseInt(String(existing.version ?? ''), 10) || 1) + 1;
-        await tx.$executeRawUnsafe(
+        await executeStore(tx,
             `UPDATE "${ADMIN_SECRET_REFERENCE_TABLE_NAME}"
              SET "encryptedSecret" = ?, "secretDigest" = ?, "maskedPreview" = ?,
                  "createdByMemberId" = ?, "rotatedAt" = ?, "lastUsedAt" = ?,
@@ -314,7 +323,7 @@ async function upsertAdminSecretReferenceInStore(tx, options = {}) {
     }
 
     const secretId = sanitizeText(options.secretId, 120) || createAdminSecretId();
-    await tx.$executeRawUnsafe(
+    await executeStore(tx,
         `INSERT INTO "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" (
             "id", "organizationId", "purpose", "encryptedSecret", "secretDigest",
             "maskedPreview", "createdByMemberId", "createdAt", "rotatedAt",
@@ -350,7 +359,7 @@ async function revokeAdminSecretReferenceInStore(tx, options = {}) {
     await ensureAdminSecretReferenceTable(tx);
     const current = await findAdminSecretReferenceById(tx, orgId, secretId);
     if (!current) return null;
-    await tx.$executeRawUnsafe(
+    await executeStore(tx,
         `UPDATE "${ADMIN_SECRET_REFERENCE_TABLE_NAME}"
          SET "revokedAt" = ?
          WHERE "organizationId" = ? AND "id" = ?`,

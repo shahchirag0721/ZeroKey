@@ -1,3 +1,4 @@
+const { logFailure } = require('./secretSecurity');
 const prisma = require('../prisma/client');
 
 const DEFAULT_NOTIFICATION_PREFERENCES = {
@@ -155,7 +156,7 @@ async function createUserNotification({
             },
         });
     } catch (error) {
-        console.warn(`[notifications] create failed: ${error.message}`);
+        logFailure('[notifications] create failed');
         return null;
     }
 }

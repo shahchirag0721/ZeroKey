@@ -1,5 +1,14 @@
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const { mock } = require('node:test');
+require('../lib/disposableTestDatabase').assertDisposableSqliteTarget();
+
+const probeRequests = [];
+const providerTransport = mock.method(require('../lib/publicHttpsRequest'), 'requestPublicHttps', async (url, options) => {
+    probeRequests.push({ url: String(url), method: options.method });
+    return { ok: true, status: 200, headers: new Headers({ 'content-type': 'application/json' }),
+        json: async () => ({ Resources: [], totalResults: 0 }), text: async () => '{"Resources":[],"totalResults":0}' };
+});
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'jwtsecrettestpepper-0123456789abcdef';
 process.env.EMAIL_LOOKUP_PEPPER = process.env.EMAIL_LOOKUP_PEPPER || 'emaillookuptestpepper-0123456789abcdef';
@@ -11,6 +20,7 @@ const prisma = require('../prisma/client');
 const { encryptEmail, hashEmailLookup } = require('../lib/security');
 const { hashAuthVerifier, hashRecoveryVerifier } = require('../lib/secretHash');
 const { createCsrfToken, createSessionToken, hashSessionToken } = require('../lib/session');
+const { storeStepUpGrant } = require('../middleware/stepUp');
 
 let baseUrl = 'http://127.0.0.1:0';
 
@@ -94,7 +104,7 @@ async function seedUserWithSession(suffix, label) {
         },
     });
 
-    await prisma.userSession.create({
+    const session = await prisma.userSession.create({
         data: {
             userId: user.id,
             deviceId: device.id,
@@ -108,6 +118,7 @@ async function seedUserWithSession(suffix, label) {
 
     return {
         userId: user.id,
+        sessionId: session.id,
         readHeaders: {
             Cookie: buildCookieHeader({ zk_sid: sessionToken }),
             'x-device-id': deviceId,
@@ -144,23 +155,7 @@ async function run() {
     process.env.ADMIN_STEP_UP_MODE = 'off';
     process.env.ADMIN_ENDPOINT_POLICY_MODE = 'monitor';
 
-    const providerProbeRequests = [];
-    const providerProbeServer = http.createServer((req, res) => {
-        providerProbeRequests.push({
-            method: req.method || '',
-            url: req.url || '',
-            headers: req.headers || {},
-        });
-        res.statusCode = 200;
-        res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ ok: true }));
-    });
-    await new Promise((resolve) => providerProbeServer.listen(0, '127.0.0.1', resolve));
-    const providerProbeAddress = providerProbeServer.address();
-    const providerProbePort = typeof providerProbeAddress === 'object' && providerProbeAddress
-        ? providerProbeAddress.port
-        : 0;
-    const scimEndpoint = `http://127.0.0.1:${providerProbePort}/scim/v2`;
+    const scimEndpoint = 'https://idp.example.test/scim/v2';
 
     const app = createApp();
     const server = await new Promise((resolve) => {
@@ -293,6 +288,12 @@ async function run() {
         assert.equal(managerIdentityTestBlocked.status, 403, 'manager must not run identity provider test');
         assert.equal(String(managerIdentityTestBlocked.body?.code || ''), 'ADMIN_FORBIDDEN');
 
+        const ownerWithoutGrant = await request(`/api/admin/organizations/${fixture.organizationId}/identity/test`, {
+            method: 'POST', headers: ownerActor.writeHeaders, body: { provider: 'scim', endpoint: scimEndpoint },
+        });
+        assert.equal(ownerWithoutGrant.status, 403, 'the provider test requires an action-specific grant');
+        assert.equal(ownerWithoutGrant.body?.stepUpRequired, true);
+        assert.equal(await prisma.$transaction(tx => storeStepUpGrant(tx, ownerActor.userId, ownerActor.sessionId, 'org_policy_update', 'totp')), true);
         const ownerIdentityTest = await request(`/api/admin/organizations/${fixture.organizationId}/identity/test`, {
             method: 'POST',
             headers: ownerActor.writeHeaders,
@@ -307,13 +308,14 @@ async function run() {
         assert.equal(ownerIdentityTest.status, 200, 'owner should run identity provider test');
         assert.equal(String(ownerIdentityTest.body?.provider || ''), 'scim');
         assert.equal(String(ownerIdentityTest.body?.status || ''), 'success');
-        assert.equal(providerProbeRequests.length >= 1, true, 'provider test should invoke connectivity probe');
+        assert.ok(probeRequests.some(({ url, method }) => url === scimEndpoint && method === 'GET'),
+            'provider test should request the saved HTTPS endpoint');
 
         console.log('PASS: admin identity endpoints proxy checks');
     } finally {
         await cleanupFixture(fixture);
         await new Promise((resolve) => server.close(resolve));
-        await new Promise((resolve) => providerProbeServer.close(resolve));
+        providerTransport.mock.restore();
         if (previousStepUpMode === undefined) delete process.env.ADMIN_STEP_UP_MODE;
         else process.env.ADMIN_STEP_UP_MODE = previousStepUpMode;
         if (previousPolicyMode === undefined) delete process.env.ADMIN_ENDPOINT_POLICY_MODE;

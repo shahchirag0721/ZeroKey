@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { grantFixtureActions } = require('./fixtures/scopedStepUp');
 const http = require('node:http');
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'jwtsecrettestpepper-0123456789abcdef';
@@ -157,6 +158,7 @@ async function run() {
         const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`;
         const ownerActor = await seedUserWithSession(suffix, 'owner');
         const managerActor = await seedUserWithSession(suffix, 'manager');
+        await grantFixtureActions(prisma, ownerActor, 'org_continuity_update');
         const organization = await prisma.organization.create({
             data: {
                 name: `Admin Continuity Endpoints Org ${suffix}`,

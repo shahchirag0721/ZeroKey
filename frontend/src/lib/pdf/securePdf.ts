@@ -1,5 +1,3 @@
-import { jsPDF } from 'jspdf';
-
 type CreateLockedPdfOptions = {
   userPassword: string;
   ownerPassword?: string;
@@ -8,23 +6,21 @@ type CreateLockedPdfOptions = {
   keywords?: string;
   author?: string;
   creator?: string;
+  allowCopy?: boolean;
 };
 
-function deriveOwnerPassword(userPassword: string) {
-  let hash = 0;
-  for (let i = 0; i < userPassword.length; i += 1) {
-    hash = (hash * 31 + userPassword.charCodeAt(i)) >>> 0;
-  }
-  return `zerokey-owner-${hash.toString(16).padStart(8, '0')}`;
+function generateOwnerPassword() {
+  const bytes = crypto.getRandomValues(new Uint8Array(24));
+  return btoa(String.fromCharCode(...bytes));
 }
 
-export function createLockedPdf(options: CreateLockedPdfOptions) {
-  const safeUserPassword = options.userPassword.trim();
-  if (!safeUserPassword) {
+export async function createLockedPdf(options: CreateLockedPdfOptions) {
+  if (!options.userPassword.trim()) {
     throw new Error('PDF password is required.');
   }
 
-  const safeOwnerPassword = (options.ownerPassword || '').trim() || deriveOwnerPassword(safeUserPassword);
+  const safeOwnerPassword = options.ownerPassword?.trim() || generateOwnerPassword();
+  const { jsPDF } = await import('jspdf');
   const ctorOptions = {
     orientation: 'portrait',
     unit: 'pt',
@@ -32,9 +28,9 @@ export function createLockedPdf(options: CreateLockedPdfOptions) {
     compress: true,
     putOnlyUsedFonts: true,
     encryption: {
-      userPassword: safeUserPassword,
+      userPassword: options.userPassword,
       ownerPassword: safeOwnerPassword,
-      userPermissions: ['print'],
+      userPermissions: options.allowCopy ? ['print', 'copy'] : ['print'],
     },
   };
 

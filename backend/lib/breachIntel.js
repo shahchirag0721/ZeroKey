@@ -1,7 +1,8 @@
-const crypto = require('node:crypto');
+const { readLimitedResponseText, discardResponseBody } = require('./responseBodyLimit');
 
 const HIBP_BASE_URL = 'https://haveibeenpwned.com/api/v3';
 const HIBP_TIMEOUT_MS = 12_000;
+const HIBP_RESPONSE_LIMIT = 2 * 1024 * 1024;
 
 const PUBLIC_BREACH_ARCHIVE = [
     {
@@ -38,39 +39,6 @@ const PUBLIC_BREACH_ARCHIVE = [
     },
 ];
 
-const LOCAL_BREACH_POOL = [
-    {
-        sourceName: 'LinkedIn 2012',
-        sourceDomain: 'linkedin.com',
-        sourceDate: '2012-05-05',
-        leakedData: ['Email', 'Password'],
-    },
-    {
-        sourceName: 'Dropbox 2012',
-        sourceDomain: 'dropbox.com',
-        sourceDate: '2012-07-01',
-        leakedData: ['Email'],
-    },
-    {
-        sourceName: 'Adobe 2013',
-        sourceDomain: 'adobe.com',
-        sourceDate: '2013-10-03',
-        leakedData: ['Email', 'Password', 'Hint'],
-    },
-    {
-        sourceName: 'Canva 2019',
-        sourceDomain: 'canva.com',
-        sourceDate: '2019-05-24',
-        leakedData: ['Email', 'Name'],
-    },
-    {
-        sourceName: 'MyFitnessPal 2018',
-        sourceDomain: 'myfitnesspal.com',
-        sourceDate: '2018-02-25',
-        leakedData: ['Email', 'Username', 'Password'],
-    },
-];
-
 function deriveSeverity(leakedData = []) {
     const normalized = leakedData.map((entry) => String(entry).toLowerCase());
     if (normalized.some((entry) => entry.includes('password'))) {
@@ -90,46 +58,6 @@ function deriveAction(leakedData = []) {
     return 'monitor';
 }
 
-function deterministicInt(seed, offset = 0) {
-    const digest = crypto
-        .createHash('sha256')
-        .update(`${seed}::${offset}`)
-        .digest('hex');
-    return Number.parseInt(digest.slice(0, 8), 16);
-}
-
-function scanWithLocalHeuristics(email) {
-    const normalized = String(email || '').trim().toLowerCase();
-    const localPart = normalized.split('@')[0] || '';
-    const flags = ['admin', 'test', 'demo', 'user', 'root', 'support', 'info'];
-    const highRisk = flags.some((flag) => localPart.includes(flag));
-
-    const seed = deterministicInt(normalized, 1);
-    const candidateCount = highRisk ? 2 + (seed % 2) : seed % 3;
-    const incidents = [];
-
-    for (let i = 0; i < candidateCount; i += 1) {
-        const index = deterministicInt(normalized, i + 2) % LOCAL_BREACH_POOL.length;
-        const selected = LOCAL_BREACH_POOL[index];
-        if (incidents.some((incident) => incident.sourceName === selected.sourceName)) {
-            continue;
-        }
-        incidents.push({
-            sourceName: selected.sourceName,
-            sourceDomain: selected.sourceDomain,
-            sourceDate: selected.sourceDate,
-            severity: deriveSeverity(selected.leakedData),
-            leakedData: selected.leakedData,
-            action: deriveAction(selected.leakedData),
-        });
-    }
-
-    return {
-        provider: 'local-fallback',
-        incidents,
-    };
-}
-
 async function scanWithHibp(email) {
     const apiKey = (process.env.HIBP_API_KEY || '').trim();
     if (!apiKey || typeof fetch !== 'function') {
@@ -145,20 +73,24 @@ async function scanWithHibp(email) {
                 'hibp-api-key': apiKey,
                 'user-agent': 'ZeroKey-BreachMonitor/1.0',
             },
+            redirect: 'error',
             signal: controller.signal,
         });
 
         if (response.status === 404) {
+            await discardResponseBody(response);
             return { provider: 'hibp', incidents: [] };
         }
 
         if (!response.ok) {
+            await discardResponseBody(response);
             throw new Error(`HIBP scan failed (${response.status})`);
         }
 
-        const payload = await response.json();
-        if (!Array.isArray(payload)) {
-            return { provider: 'hibp', incidents: [] };
+        const payload = JSON.parse(await readLimitedResponseText(response, HIBP_RESPONSE_LIMIT));
+        if (!Array.isArray(payload)
+            || payload.some((entry) => !entry || typeof (entry.Title || entry.Name) !== 'string')) {
+            throw new Error('HIBP returned an invalid breach response.');
         }
 
         const incidents = payload.map((entry) => {
@@ -183,15 +115,12 @@ async function scanWithHibp(email) {
 
 async function scanEmailForBreaches(email) {
     try {
-        const hibpResult = await scanWithHibp(email);
-        if (hibpResult) {
-            return hibpResult;
-        }
-    } catch (error) {
-        console.warn(`[breach] HIBP scan failed, using fallback: ${error.message}`);
+        const result = await scanWithHibp(email);
+        if (result) return result;
+    } catch {
+        // Keep prior findings and timestamps when the provider is unavailable.
     }
-
-    return scanWithLocalHeuristics(email);
+    return { provider: 'unavailable', incidents: [] };
 }
 
 function getPublicBreachArchive() {

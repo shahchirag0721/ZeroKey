@@ -1,19 +1,31 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useWorkspaceLifetime } from '@/hooks/useWorkspaceLifetime';
+import { beginVaultRead } from '@/lib/vaultOperationGuard';
+import LoadingState, { WorkspaceLoadError } from '@/components/LoadingState';
 import axios from 'axios';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
   Building2,
   Clock3,
+  FolderPlus,
   KeyRound,
+  Plus,
   ShieldCheck,
   UserCog,
+  UserPlus,
   Users,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import StepUpModal from '@/components/security/StepUpModal';
 import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import SyncIndicator from '@/components/ui/SyncIndicator';
+import '@/styles/organization-dashboard.css';
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
+import WorkspaceIllustration from '@/components/workspace/WorkspaceIllustration';
+import { secureRandomId } from '@/lib/cryptoRandom';
 import {
   acceptOrganizationInviteById,
   acceptOrganizationInvite,
@@ -158,12 +170,13 @@ import {
   encodeBase64Utf8,
   useOrganizationItemCryptoRuntime,
 } from '@/hooks/useOrganizationItemCryptoRuntime';
-import { writeOrganizationWorkspaceContext } from '@/lib/organizationWorkspaceContext';
+import { canOpenOrganizationSection, readOrganizationWorkspaceContext, writeOrganizationWorkspaceContext, type OrganizationTabGroup } from '@/lib/organizationWorkspaceContext';
 import {
   OrganizationsAccessTab,
   type OrganizationAccessTabEntry,
   type OrganizationAccessTabId,
 } from '@/components/workspace/OrganizationsAccessTab';
+import '@/styles/organization-workspace.css';
 
 const OrganizationsLifecyclePanels = lazy(() => import('./OrganizationsLifecyclePanels'));
 const OrganizationsOverviewPanel = lazy(() => import('@/components/workspace/OrganizationsOverviewPanel').then((module) => ({
@@ -232,9 +245,7 @@ const OrganizationsVaultSectionStripPanel = lazy(() => import('@/components/work
 const OrganizationsSettingsSectionStripPanel = lazy(() => import('@/components/workspace/OrganizationsSettingsSectionStripPanel').then((module) => ({
   default: module.OrganizationsSettingsSectionStripPanel,
 })));
-const OrganizationsOverviewSectionStripPanel = lazy(() => import('@/components/workspace/OrganizationsOverviewSectionStripPanel').then((module) => ({
-  default: module.OrganizationsOverviewSectionStripPanel,
-})));
+const OrganizationHomeHeader = lazy(() => import('@/components/workspace/OrganizationHomeHeader').then(module => ({ default: module.OrganizationHomeHeader })));
 
 async function warmOrganizationWorkspacePanelChunks() {
   await Promise.allSettled([
@@ -257,7 +268,7 @@ async function warmOrganizationWorkspacePanelChunks() {
     import('@/components/workspace/OrganizationsAuditLogsPanel'),
     import('@/components/workspace/OrganizationsDeviceSessionsPanel'),
     import('@/components/workspace/OrganizationsSectionHeaderPanel'),
-    import('@/components/workspace/OrganizationsOverviewSectionStripPanel'),
+    import('@/components/workspace/OrganizationHomeHeader'),
     import('@/components/workspace/OrganizationsSecuritySectionStripPanel'),
     import('@/components/workspace/OrganizationsIdentityLifecycleStripPanel'),
     import('@/components/workspace/OrganizationsVaultSectionStripPanel'),
@@ -326,7 +337,6 @@ type OrganizationReportType =
   | 'audit_events'
   | 'policy_compliance';
 type OrganizationItemStatusFilter = 'all' | 'active' | 'deleted';
-type OrganizationTabGroup = 'overview' | 'access' | 'vaults' | 'security' | 'identityLifecycle' | 'settings';
 type OrganizationSavedViewPreset = {
   id: string;
   label: string;
@@ -431,14 +441,6 @@ const ACCESS_SECTION_TABS: Array<{
   { tab: 'approvals', label: 'Approvals', icon: ShieldCheck, visibleFor: ['owner', 'admin'] },
   { tab: 'offboarding', label: 'Offboarding', icon: Clock3, visibleFor: ['owner', 'admin'] },
 ];
-const OVERVIEW_SECTION_TABS: Array<{
-  tab: TabId;
-  label: string;
-  icon: typeof Building2;
-}> = [
-  { tab: 'dashboard', label: 'Dashboard', icon: Building2 },
-  { tab: 'overview', label: 'Overview', icon: Activity },
-];
 const VAULT_SECTION_TABS: Array<{
   tab: TabId;
   label: string;
@@ -486,32 +488,32 @@ const ROLE_VISUAL_META: Record<OrganizationRole, {
   owner: {
     icon: ShieldCheck,
     cardTone: 'border-violet-500/30 bg-gradient-to-br from-violet-500/20 to-violet-900/20',
-    chipTone: 'border-violet-400/40 bg-violet-500/15 text-violet-100',
+    chipTone: 'border-violet-400/40 bg-violet-500/15 text-violet-700',
   },
   admin: {
     icon: UserCog,
     cardTone: 'border-cyan-500/30 bg-gradient-to-br from-cyan-500/20 to-cyan-900/20',
-    chipTone: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-100',
+    chipTone: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-700',
   },
   manager: {
     icon: Building2,
     cardTone: 'border-emerald-500/30 bg-gradient-to-br from-emerald-500/20 to-emerald-900/20',
-    chipTone: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100',
+    chipTone: 'border-emerald-400/40 bg-emerald-500/15 text-emerald-700',
   },
   member: {
     icon: Users,
     cardTone: 'border-blue-500/30 bg-gradient-to-br from-blue-500/20 to-blue-900/20',
-    chipTone: 'border-blue-400/40 bg-blue-500/15 text-blue-100',
+    chipTone: 'border-blue-400/40 bg-blue-500/15 text-blue-700',
   },
   guest: {
     icon: KeyRound,
     cardTone: 'border-amber-500/30 bg-gradient-to-br from-amber-500/20 to-amber-900/20',
-    chipTone: 'border-amber-400/40 bg-amber-500/15 text-amber-100',
+    chipTone: 'border-amber-400/40 bg-amber-500/15 text-amber-700',
   },
   auditor: {
     icon: Activity,
-    cardTone: 'border-slate-400/30 bg-gradient-to-br from-slate-400/20 to-slate-800/20',
-    chipTone: 'border-slate-300/40 bg-slate-400/15 text-slate-100',
+    cardTone: 'border-slate-400/30 bg-gradient-to-br from-slate-400/20 to-card',
+    chipTone: 'border-slate-300/40 bg-slate-400/15 text-foreground',
   },
 };
 const accessTabsVisibleForRole = (role: OrganizationRole) => (
@@ -778,195 +780,114 @@ const PROVISIONING_STATUS_OPTIONS: Array<'all' | OrganizationProvisioningEventSt
   'failed',
   'info',
 ];
-const TAB_GUIDANCE: Record<TabId, { title: string; summary: string; baseline: string[] }> = {
-  dashboard: {
-    title: 'Organization Dashboard',
-    summary: 'Security-first operations landing with health summary, pending actions, and quick controls.',
-    baseline: [
-      'Members / vaults / approvals / risk cards',
-      'Recent activity and sensitive actions timeline',
-      'Quick actions for invite, vault, and policy controls',
-    ],
-  },
-  overview: {
-    title: 'Organization Overview',
-    summary: 'Administrative identity, ownership, baseline posture, and health status for the workspace.',
-    baseline: [
-      'Organization profile and owner roster',
-      'Policy baseline and continuity posture',
-      'Health banner with unresolved governance gaps',
-    ],
-  },
-  'org-creation': {
-    title: 'Organization Dashboard',
-    summary: 'Legacy alias: redirects to Organization Dashboard.',
-    baseline: [
-      'Members / vaults / approvals / risk cards',
-      'Recent activity and sensitive actions timeline',
-      'Quick actions for invite, vault, and policy controls',
-    ],
-  },
+const TAB_GUIDANCE: Record<Exclude<TabId, 'dashboard' | 'overview' | 'org-creation'>, { label: string; title: string; accent: string; summary: string }> = {
   members: {
-    title: 'Member Lifecycle',
-    summary: 'Track active/pending/suspended users and enforce scoped access by role.',
-    baseline: [
-      'Invite, suspend, remove lifecycle',
-      'Role-bound authorization visibility',
-      'Last active and grant footprint tracking',
-    ],
+    label: 'Members',
+    title: 'The people in your workspace.',
+    accent: 'Know who has access.',
+    summary: 'Find team members and review their roles and access.',
   },
   roles: {
-    title: 'Role Governance',
-    summary: 'Apply least-privilege role assignment matrix for owner/admin/manager/member/guest.',
-    baseline: [
-      'Actor-to-target role assignment policy',
-      'Role capability visibility',
-      'Audit-safe role change workflows',
-    ],
+    label: 'Roles',
+    title: 'Give each role a purpose.',
+    accent: 'Make permissions clear.',
+    summary: 'Review what each role can do and manage role assignments.',
   },
   groups: {
-    title: 'Group Access Layer',
-    summary: 'Use departments/groups to avoid manual per-member permission sprawl.',
-    baseline: [
-      'Group CRUD',
-      'Group-member mapping',
-      'Group-based vault permission assignment',
-    ],
+    label: 'Groups',
+    title: 'Bring your teams together.',
+    accent: 'Manage shared access.',
+    summary: 'Create groups, add members and review the teams you already have.',
   },
   'shared-vaults': {
-    title: 'Shared Vault Domains',
-    summary: 'Split access by vault boundaries to compartmentalize risk and simplify rotation.',
-    baseline: [
-      'Create/update/archive vault',
-      'Vault-level permission map',
-      'Separate key domain per vault',
-    ],
+    label: 'Shared vaults',
+    title: 'Shared spaces for your team.',
+    accent: 'Keep access in order.',
+    summary: 'Manage your team’s vaults, access rules, and encryption keys.',
   },
   items: {
-    title: 'Shared Items',
-    summary: 'Manage organization-owned credentials with per-item lifecycle, versions, and controlled move/delete flows.',
-    baseline: [
-      'Create/edit shared credential records',
-      'Version timeline and local decrypt payload updates',
-      'Soft delete, restore, and cross-vault move controls',
-    ],
+    label: 'Shared items',
+    title: 'Your team’s essentials.',
+    accent: 'Easy to find.',
+    summary: 'Browse the records stored in your organization’s shared vaults.',
   },
   'invite-revoke': {
-    title: 'Invite and Grant Control',
-    summary: 'Handle invite issuance, scoped assignment, and grant issuance queue.',
-    baseline: [
-      'Invite token lifecycle',
-      'Scoped group/vault assignments',
-      'Pending encrypted grant issuance queue',
-    ],
+    label: 'Invitations & grants',
+    title: 'Welcome new team members.',
+    accent: 'Set the right access.',
+    summary: 'Invite new members and review pending vault access.',
   },
   'security-center': {
-    title: 'Security Center',
-    summary: 'Organization-owned credential risk visibility for shared vault assets.',
-    baseline: [
-      'Weak/reused/stale credential signals',
-      'Privileged access and policy-risk signals',
-      'Actionable remediation recommendations',
-    ],
+    label: 'Security center',
+    title: 'See where your team is exposed.',
+    accent: 'Review what needs attention.',
+    summary: 'Review risks affecting organization members and shared vaults.',
   },
   policies: {
-    title: 'Policy Enforcement',
-    summary: 'Apply and enforce organization-wide authentication, session, export, and sharing controls.',
-    baseline: [
-      'Scoped policy toggles with persistence',
-      'Step-up protection for sensitive policy changes',
-      'Exception-aware governance defaults',
-    ],
+    label: 'Policies',
+    title: 'Set rules for your workspace.',
+    accent: 'Apply them consistently.',
+    summary: 'Manage authentication, sessions, exports, and sharing controls.',
   },
   reports: {
-    title: 'Reports',
-    summary: 'Generate filtered security and governance reports for operations and compliance workflows.',
-    baseline: [
-      'Access, activity, and policy report templates',
-      'Date/member/vault/action filters',
-      'CSV/PDF/API-friendly export intent',
-    ],
+    label: 'Reports',
+    title: 'Gather the details you need.',
+    accent: 'Share a clear record.',
+    summary: 'Generate security and access reports for reviews and compliance.',
   },
   offboarding: {
-    title: 'Offboarding Chain',
-    summary: 'Execute revoke + rotate flow to block future access after member removal.',
-    baseline: [
-      'Session and device revoke',
-      'Grant fetch block',
-      'Affected vault rotation requirement',
-    ],
+    label: 'Offboarding',
+    title: 'When someone leaves.',
+    accent: 'Close their access carefully.',
+    summary: 'Review affected vaults, remove access and plan key rotation.',
   },
   'audit-logs': {
-    title: 'Audit Visibility',
-    summary: 'Keep traceable timeline of role changes, invite actions, policy updates, and access events.',
-    baseline: [
-      'Actor/resource/timestamp view',
-      'Security-relevant events coverage',
-      'No plaintext secret logging',
-    ],
+    label: 'Audit log',
+    title: 'Follow what changed.',
+    accent: 'See who made the change.',
+    summary: 'Review role changes, invitations, policy updates, and access events.',
   },
   approvals: {
-    title: 'Approvals Queue',
-    summary: 'Review, approve, or deny high-risk requests with clear resource and risk context.',
-    baseline: [
-      'Pending/approved/denied status buckets',
-      'Resource-targeted request cards',
-      'Approver chain and risk labeling',
-    ],
+    label: 'Approvals',
+    title: 'Review access requests.',
+    accent: 'Decide with the details in view.',
+    summary: 'Check the person, vault and risk before approving or denying a request.',
   },
   identity: {
-    title: 'Identity Controls',
-    summary: 'SSO, SCIM, domain verification, and break-glass coverage status in one identity surface.',
-    baseline: [
-      'SSO and SCIM status visibility',
-      'Directory sync and provisioning health',
-      'Domain and break-glass governance checks',
-    ],
+    label: 'Identity',
+    title: 'Manage how your team signs in.',
+    accent: 'Keep identities in sync.',
+    summary: 'Manage single sign-on, user provisioning, verified domains, and emergency access.',
   },
   'policy-engine': {
-    title: 'Policy Engine',
-    summary: 'Apply advanced condition-based rules for high-risk actions and scoped governance automation.',
-    baseline: [
-      'Rule-level condition and action workflows',
-      'Priority and scope-aware enforcement controls',
-      'Automation for approvals, step-up, and risk flags',
-    ],
+    label: 'Policy engine',
+    title: 'Set conditions for sensitive actions.',
+    accent: 'Review how they apply.',
+    summary: 'Configure rules that apply to specific actions and risk levels.',
   },
   'device-sessions': {
-    title: 'Device and Session Controls',
-    summary: 'Monitor session hygiene and approval posture tied to organizational policy.',
-    baseline: [
-      'Device approval status',
-      'Session timeout posture',
-      'Member activity signal monitoring',
-    ],
+    label: 'Device sessions',
+    title: 'See what’s connected.',
+    accent: 'Review devices and sessions.',
+    summary: 'Track organization sessions and their approval status.',
   },
   'business-continuity': {
-    title: 'Business Continuity',
-    summary: 'Reduce lockout risk with multi-owner coverage and recovery governance.',
-    baseline: [
-      'Multiple owner recommendation',
-      'Recovery-admin surface awareness',
-      'Post-offboarding rotation awareness',
-    ],
+    label: 'Business continuity',
+    title: 'Prepare for lost access.',
+    accent: 'Keep recovery within reach.',
+    summary: 'Review owner coverage and recovery controls for your organization.',
   },
   integrations: {
-    title: 'Integrations / SIEM / API',
-    summary: 'Connect organization audit and posture telemetry to external monitoring and workflows.',
-    baseline: [
-      'SIEM/webhook integration inventory',
-      'Export delivery health and failure visibility',
-      'API and service-account readiness posture',
-    ],
+    label: 'Integrations',
+    title: 'Connect your workspace tools.',
+    accent: 'Send events where you need them.',
+    summary: 'Manage connections for monitoring, audit events and automated workflows.',
   },
   settings: {
-    title: 'Organization Settings',
-    summary: 'Centralized organization defaults for branding, retention, notifications, and controls.',
-    baseline: [
-      'General, branding, and default controls',
-      'Notification and retention preferences',
-      'Integration and administrative settings',
-    ],
+    label: 'Organization settings',
+    title: 'Make this workspace yours.',
+    accent: 'Set your organization defaults.',
+    summary: 'Manage organization details, retention, notifications, and controls.',
   },
 };
 
@@ -974,50 +895,36 @@ const TAB_GROUP_META: Record<OrganizationTabGroup, {
   label: string;
   summary: string;
   primaryTab: TabId;
-  pillClass: string;
-  panelClass: string;
 }> = {
   overview: {
     label: 'Overview',
     summary: 'Workspace posture and baseline health.',
     primaryTab: 'overview',
-    pillClass: 'border-cyan-500/30 bg-cyan-500/10 text-cyan-200',
-    panelClass: 'border-cyan-500/20 bg-cyan-500/8',
   },
   access: {
     label: 'Access',
     summary: 'Members, groups, roles, invite/revoke, and approvals.',
     primaryTab: 'members',
-    pillClass: 'border-violet-500/30 bg-violet-500/10 text-violet-200',
-    panelClass: 'border-violet-500/20 bg-violet-500/8',
   },
   vaults: {
     label: 'Vaults',
     summary: 'Shared vault domains and item management.',
     primaryTab: 'shared-vaults',
-    pillClass: 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200',
-    panelClass: 'border-emerald-500/20 bg-emerald-500/8',
   },
   security: {
     label: 'Security',
     summary: 'Security center, policies, policy engine, reports, and audit.',
     primaryTab: 'security-center',
-    pillClass: 'border-amber-500/30 bg-amber-500/10 text-amber-200',
-    panelClass: 'border-amber-500/20 bg-amber-500/8',
   },
   identityLifecycle: {
     label: 'Identity & Lifecycle',
     summary: 'Identity controls, sessions, and continuity.',
     primaryTab: 'identity',
-    pillClass: 'border-sky-500/30 bg-sky-500/10 text-sky-200',
-    panelClass: 'border-sky-500/20 bg-sky-500/8',
   },
   settings: {
     label: 'Settings',
     summary: 'Workspace defaults and admin configuration.',
     primaryTab: 'settings',
-    pillClass: 'border-slate-500/30 bg-slate-500/10 text-slate-200',
-    panelClass: 'border-slate-500/20 bg-slate-500/8',
   },
 };
 
@@ -1113,19 +1020,6 @@ const ORGANIZATION_SAVED_VIEWS: OrganizationSavedViewPreset[] = [
   },
 ];
 
-const ACCESS_SECTION_REBUILD_MAP: Array<{
-  tab: TabId;
-  label: string;
-  objective: string;
-}> = [
-  { tab: 'members', label: 'Members', objective: 'Lifecycle visibility and member access hygiene.' },
-  { tab: 'roles', label: 'Roles', objective: 'Role assignment governance and capability boundaries.' },
-  { tab: 'groups', label: 'Groups', objective: 'Reusable access bundles and membership mapping.' },
-  { tab: 'invite-revoke', label: 'Invite / Revoke', objective: 'Onboarding + scoped grant issue flow.' },
-  { tab: 'approvals', label: 'Approvals', objective: 'High-risk action decision pipeline.' },
-  { tab: 'offboarding', label: 'Offboarding', objective: 'Immediate revoke, session kill, and rotation chain.' },
-];
-
 function isTabId(value: string | null): value is TabId {
   return value !== null && TAB_IDS.includes(value as TabId);
 }
@@ -1187,15 +1081,134 @@ function formatCapabilityLabel(value: string) {
 }
 
 export default function OrganizationsPage() {
+  const [directory, setDirectory] = useState(() => ({
+    organizations: [] as OrganizationSummary[],
+    selectedId: readOrganizationWorkspaceContext().organizationId,
+  }));
+  const [isOrganizationsLoading, setIsOrganizationsLoading] = useState(true);
+  const [organizationListFailed, setOrganizationListFailed] = useState(false);
+  const [organizationListFailure, setOrganizationListFailure] = useState<unknown>(null);
+  const directoryRequest = useRef(0);
+  const focusSwitchTo = useRef('');
+  const inviteLinkTracker = useMemo(() => ({ lastHandledKey: '' }), []);
+  const { organizations, selectedId } = directory;
+  const selectedOrganization = organizations.find(org => org.id === selectedId);
+
+  const refreshOrganizations = useCallback(async (preferredId?: string) => {
+    const request = ++directoryRequest.current;
+    setIsOrganizationsLoading(true);
+    try {
+      const rows = await listOrganizations();
+      if (directoryRequest.current !== request) return;
+      setDirectory(current => {
+        const preferred = rows.find(org => org.id === preferredId);
+        const selected = rows.find(org => org.id === current.selectedId);
+        return { organizations: rows, selectedId: (preferred ?? selected ?? rows[0])?.id ?? '' };
+      });
+      setOrganizationListFailed(false);
+      setOrganizationListFailure(null);
+    } catch (error: unknown) {
+      if (directoryRequest.current !== request) return;
+      setOrganizationListFailed(true);
+      setOrganizationListFailure(error);
+      toast.error(getApiErrorMessage(error, 'Unable to load organizations.'));
+    } finally {
+      if (directoryRequest.current === request) setIsOrganizationsLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshOrganizations();
+    return () => { directoryRequest.current += 1; };
+  }, [refreshOrganizations]);
+
+  const selectOrganization = useCallback((organizationId: string) => {
+    if (organizationId === selectedId || !organizations.some(org => org.id === organizationId)) return;
+    focusSwitchTo.current = organizationId;
+    setDirectory(current => {
+      if (!current.organizations.some(org => org.id === organizationId)) return current;
+      return { ...current, selectedId: organizationId };
+    });
+  }, [organizations, selectedId]);
+
+  const focusOrganizationSelector = useCallback((select: HTMLSelectElement | null) => {
+    if (select && focusSwitchTo.current && select.value === focusSwitchTo.current) {
+      focusSwitchTo.current = '';
+      select.focus({ preventScroll: true });
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!selectedOrganization && (isOrganizationsLoading || organizationListFailed)) return;
+    writeOrganizationWorkspaceContext({
+      organizationId: selectedOrganization?.id || '',
+      role: selectedOrganization?.role || 'member',
+      memberStatus: selectedOrganization?.memberStatus || '',
+      name: selectedOrganization?.name || '',
+      updatedAt: selectedOrganization?.updatedAt || '',
+    });
+  }, [isOrganizationsLoading, organizationListFailed, selectedOrganization]);
+
+  // Scope loaded records, drafts and in-flight responses to the selected organization.
+  return <OrganizationWorkspace
+    key={selectedOrganization?.id ?? ''}
+    organizations={organizations}
+    selectedOrganization={selectedOrganization ?? null}
+    selectOrganization={selectOrganization}
+    selectorRef={focusOrganizationSelector}
+    refreshOrganizations={refreshOrganizations}
+    isOrganizationsLoading={isOrganizationsLoading}
+    organizationListFailed={organizationListFailed}
+    organizationListFailure={organizationListFailure}
+    inviteLinkTracker={inviteLinkTracker}
+  />;
+}
+
+type OrganizationWorkspaceProps = {
+  organizations: OrganizationSummary[];
+  selectedOrganization: OrganizationSummary | null;
+  selectOrganization: (id: string) => void;
+  selectorRef: (select: HTMLSelectElement | null) => void;
+  refreshOrganizations: (preferredId?: string) => Promise<void>;
+  isOrganizationsLoading: boolean;
+  organizationListFailed: boolean;
+  organizationListFailure: unknown;
+  inviteLinkTracker: { lastHandledKey: string };
+};
+
+function OrganizationWorkspace({
+  organizations,
+  selectedOrganization,
+  selectOrganization,
+  selectorRef,
+  refreshOrganizations,
+  isOrganizationsLoading,
+  organizationListFailed,
+  organizationListFailure,
+  inviteLinkTracker,
+}: OrganizationWorkspaceProps) {
+  const selectedOrganizationId = selectedOrganization?.id ?? '';
+  const [initialWorkspaceReady, setInitialWorkspaceReady] = useState(false);
+  const [overviewGroupsState, setOverviewGroupsState] = useState<import('@/lib/organizationDashboardInsights').DashboardResourceState>('loading');
+  const [accessStates, setAccessStates] = useState<Record<'roles' | 'approvals' | 'approvalConfig' | 'incoming' | 'sent', import('@/lib/organizationDashboardInsights').DashboardResourceState>>({ roles: 'loading', approvals: 'loading', approvalConfig: 'loading', incoming: 'loading', sent: 'loading' });
+  const markAccessData = useCallback((resource: keyof typeof accessStates, state: import('@/lib/organizationDashboardInsights').DashboardResourceState) => {
+    setAccessStates(current => ({ ...current, [resource]: state }));
+  }, []);
+  const [dashboardDataStates, setDashboardDataStates] = useState<import('@/lib/organizationDashboardInsights').DashboardDataStates>({ members: 'loading', vaults: 'loading', policies: 'loading', requests: 'loading', activity: 'loading' });
+  const [dashboardPolicies, setDashboardPolicies] = useState<Pick<OrganizationPolicyState, 'requireMfa' | 'requireAdminPasskey'> | null>(null);
+  const [activityHasMore, setActivityHasMore] = useState(false);
+  const markDashboardData = useCallback((resource: import('@/lib/organizationDashboardInsights').DashboardResource, state: import('@/lib/organizationDashboardInsights').DashboardResourceState) => {
+    setDashboardDataStates(current => ({ ...current, [resource]: state }));
+  }, []);
   const {
+    isUnlocked: canReadLegacyItems,
+    canEncryptSharedItems,
     encryptPayloadEnvelope,
     decryptPayloadEnvelope,
     isV3ItemEnvelope,
   } = useOrganizationItemCryptoRuntime();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [organizations, setOrganizations] = useState<OrganizationSummary[]>([]);
-  const [selectedOrganizationId, setSelectedOrganizationId] = useState('');
   const [vaults, setVaults] = useState<OrganizationVaultSummary[]>([]);
   const [selectedVaultId, setSelectedVaultId] = useState('');
   const [vaultWorkspacePanel, setVaultWorkspacePanel] = useState<'settings' | 'keys' | 'governance' | 'permissions'>('settings');
@@ -1209,6 +1222,10 @@ export default function OrganizationsPage() {
   const [organizationItems, setOrganizationItems] = useState<OrganizationItemSummary[]>([]);
   const [itemVersions, setItemVersions] = useState<OrganizationItemVersionSummary[]>([]);
   const [selectedItemId, setSelectedItemId] = useState('');
+  const getVaultLifetime = useWorkspaceLifetime(JSON.stringify([selectedVaultId, canReadLegacyItems]));
+  const getItemLifetime = useWorkspaceLifetime(JSON.stringify([selectedVaultId, selectedItemId, canReadLegacyItems]));
+  const itemRead = useRef<AbortController | null>(null);
+  const versionRead = useRef<AbortController | null>(null);
 
   const [newOrgName, setNewOrgName] = useState('');
   const [newOrgSlug, setNewOrgSlug] = useState('');
@@ -1331,7 +1348,6 @@ export default function OrganizationsPage() {
   } | null>(null);
   const [pendingReportRunScheduleId, setPendingReportRunScheduleId] = useState('');
 
-  const [isOrganizationsLoading, setIsOrganizationsLoading] = useState(true);
   const [isVaultsLoading, setIsVaultsLoading] = useState(false);
   const [isRolesLoading, setIsRolesLoading] = useState(false);
   const [isPendingGrantQueueLoading, setIsPendingGrantQueueLoading] = useState(false);
@@ -1402,6 +1418,7 @@ export default function OrganizationsPage() {
   const [vaultGovernanceAccessBlocked, setVaultGovernanceAccessBlocked] = useState(false);
   const [activityAccessBlocked, setActivityAccessBlocked] = useState(false);
   const [itemsAccessBlocked, setItemsAccessBlocked] = useState(false);
+  const [itemsLoadError, setItemsLoadError] = useState(false);
   const [continuityAccessBlocked, setContinuityAccessBlocked] = useState(false);
   const [deviceSessionsAccessBlocked, setDeviceSessionsAccessBlocked] = useState(false);
   const [keyHierarchyAccessBlocked, setKeyHierarchyAccessBlocked] = useState(false);
@@ -1416,9 +1433,6 @@ export default function OrganizationsPage() {
   const incomingInviteTracker = useMemo(() => ({
     knownIds: [] as string[],
     hasLoaded: false,
-  }), []);
-  const inviteLinkTracker = useMemo(() => ({
-    lastHandledKey: '',
   }), []);
   const tabDataHydrationTracker = useMemo(() => new Map<string, Set<string>>(), []);
 
@@ -1520,7 +1534,7 @@ export default function OrganizationsPage() {
       binding: {
         organizationId: String(selectedOrganizationId || '').trim(),
         vaultId: safeVaultId,
-        itemId: String(options?.itemId || '').trim() || 'pending',
+        itemId: String(options?.itemId || '').trim(),
         itemType: String(options?.itemType || 'login').trim() || 'login',
         hierarchySchemaVersion: Math.max(1, Number(keyHierarchy?.schemaVersion || 1)),
         organizationRootKeyVersion: Math.max(1, Number(keyHierarchy?.organizationRootKey?.keyVersion || 1)),
@@ -1546,8 +1560,10 @@ export default function OrganizationsPage() {
       itemType?: OrganizationItemType;
       itemVersion?: number;
     },
+    signal?: AbortSignal,
   ): Promise<OrganizationItemPayload> => {
     return decryptPayloadEnvelope(ciphertext, fallback, {
+      signal,
       expectedBinding: {
         organizationId: String(selectedOrganizationId || '').trim() || undefined,
         vaultId: String(options?.vaultId || '').trim() || undefined,
@@ -1600,10 +1616,6 @@ export default function OrganizationsPage() {
     }
     setSearchParams(next);
   }, [searchParams, setSearchParams]);
-  const selectedOrganization = useMemo(
-    () => organizations.find((org) => org.id === selectedOrganizationId) || null,
-    [organizations, selectedOrganizationId],
-  );
   const visibleAccessSectionTabs = useMemo(() => {
     const role = selectedOrganization?.role || 'member';
     return ACCESS_SECTION_TABS.filter((entry) => entry.visibleFor.includes(role));
@@ -1612,7 +1624,6 @@ export default function OrganizationsPage() {
     () => visibleAccessSectionTabs.map((entry) => ({
       tab: entry.tab as OrganizationAccessTabId,
       label: entry.label,
-      icon: entry.icon,
     })),
     [visibleAccessSectionTabs],
   );
@@ -1622,15 +1633,6 @@ export default function OrganizationsPage() {
     const fallback = visibleAccessSectionTabs[0]?.tab;
     return (fallback || 'members') as OrganizationAccessTabId;
   }, [activeTab, visibleAccessSectionTabs]);
-  useEffect(() => {
-    writeOrganizationWorkspaceContext({
-      organizationId: selectedOrganization?.id || '',
-      role: selectedOrganization?.role || 'member',
-      memberStatus: selectedOrganization?.memberStatus || '',
-      name: selectedOrganization?.name || '',
-      updatedAt: selectedOrganization?.updatedAt || '',
-    });
-  }, [selectedOrganization]);
   useEffect(() => {
     if (activeTabGroup !== 'access') return;
     if (visibleAccessSectionTabs.length === 0) return;
@@ -1834,20 +1836,10 @@ export default function OrganizationsPage() {
       { id: 'org', label: 'Organization created', done: Boolean(selectedOrganizationId) },
       { id: 'vault', label: 'Shared vaults configured', done: vaults.length > 0 },
       { id: 'group', label: 'Groups configured', done: groups.length > 0 },
-      { id: 'policy', label: 'Security policy loaded', done: Boolean(lastPolicyUpdatedAt) || Boolean(selectedOrganizationId) },
+      { id: 'policy', label: 'Security policy loaded', done: dashboardDataStates.policies === 'ready' && dashboardPolicies !== null },
       { id: 'owner', label: 'Multiple active owners', done: activeOwners >= 2 },
     ];
-  }, [groups.length, lastPolicyUpdatedAt, members, selectedOrganizationId, vaults.length]);
-  const readinessCompletedCount = useMemo(
-    () => organizationReadinessChecks.filter((entry) => entry.done).length,
-    [organizationReadinessChecks],
-  );
-  const readinessProgressPercent = useMemo(
-    () => (organizationReadinessChecks.length === 0
-      ? 0
-      : Math.round((readinessCompletedCount / organizationReadinessChecks.length) * 100)),
-    [organizationReadinessChecks.length, readinessCompletedCount],
-  );
+  }, [groups.length, dashboardDataStates.policies, dashboardPolicies, members, selectedOrganizationId, vaults.length]);
   const organizationNeedsBootstrap = Boolean(selectedOrganizationId) && (groups.length === 0 || vaults.length === 0);
   const activeOwnersCount = useMemo(
     () => members.filter((member) => member.role === 'owner' && member.status === 'active').length,
@@ -2022,368 +2014,6 @@ export default function OrganizationsPage() {
     if (activeFocus === 'privileged') return 'Privileged';
     return activeFocus;
   }, [activeFocus, activeTab]);
-  const organizationSystemLayers = useMemo(() => {
-    const activeSessionCount = deviceSessionStats.active || 0;
-    const activeContinuityCount = continuityPackages.filter((entry) => entry.status === 'active').length;
-    const enabledConnectorCount = Object.values(integrationSettings.providers || {}).filter((provider) => provider?.enabled).length;
-    return [
-      {
-        id: 'identity',
-        title: 'Identity Gate',
-        subtitle: 'Login, SSO, SCIM, sessions',
-        tab: 'identity' as TabId,
-        icon: UserCog,
-        accent: 'border-sky-400/30 bg-sky-500/10 text-sky-100',
-        rail: 'bg-sky-400',
-        status: identitySettings.ssoEnabled || identitySettings.scimEnabled || activeSessionCount > 0 ? 'live' : 'setup',
-        metric: identitySettings.ssoEnabled ? 'SSO on' : `${activeSessionCount} sessions`,
-        detail: `SCIM ${identitySettings.scimEnabled ? 'on' : 'off'} | devices ${deviceSessionStats.uniqueDevices}`,
-      },
-      {
-        id: 'access',
-        title: 'Access Model',
-        subtitle: 'Members, roles, groups, invites',
-        tab: 'members' as TabId,
-        icon: Users,
-        accent: 'border-emerald-400/30 bg-emerald-500/10 text-emerald-100',
-        rail: 'bg-emerald-400',
-        status: memberStats.total > 0 && groups.length > 0 ? 'live' : 'setup',
-        metric: `${memberStats.active}/${memberStats.total} active`,
-        detail: `${groups.length} groups | ${roleMatrix.length} roles`,
-      },
-      {
-        id: 'vaults',
-        title: 'Vault Domain',
-        subtitle: 'Shared vaults, items, key state',
-        tab: 'shared-vaults' as TabId,
-        icon: KeyRound,
-        accent: 'border-cyan-400/30 bg-cyan-500/10 text-cyan-100',
-        rail: 'bg-cyan-400',
-        status: vaults.length > 0 ? 'live' : 'setup',
-        metric: `${vaults.length} vaults`,
-        detail: `${organizationItems.length} selected items | ${archivedVaultCount} archived`,
-      },
-      {
-        id: 'governance',
-        title: 'Governance Engine',
-        subtitle: 'Policies, approvals, rule engine',
-        tab: 'policies' as TabId,
-        icon: ShieldCheck,
-        accent: pendingApprovalsCount > 0
-          ? 'border-amber-400/35 bg-amber-500/10 text-amber-100'
-          : 'border-teal-400/30 bg-teal-500/10 text-teal-100',
-        rail: pendingApprovalsCount > 0 ? 'bg-amber-400' : 'bg-teal-400',
-        status: pendingApprovalsCount > 0 ? 'attention' : policyEngineRules.length > 0 ? 'live' : 'setup',
-        metric: `${pendingApprovalsCount} approvals`,
-        detail: `${policyEngineRules.length} rules | MFA ${policyDraft.requireMfa ? 'on' : 'off'}`,
-      },
-      {
-        id: 'evidence',
-        title: 'Evidence Layer',
-        subtitle: 'Audit logs, reports, SIEM',
-        tab: 'audit-logs' as TabId,
-        icon: Activity,
-        accent: 'border-indigo-400/30 bg-indigo-500/10 text-indigo-100',
-        rail: 'bg-indigo-400',
-        status: activityEvents.length > 0 || enabledConnectorCount > 0 ? 'live' : 'setup',
-        metric: `${activityEvents.length} events`,
-        detail: `${reportTemplates.length} report templates | ${enabledConnectorCount} connectors`,
-      },
-      {
-        id: 'continuity',
-        title: 'Exit & Continuity',
-        subtitle: 'Offboarding, recovery, resilience',
-        tab: 'offboarding' as TabId,
-        icon: Clock3,
-        accent: activeOwnersCount < 2 || staleMembers.length > 0
-          ? 'border-rose-400/35 bg-rose-500/10 text-rose-100'
-          : 'border-lime-400/30 bg-lime-500/10 text-lime-100',
-        rail: activeOwnersCount < 2 || staleMembers.length > 0 ? 'bg-rose-400' : 'bg-lime-400',
-        status: activeOwnersCount < 2 || staleMembers.length > 0 ? 'attention' : activeContinuityCount > 0 ? 'live' : 'setup',
-        metric: `${staleMembers.length} stale`,
-        detail: `${activeOwnersCount} owners | ${activeContinuityCount} continuity packages`,
-      },
-    ];
-  }, [
-    activeOwnersCount,
-    activityEvents.length,
-    archivedVaultCount,
-    continuityPackages,
-    deviceSessionStats.active,
-    deviceSessionStats.uniqueDevices,
-    groups.length,
-    identitySettings.scimEnabled,
-    identitySettings.ssoEnabled,
-    integrationSettings.providers,
-    memberStats.active,
-    memberStats.total,
-    organizationItems.length,
-    pendingApprovalsCount,
-    policyDraft.requireMfa,
-    policyEngineRules.length,
-    reportTemplates.length,
-    roleMatrix.length,
-    staleMembers.length,
-    vaults.length,
-  ]);
-  const organizationSystemLiveCount = useMemo(
-    () => organizationSystemLayers.filter((layer) => layer.status === 'live').length,
-    [organizationSystemLayers],
-  );
-  const organizationSystemAttentionCount = useMemo(
-    () => organizationSystemLayers.filter((layer) => layer.status === 'attention').length,
-    [organizationSystemLayers],
-  );
-  const organizationSystemProgressPercent = useMemo(
-    () => (organizationSystemLayers.length === 0
-      ? 0
-      : Math.round((organizationSystemLiveCount / organizationSystemLayers.length) * 100)),
-    [organizationSystemLayers.length, organizationSystemLiveCount],
-  );
-  const accessSectionStatusCards = useMemo(() => {
-    const pendingApprovalCount = approvalQueueStats.pending + approvalQueueStats.pendingOwner + approvalQueueStats.escalated;
-    return ACCESS_SECTION_REBUILD_MAP.map((section) => {
-      if (!selectedOrganizationId) {
-        return { ...section, tone: 'setup' as const, note: 'Select organization first' };
-      }
-      switch (section.tab) {
-        case 'members':
-          if (memberStats.total === 0) return { ...section, tone: 'setup' as const, note: 'No members onboarded yet' };
-          if (staleMembers.length > 0) return { ...section, tone: 'attention' as const, note: `${staleMembers.length} stale members need cleanup` };
-          return { ...section, tone: 'ready' as const, note: `${memberStats.active}/${memberStats.total} active members` };
-        case 'roles':
-          if (roleMatrix.length === 0) return { ...section, tone: 'setup' as const, note: 'Role matrix not loaded' };
-          if (!policyDraft.requireAdminPasskey) return { ...section, tone: 'attention' as const, note: 'Admin passkey policy should be enforced' };
-          return { ...section, tone: 'ready' as const, note: `${roleMatrix.length} role definitions active` };
-        case 'groups':
-          if (groups.length === 0) return { ...section, tone: 'setup' as const, note: 'Create first reusable group' };
-          if (groupStats.empty > 0) return { ...section, tone: 'attention' as const, note: `${groupStats.empty} groups are empty` };
-          return { ...section, tone: 'ready' as const, note: `${groupStats.totalMemberMappings} member mappings` };
-        case 'invite-revoke':
-          if (memberStats.total === 0 && groups.length === 0) return { ...section, tone: 'setup' as const, note: 'Prepare members/groups baseline first' };
-          if (pendingGrantQueue.length > 0) return { ...section, tone: 'attention' as const, note: `${pendingGrantQueue.length} queue entries awaiting issue` };
-          return { ...section, tone: 'ready' as const, note: 'Invite queue is clear' };
-        case 'approvals':
-          if (approvalQueue.length === 0 && pendingApprovalCount === 0) return { ...section, tone: 'ready' as const, note: 'No pending high-risk decisions' };
-          if (pendingApprovalCount > 0) return { ...section, tone: 'attention' as const, note: `${pendingApprovalCount} requests need decision` };
-          return { ...section, tone: 'setup' as const, note: 'Approval queue initializing' };
-        case 'offboarding':
-          if (offboardingCandidates.length === 0) return { ...section, tone: 'setup' as const, note: 'No candidate in current role scope' };
-          if (staleMembers.length > 0 || pendingGrantQueue.length > 0) {
-            return { ...section, tone: 'attention' as const, note: `Stale:${staleMembers.length} | Pending grants:${pendingGrantQueue.length}` };
-          }
-          return { ...section, tone: 'ready' as const, note: `${offboardingCandidates.length} candidates monitored` };
-        default:
-          return { ...section, tone: 'setup' as const, note: 'Configure section baseline' };
-      }
-    });
-  }, [
-    approvalQueue.length,
-    approvalQueueStats.escalated,
-    approvalQueueStats.pending,
-    approvalQueueStats.pendingOwner,
-    groupStats.empty,
-    groupStats.totalMemberMappings,
-    groups.length,
-    memberStats.active,
-    memberStats.total,
-    offboardingCandidates.length,
-    pendingGrantQueue.length,
-    policyDraft.requireAdminPasskey,
-    roleMatrix.length,
-    selectedOrganizationId,
-    staleMembers.length,
-  ]);
-  const renderOrganizationSystemMap = () => (
-    <div className="rounded-2xl border border-cyan-500/20 bg-[radial-gradient(circle_at_top_left,rgba(34,211,238,0.16),transparent_34%),linear-gradient(135deg,rgba(15,23,42,0.92),rgba(2,6,23,0.88)_48%,rgba(8,13,31,0.92))] p-4 shadow-[0_18px_44px_rgba(2,6,23,0.34)]">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <div className="inline-flex items-center gap-2 rounded-full border border-cyan-400/25 bg-cyan-400/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.16em] text-cyan-100">
-            <Building2 className="h-3.5 w-3.5" />
-            Organization System Design
-          </div>
-          <h3 className="mt-3 text-xl font-bold text-white">One control plane: identity, access, vaults, policy, audit, and exit.</h3>
-          <p className="mt-1 max-w-3xl text-sm text-slate-300">
-            Har colored card ek real organization layer hai. Card par click karne se us layer ka working panel open hota hai, taaki flow samajhna aur test karna easy rahe.
-          </p>
-        </div>
-        <div className="min-w-[230px] rounded-2xl border border-white/10 bg-black/25 p-3">
-          <div className="flex items-center justify-between gap-3">
-            <p className="text-xs uppercase tracking-[0.14em] text-slate-300">System readiness</p>
-            <p className="text-lg font-bold text-white">{organizationSystemProgressPercent}%</p>
-          </div>
-          <div className="mt-2 h-2 overflow-hidden rounded-full bg-white/10">
-            <div
-              className="h-full rounded-full bg-gradient-to-r from-cyan-300 via-emerald-300 to-lime-300 transition-all duration-300"
-              style={{ width: `${organizationSystemProgressPercent}%` }}
-            />
-          </div>
-          <div className="mt-3 grid grid-cols-3 gap-2 text-center text-[11px]">
-            <div className="rounded-lg border border-emerald-400/20 bg-emerald-400/10 px-2 py-1.5 text-emerald-100">
-              <p className="font-bold text-white">{organizationSystemLiveCount}</p>
-              <p>Live</p>
-            </div>
-            <div className="rounded-lg border border-amber-400/20 bg-amber-400/10 px-2 py-1.5 text-amber-100">
-              <p className="font-bold text-white">{organizationSystemAttentionCount}</p>
-              <p>Watch</p>
-            </div>
-            <div className="rounded-lg border border-slate-400/15 bg-slate-400/10 px-2 py-1.5 text-slate-200">
-              <p className="font-bold text-white">{Math.max(organizationSystemLayers.length - organizationSystemLiveCount - organizationSystemAttentionCount, 0)}</p>
-              <p>Setup</p>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="mt-4 grid gap-3 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
-        {organizationSystemLayers.map((layer, index) => {
-          const Icon = layer.icon;
-          const statusClass = layer.status === 'live'
-            ? 'border-emerald-400/35 bg-emerald-400/10 text-emerald-100'
-            : layer.status === 'attention'
-              ? 'border-amber-400/35 bg-amber-400/10 text-amber-100'
-              : 'border-slate-400/20 bg-slate-400/10 text-slate-200';
-          const statusLabel = layer.status === 'live' ? 'Live' : layer.status === 'attention' ? 'Needs review' : 'Setup';
-          return (
-            <button
-              key={layer.id}
-              type="button"
-              onClick={() => navigateToTab(layer.tab)}
-              className={`group relative overflow-hidden rounded-2xl border p-3 text-left transition duration-200 hover:-translate-y-1 hover:border-white/30 hover:shadow-[0_14px_30px_rgba(8,145,178,0.16)] ${layer.accent}`}
-            >
-              <span className={`absolute inset-x-0 top-0 h-1 ${layer.rail}`} />
-              <div className="flex items-start justify-between gap-3">
-                <div className="flex items-center gap-2">
-                  <span className="grid h-9 w-9 place-items-center rounded-xl border border-white/10 bg-black/25 text-white">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <span className="rounded-full border border-white/10 bg-black/25 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-slate-300">
-                    Step {index + 1}
-                  </span>
-                </div>
-                <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] ${statusClass}`}>
-                  {statusLabel}
-                </span>
-              </div>
-              <p className="mt-3 text-sm font-bold text-white">{layer.title}</p>
-              <p className="mt-1 text-xs opacity-85">{layer.subtitle}</p>
-              <div className="mt-3 rounded-xl border border-white/10 bg-black/20 p-2">
-                <p className="text-lg font-bold text-white">{layer.metric}</p>
-                <p className="mt-0.5 text-[11px] text-slate-300">{layer.detail}</p>
-              </div>
-              <p className="mt-3 text-[11px] font-semibold text-cyan-100 opacity-0 transition group-hover:opacity-100">
-                Open {layer.title}
-              </p>
-            </button>
-          );
-        })}
-      </div>
-
-      <div className="mt-4 rounded-2xl border border-white/10 bg-black/20 p-3">
-        <p className="text-[11px] uppercase tracking-[0.14em] text-slate-400">Working Flow</p>
-        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-slate-200">
-          {organizationSystemLayers.map((layer, index) => (
-            <span key={`flow-${layer.id}`} className="contents">
-              <button
-                type="button"
-                onClick={() => navigateToTab(layer.tab)}
-                className="rounded-full border border-white/10 bg-slate-950/60 px-3 py-1 transition hover:border-cyan-400/40 hover:text-cyan-100"
-              >
-                {layer.title}
-              </button>
-              {index < organizationSystemLayers.length - 1 ? <span className="text-slate-500">-&gt;</span> : null}
-            </span>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
-  const renderPanelWorkspaceMap = (panelTab: TabId) => {
-    const guidance = TAB_GUIDANCE[panelTab];
-    const groupMeta = TAB_GROUP_META[TAB_GROUP_BY_TAB[panelTab]];
-    const stageIcons = [Building2, ShieldCheck, Activity];
-    const stageLabels = ['Data Surface', 'Controls', 'Evidence'];
-    const stageDescriptions = [
-      'Primary object, directory, list, ya selected record yahan clear hona chahiye.',
-      'Permission, policy, action, approval, revoke, ya lifecycle controls yahan hone chahiye.',
-      'Audit, report, status, outcome, aur risk signal yahan visible rehna chahiye.',
-    ];
-
-    return (
-      <div className={`rounded-2xl border bg-slate-950/45 p-4 shadow-[0_12px_30px_rgba(2,6,23,0.22)] ${groupMeta.panelClass}`}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className={`inline-flex rounded-full border px-2.5 py-1 text-[11px] font-semibold uppercase tracking-[0.14em] ${groupMeta.pillClass}`}>
-              Panel Working Model
-            </div>
-            <p className="mt-2 text-base font-semibold text-white">{guidance.title}</p>
-            <p className="mt-1 max-w-4xl text-xs text-slate-300">{guidance.summary}</p>
-          </div>
-          <div className="rounded-xl border border-white/10 bg-black/20 px-3 py-2 text-xs text-slate-300">
-            Layout rule: object -&gt; control -&gt; proof
-          </div>
-        </div>
-
-        <div className="mt-3 grid gap-2 md:grid-cols-3">
-          {stageLabels.map((label, index) => {
-            const Icon = stageIcons[index] || Activity;
-            const baseline = guidance.baseline[index] || 'Keep this section focused and actionable.';
-            return (
-              <div key={`${panelTab}-stage-${label}`} className="rounded-xl border border-white/10 bg-black/20 p-3">
-                <div className="flex items-center gap-2">
-                  <span className="grid h-8 w-8 place-items-center rounded-lg border border-white/10 bg-slate-900/70 text-cyan-100">
-                    <Icon className="h-4 w-4" />
-                  </span>
-                  <div>
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">Step {index + 1}</p>
-                    <p className="text-sm font-semibold text-white">{label}</p>
-                  </div>
-                </div>
-                <p className="mt-3 text-sm font-semibold text-slate-100">{baseline}</p>
-                <p className="mt-1 text-xs text-slate-400">{stageDescriptions[index]}</p>
-              </div>
-            );
-          })}
-        </div>
-      </div>
-    );
-  };
-  const renderAccessSectionCommandStrip = (activeSection: TabId, headline: string, description: string) => (
-    <div className="rounded-2xl border border-white/10 bg-gradient-to-br from-slate-950/80 via-slate-900/65 to-slate-950/80 p-4 shadow-[0_14px_34px_rgba(2,6,23,0.28)]">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <p className="text-xs uppercase tracking-[0.14em] text-cyan-200">Access Governance Track</p>
-          <p className="mt-1 text-lg font-semibold text-white">{headline}</p>
-          <p className="mt-1 text-xs text-slate-300">{description}</p>
-        </div>
-        <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs text-slate-300">
-          Whitepaper mode: enforceable controls, not cosmetic settings.
-        </div>
-      </div>
-      <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-6">
-        {accessSectionStatusCards.map((section) => {
-          const isActive = section.tab === activeSection;
-          const toneClass = section.tone === 'ready'
-            ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-100'
-            : section.tone === 'attention'
-              ? 'border-amber-500/25 bg-amber-500/10 text-amber-100'
-              : 'border-white/10 bg-slate-900/60 text-slate-200';
-          const activeClass = isActive ? 'ring-1 ring-cyan-400/40' : '';
-          return (
-            <button
-              key={`access-strip-${section.tab}`}
-              type="button"
-              className={`rounded-xl border px-3 py-2 text-left transition hover:-translate-y-0.5 hover:border-white/25 ${toneClass} ${activeClass}`}
-              onClick={() => navigateToTab(section.tab)}
-            >
-              <p className="text-sm font-semibold text-white">{section.label}</p>
-              <p className="mt-1 text-[11px] opacity-90">{section.note}</p>
-            </button>
-          );
-        })}
-      </div>
-    </div>
-  );
   const reportRangeLimitDays = useMemo(
     () => Number.parseInt(reportRangeDays, 10) || 30,
     [reportRangeDays],
@@ -2799,10 +2429,6 @@ export default function OrganizationsPage() {
     () => vaultSystemChecks.filter((entry) => entry.status === 'pass').length,
     [vaultSystemChecks],
   );
-  const vaultSystemProgressPercent = useMemo(
-    () => (vaultSystemChecks.length === 0 ? 0 : Math.round((vaultSystemPassCount / vaultSystemChecks.length) * 100)),
-    [vaultSystemChecks.length, vaultSystemPassCount],
-  );
   const vaultSystemPrimaryAction = useMemo(
     () => vaultSystemChecks.find((entry) => entry.status !== 'pass') || null,
     [vaultSystemChecks],
@@ -2879,22 +2505,6 @@ export default function OrganizationsPage() {
     return role === 'owner' || role === 'admin';
   }, [selectedOrganization?.role]);
 
-  const refreshOrganizations = useCallback(async () => {
-    try {
-      setIsOrganizationsLoading(true);
-      const rows = await listOrganizations();
-      setOrganizations(rows);
-      setSelectedOrganizationId((current) => {
-        if (current && rows.some((org) => org.id === current)) return current;
-        return rows[0]?.id || '';
-      });
-    } catch (error: unknown) {
-      toast.error(getApiErrorMessage(error, 'Unable to load organizations.'));
-    } finally {
-      setIsOrganizationsLoading(false);
-    }
-  }, []);
-
   const refreshIncomingInvites = useCallback(async (
     options: {
       silent?: boolean;
@@ -2908,6 +2518,7 @@ export default function OrganizationsPage() {
       notifyOnNew = false,
     } = options;
     try {
+      if (!skipLoadingState) markAccessData('incoming', 'loading');
       if (!skipLoadingState) {
         setIsIncomingInvitesLoading(true);
       }
@@ -2926,7 +2537,9 @@ export default function OrganizationsPage() {
       incomingInviteTracker.knownIds = nextInviteIds;
       incomingInviteTracker.hasLoaded = true;
       setIncomingInvites(rows);
+      markAccessData('incoming', 'ready');
     } catch (error: unknown) {
+      markAccessData('incoming', axios.isAxiosError(error) && error.response?.status === 403 ? 'restricted' : 'error');
       if (!silent) {
         toast.error(getApiErrorMessage(error, 'Unable to load incoming invites.'));
       }
@@ -2935,7 +2548,7 @@ export default function OrganizationsPage() {
         setIsIncomingInvitesLoading(false);
       }
     }
-  }, [incomingInviteTracker]);
+  }, [incomingInviteTracker, markAccessData]);
 
   useEffect(() => {
     const inviteIdParam = String(searchParams.get('acceptInviteId') || '').trim();
@@ -2960,12 +2573,9 @@ export default function OrganizationsPage() {
           ? await acceptOrganizationInviteById(inviteIdParam)
           : await acceptOrganizationInvite(inviteTokenParam);
         await Promise.all([
-          refreshOrganizations(),
+          refreshOrganizations(accepted.organizationId),
           refreshIncomingInvites(),
         ]);
-        if (accepted.organizationId) {
-          setSelectedOrganizationId(accepted.organizationId);
-        }
         toast.success('Invite link accepted. Organization added to your workspace.');
       } catch (error: unknown) {
         toast.error(getApiErrorMessage(error, 'Unable to accept invite link.'));
@@ -2994,10 +2604,13 @@ export default function OrganizationsPage() {
       return;
     }
     try {
+      markAccessData('sent', 'loading');
       setIsPendingInvitesLoading(true);
       const rows = await listOrganizationPendingInvites(organizationId);
       setPendingInvites(rows);
+      markAccessData('sent', 'ready');
     } catch (error: unknown) {
+      markAccessData('sent', axios.isAxiosError(error) && error.response?.status === 403 ? 'restricted' : 'error');
       if (axios.isAxiosError(error) && Number(error.response?.status) === 403) {
         setPendingInvites([]);
       } else {
@@ -3006,7 +2619,7 @@ export default function OrganizationsPage() {
     } finally {
       setIsPendingInvitesLoading(false);
     }
-  }, []);
+  }, [markAccessData]);
 
   const refreshVaults = useCallback(async (organizationId: string) => {
     if (!organizationId) {
@@ -3018,18 +2631,21 @@ export default function OrganizationsPage() {
     }
     try {
       setIsVaultsLoading(true);
+      markDashboardData('vaults', 'loading');
       const rows = await listOrganizationVaults(organizationId);
       setVaults(rows);
+      markDashboardData('vaults', 'ready');
       setSelectedVaultId((current) => {
         if (current && rows.some((vault) => vault.id === current)) return current;
         return rows[0]?.id || '';
       });
     } catch (error: unknown) {
+      markDashboardData('vaults', axios.isAxiosError(error) && error.response?.status === 403 ? 'restricted' : 'error');
       toast.error(getApiErrorMessage(error, 'Unable to load shared vaults.'));
     } finally {
       setIsVaultsLoading(false);
     }
-  }, []);
+  }, [markDashboardData]);
 
   const refreshVaultPermissions = useCallback(async (organizationId: string, vaultId: string) => {
     if (!organizationId || !vaultId) {
@@ -3085,6 +2701,13 @@ export default function OrganizationsPage() {
   }, []);
 
   const refreshItems = useCallback(async (organizationId: string, vaultId: string, includeDeleted: boolean) => {
+    const lifetime = getVaultLifetime();
+    if (!lifetime || organizationId !== selectedOrganizationId || vaultId !== selectedVaultId) return;
+    const request = beginVaultRead(lifetime, itemRead.current);
+    itemRead.current = request;
+    const { signal } = request;
+    const isCurrent = () => !signal.aborted && lifetime === getVaultLifetime();
+    setItemsLoadError(false);
     if (!organizationId || !vaultId) {
       setOrganizationItems([]);
       setSelectedItemId('');
@@ -3094,16 +2717,18 @@ export default function OrganizationsPage() {
     }
     try {
       setIsItemsLoading(true);
-      const rows = await listOrganizationVaultItems(organizationId, vaultId, { includeDeleted });
-      const resolvedRows = await Promise.all(rows.map(async (row) => ({
+      const rows = await listOrganizationVaultItems(organizationId, vaultId, { includeDeleted, signal });
+      if (!isCurrent()) return;
+      const resolvedRows = await Promise.all(rows.filter((row) => row.vaultId === vaultId).map(async (row) => ({
         ...row,
         payload: await decryptOrganizationItemPayload(row.ciphertext, row.payload, {
           vaultId: row.vaultId,
           itemId: row.id,
           itemType: (String(row.type || '').trim() || 'login') as OrganizationItemType,
           itemVersion: row.itemVersion,
-        }),
+        }, signal),
       })));
+      if (!isCurrent()) return;
       setOrganizationItems(resolvedRows);
       setSelectedItemId((current) => {
         if (current && resolvedRows.some((item) => item.id === current)) return current;
@@ -3111,6 +2736,7 @@ export default function OrganizationsPage() {
       });
       setItemsAccessBlocked(false);
     } catch (error: unknown) {
+      if (!isCurrent()) return;
       if (axios.isAxiosError(error) && error.response?.status === 403) {
         setItemsAccessBlocked(true);
         setOrganizationItems([]);
@@ -3118,20 +2744,28 @@ export default function OrganizationsPage() {
         setItemVersions([]);
         return;
       }
+      setItemsLoadError(true);
       toast.error(getApiErrorMessage(error, 'Unable to load organization items.'));
     } finally {
-      setIsItemsLoading(false);
+      if (isCurrent()) setIsItemsLoading(false);
     }
-  }, [decryptOrganizationItemPayload]);
+  }, [decryptOrganizationItemPayload, getVaultLifetime, selectedOrganizationId, selectedVaultId]);
 
   const refreshItemVersions = useCallback(async (organizationId: string, itemId: string) => {
+    const lifetime = getItemLifetime();
+    if (!lifetime || organizationId !== selectedOrganizationId || itemId !== selectedItemId) return;
+    const request = beginVaultRead(lifetime, versionRead.current);
+    versionRead.current = request;
+    const { signal } = request;
+    const isCurrent = () => !signal.aborted && lifetime === getItemLifetime();
     if (!organizationId || !itemId) {
       setItemVersions([]);
       return;
     }
     try {
       setIsItemVersionsLoading(true);
-      const rows = await listOrganizationItemVersions(organizationId, itemId);
+      const rows = await listOrganizationItemVersions(organizationId, itemId, signal);
+      if (!isCurrent()) return;
       const parentItem = organizationItems.find((item) => item.id === itemId) || null;
       const resolvedRows = await Promise.all(rows.map(async (row) => ({
         ...row,
@@ -3140,15 +2774,15 @@ export default function OrganizationsPage() {
           itemId,
           itemType: ((String(parentItem?.type || '').trim() || 'login') as OrganizationItemType),
           itemVersion: row.versionNumber,
-        }),
+        }, signal),
       })));
-      setItemVersions(resolvedRows);
+      if (isCurrent()) setItemVersions(resolvedRows);
     } catch (error: unknown) {
-      toast.error(getApiErrorMessage(error, 'Unable to load item version history.'));
+      if (isCurrent()) toast.error(getApiErrorMessage(error, 'Unable to load item version history.'));
     } finally {
-      setIsItemVersionsLoading(false);
+      if (isCurrent()) setIsItemVersionsLoading(false);
     }
-  }, [decryptOrganizationItemPayload, organizationItems]);
+  }, [decryptOrganizationItemPayload, getItemLifetime, organizationItems, selectedItemId, selectedOrganizationId]);
 
   const refreshRoleMatrix = useCallback(async (organizationId: string) => {
     if (!organizationId) {
@@ -3157,11 +2791,14 @@ export default function OrganizationsPage() {
       return;
     }
     try {
+      markAccessData('roles', 'loading');
       setIsRolesLoading(true);
       const response = await listOrganizationRoleMatrix(organizationId);
       setRoleMatrix(response.roles);
       setRolesAccessBlocked(false);
+      markAccessData('roles', 'ready');
     } catch (error: unknown) {
+      markAccessData('roles', axios.isAxiosError(error) && error.response?.status === 403 ? 'restricted' : 'error');
       if (axios.isAxiosError(error) && error.response?.status === 403) {
         setRolesAccessBlocked(true);
         setRoleMatrix([]);
@@ -3171,7 +2808,7 @@ export default function OrganizationsPage() {
     } finally {
       setIsRolesLoading(false);
     }
-  }, []);
+  }, [markAccessData]);
 
   const refreshPendingGrantQueue = useCallback(async (organizationId: string) => {
     if (!organizationId) {
@@ -3181,20 +2818,24 @@ export default function OrganizationsPage() {
     }
     try {
       setIsPendingGrantQueueLoading(true);
+      markDashboardData('requests', 'loading');
       const rows = await listOrganizationPendingGrantQueue(organizationId);
       setPendingGrantQueue(rows);
+      markDashboardData('requests', 'ready');
       setPendingGrantQueueAccessBlocked(false);
     } catch (error: unknown) {
       if (axios.isAxiosError(error) && error.response?.status === 403) {
+        markDashboardData('requests', 'restricted');
         setPendingGrantQueueAccessBlocked(true);
         setPendingGrantQueue([]);
         return;
       }
+      markDashboardData('requests', 'error');
       toast.error(getApiErrorMessage(error, 'Unable to load pending grant issuance queue.'));
     } finally {
       setIsPendingGrantQueueLoading(false);
     }
-  }, []);
+  }, [markDashboardData]);
 
   const refreshApprovalConfig = useCallback(async (organizationId: string) => {
     if (!organizationId) {
@@ -3207,10 +2848,13 @@ export default function OrganizationsPage() {
       return;
     }
     try {
+      markAccessData('approvalConfig', 'loading');
       const snapshot = await fetchOrganizationApprovalConfig(organizationId);
       setApprovalConfig(snapshot.config);
       setApprovalMatrixDraft(snapshot.config.matrix);
+      markAccessData('approvalConfig', 'ready');
     } catch (error: unknown) {
+      markAccessData('approvalConfig', axios.isAxiosError(error) && error.response?.status === 403 ? 'restricted' : 'error');
       if (axios.isAxiosError(error) && error.response?.status === 403) {
         setApprovalConfig({
           matrix: [],
@@ -3222,7 +2866,7 @@ export default function OrganizationsPage() {
       }
       toast.error(getApiErrorMessage(error, 'Unable to load approval matrix.'));
     }
-  }, []);
+  }, [markAccessData]);
 
   const refreshApprovalQueue = useCallback(async (organizationId: string) => {
     if (!organizationId) {
@@ -3230,14 +2874,18 @@ export default function OrganizationsPage() {
       return;
     }
     try {
+      markAccessData('approvals', 'loading');
       setIsApprovalQueueLoading(true);
       const snapshot = await listOrganizationApprovalQueue(organizationId);
       setApprovalQueue(snapshot.pending);
+      markAccessData('approvals', 'ready');
       if (snapshot.config.matrix.length > 0) {
         setApprovalConfig(snapshot.config);
+        markAccessData('approvalConfig', 'ready');
         setApprovalMatrixDraft(snapshot.config.matrix);
       }
     } catch (error: unknown) {
+      markAccessData('approvals', axios.isAxiosError(error) && error.response?.status === 403 ? 'restricted' : 'error');
       if (axios.isAxiosError(error) && error.response?.status === 403) {
         setApprovalQueue([]);
         return;
@@ -3246,7 +2894,7 @@ export default function OrganizationsPage() {
     } finally {
       setIsApprovalQueueLoading(false);
     }
-  }, []);
+  }, [markAccessData]);
 
   const refreshReportTemplates = useCallback(async (organizationId: string) => {
     if (!organizationId) {
@@ -3302,22 +2950,26 @@ export default function OrganizationsPage() {
 
     try {
       setIsMembersLoading(true);
+      markDashboardData('members', 'loading');
       const response = await listOrganizationMembers(organizationId);
       setMembers(response.members);
       setMemberStats(response.stats);
+      markDashboardData('members', 'ready');
       setMembersAccessBlocked(false);
     } catch (error: unknown) {
       if (axios.isAxiosError(error) && error.response?.status === 403) {
+        markDashboardData('members', 'restricted');
         setMembersAccessBlocked(true);
         setMembers([]);
         setMemberStats(EMPTY_MEMBER_STATS);
         return;
       }
+      markDashboardData('members', 'error');
       toast.error(getApiErrorMessage(error, 'Unable to load members.'));
     } finally {
       setIsMembersLoading(false);
     }
-  }, []);
+  }, [markDashboardData]);
 
   const refreshGroups = useCallback(async (organizationId: string) => {
     if (!organizationId) {
@@ -3329,8 +2981,10 @@ export default function OrganizationsPage() {
 
     try {
       setIsGroupsLoading(true);
+      setOverviewGroupsState('loading');
       const rows = await listOrganizationGroups(organizationId);
       setGroups(rows);
+      setOverviewGroupsState('ready');
       setGroupsAccessBlocked(false);
       setSelectedGroupId((current) => {
         if (current && rows.some((group) => group.id === current)) return current;
@@ -3338,11 +2992,13 @@ export default function OrganizationsPage() {
       });
     } catch (error: unknown) {
       if (axios.isAxiosError(error) && error.response?.status === 403) {
+        setOverviewGroupsState('restricted');
         setGroupsAccessBlocked(true);
         setGroups([]);
         setSelectedGroupId('');
         return;
       }
+      setOverviewGroupsState('error');
       toast.error(getApiErrorMessage(error, 'Unable to load groups.'));
     } finally {
       setIsGroupsLoading(false);
@@ -3359,16 +3015,20 @@ export default function OrganizationsPage() {
 
     try {
       setIsPoliciesLoading(true);
+      markDashboardData('policies', 'loading');
       const snapshot = await fetchOrganizationPolicies(organizationId);
       setPolicyDraft(snapshot.policy);
+      setDashboardPolicies(snapshot.policy);
+      markDashboardData('policies', 'ready');
       setVaultGovernanceDefaultsDraft(snapshot.vaultGovernanceDefaults);
       setLastPolicyUpdatedAt(snapshot.updatedAt || '');
     } catch (error: unknown) {
+      markDashboardData('policies', axios.isAxiosError(error) && error.response?.status === 403 ? 'restricted' : 'error');
       toast.error(getApiErrorMessage(error, 'Unable to load policy state.'));
     } finally {
       setIsPoliciesLoading(false);
     }
-  }, []);
+  }, [markDashboardData]);
 
   const refreshPolicyEngineRules = useCallback(async (organizationId: string) => {
     if (!organizationId) {
@@ -3573,20 +3233,25 @@ export default function OrganizationsPage() {
 
     try {
       setIsActivityLoading(true);
+      markDashboardData('activity', 'loading');
       const response = await listOrganizationActivity(organizationId, { limit: 50 });
       setActivityEvents(response.events);
+      setActivityHasMore(Boolean(response.nextBefore));
+      markDashboardData('activity', 'ready');
       setActivityAccessBlocked(false);
     } catch (error: unknown) {
       if (axios.isAxiosError(error) && error.response?.status === 403) {
+        markDashboardData('activity', 'restricted');
         setActivityAccessBlocked(true);
         setActivityEvents([]);
         return;
       }
+      markDashboardData('activity', 'error');
       toast.error(getApiErrorMessage(error, 'Unable to load activity logs.'));
     } finally {
       setIsActivityLoading(false);
     }
-  }, []);
+  }, [markDashboardData]);
 
   const handleRefreshVaultControlPlane = useCallback(async () => {
     if (!selectedOrganizationId) return;
@@ -3616,17 +3281,19 @@ export default function OrganizationsPage() {
   ]);
 
   useEffect(() => {
-    void refreshOrganizations();
-  }, [refreshOrganizations]);
-
-  useEffect(() => {
-    void refreshVaults(selectedOrganizationId);
-    void refreshMembers(selectedOrganizationId);
+    if (!selectedOrganizationId) return;
+    let active = true;
     void refreshRoleMatrix(selectedOrganizationId);
-    void refreshPendingGrantQueue(selectedOrganizationId);
-    void refreshGroups(selectedOrganizationId);
     void refreshKeyHierarchy(selectedOrganizationId);
-    void refreshActivity(selectedOrganizationId);
+    void Promise.allSettled([
+      refreshVaults(selectedOrganizationId),
+      refreshMembers(selectedOrganizationId),
+      refreshPendingGrantQueue(selectedOrganizationId),
+      refreshGroups(selectedOrganizationId),
+      refreshActivity(selectedOrganizationId),
+      refreshPolicies(selectedOrganizationId),
+    ]).then(() => { if (active) setInitialWorkspaceReady(true); });
+    return () => { active = false; };
   }, [
     refreshActivity,
     refreshKeyHierarchy,
@@ -3635,6 +3302,7 @@ export default function OrganizationsPage() {
     refreshPendingGrantQueue,
     refreshRoleMatrix,
     refreshVaults,
+    refreshPolicies,
     selectedOrganizationId,
   ]);
 
@@ -3939,14 +3607,21 @@ export default function OrganizationsPage() {
     void refreshVaultGovernance(selectedOrganizationId, selectedVault.id);
   }, [refreshVaultGovernance, refreshVaultPermissions, selectedOrganizationId, selectedVault]);
 
+  useLayoutEffect(() => {
+    setOrganizationItems([]);
+    setItemsAccessBlocked(false);
+    setItemsLoadError(false);
+    setIsItemsLoading(false);
+    setItemFormPayload(EMPTY_ORGANIZATION_ITEM_PAYLOAD);
+  }, [canReadLegacyItems, selectedVaultId]);
+
+  useLayoutEffect(() => {
+    setItemVersions([]);
+    setIsItemVersionsLoading(false);
+  }, [canReadLegacyItems, selectedItemId, selectedVaultId]);
+
   useEffect(() => {
-    if (!selectedOrganizationId || !selectedVaultId) {
-      setOrganizationItems([]);
-      setSelectedItemId('');
-      setItemVersions([]);
-      setItemsAccessBlocked(false);
-      return;
-    }
+    if (!selectedOrganizationId || !selectedVaultId) return;
     void refreshItems(selectedOrganizationId, selectedVaultId, includeDeletedItems);
   }, [includeDeletedItems, refreshItems, selectedOrganizationId, selectedVaultId]);
 
@@ -4217,10 +3892,7 @@ export default function OrganizationsPage() {
       setNewOrgName('');
       setNewOrgSlug('');
       toast.success('Organization created.');
-      await refreshOrganizations();
-      if (created.organizationId) {
-        setSelectedOrganizationId(created.organizationId);
-      }
+      await refreshOrganizations(created.organizationId);
     } catch (error: unknown) {
       toast.error(getApiErrorMessage(error, 'Unable to create organization.'));
     } finally {
@@ -4357,7 +4029,6 @@ export default function OrganizationsPage() {
       }).catch(() => null);
 
       await refreshOrganizations();
-      setSelectedOrganizationId(targetOrganizationId);
       await refreshVaults(targetOrganizationId);
       await refreshMembers(targetOrganizationId);
       await refreshRoleMatrix(targetOrganizationId);
@@ -4461,11 +4132,8 @@ export default function OrganizationsPage() {
       setIsAcceptingInvite(true);
       const accepted = await acceptOrganizationInvite(inviteAcceptToken.trim());
       setInviteAcceptToken('');
-      await refreshOrganizations();
+      await refreshOrganizations(accepted.organizationId);
       await refreshIncomingInvites();
-      if (accepted.organizationId) {
-        setSelectedOrganizationId(accepted.organizationId);
-      }
       toast.success('Invite accepted. Organization added to your workspace.');
     } catch (error: unknown) {
       toast.error(getApiErrorMessage(error, 'Unable to accept invite token.'));
@@ -4481,10 +4149,7 @@ export default function OrganizationsPage() {
       setIncomingInviteActionBusyKey(`${safeInviteId}:accept`);
       const accepted = await acceptOrganizationInviteById(safeInviteId);
       await refreshIncomingInvites();
-      await refreshOrganizations();
-      if (accepted.organizationId) {
-        setSelectedOrganizationId(accepted.organizationId);
-      }
+      await refreshOrganizations(accepted.organizationId);
       toast.success(`Joined ${invite.organizationName || 'organization'} as ${invite.role}.`);
     } catch (error: unknown) {
       toast.error(getApiErrorMessage(error, 'Unable to accept incoming invite.'));
@@ -4778,8 +4443,8 @@ export default function OrganizationsPage() {
   };
 
   const handleCreateVault = async () => {
-    if (!selectedOrganizationId) return toast.error('Select organization first.');
-    if (!newVaultName.trim()) return toast.error('Vault name is required.');
+    if (!selectedOrganizationId) { toast.error('Select organization first.'); return false; }
+    if (!newVaultName.trim()) { toast.error('Vault name is required.'); return false; }
     try {
       setIsVaultActionBusy(true);
       const created = await createOrganizationVault(selectedOrganizationId, {
@@ -4796,8 +4461,10 @@ export default function OrganizationsPage() {
       if (created.id) {
         setSelectedVaultId(created.id);
       }
+      return true;
     } catch (error: unknown) {
       toast.error(getApiErrorMessage(error, 'Unable to create vault.'));
+      return false;
     } finally {
       setIsVaultActionBusy(false);
     }
@@ -4952,6 +4619,8 @@ export default function OrganizationsPage() {
         },
       );
       setPolicyDraft(result.policy);
+      setDashboardPolicies(result.policy);
+      markDashboardData('policies', 'ready');
       setVaultGovernanceDefaultsDraft(result.vaultGovernanceDefaults);
       setLastPolicyUpdatedAt(result.updatedAt || new Date().toISOString());
       if (selectedVault) {
@@ -4970,16 +4639,19 @@ export default function OrganizationsPage() {
     }
   };
 
-  const handleChangeVaultStatus = async (status: 'active' | 'archived') => {
-    if (!selectedOrganizationId) return toast.error('Select organization first.');
-    if (!selectedVault) return toast.error('Select vault first.');
+  const handleChangeVaultStatus = async (status: 'active' | 'archived'): Promise<boolean> => {
+    if (!selectedOrganizationId || !selectedVault || !canManageSelectedVaultGovernance || isVaultActionBusy) return false;
     try {
       setIsVaultActionBusy(true);
-      await updateOrganizationVault(selectedOrganizationId, selectedVault.id, { status });
+      const updated = await updateOrganizationVault(selectedOrganizationId, selectedVault.id, { status });
+      setVaults(rows => rows.map(vault => vault.id === selectedVault.id
+        ? { ...vault, status, archivedAt: updated.archivedAt, updatedAt: updated.updatedAt || vault.updatedAt }
+        : vault));
       toast.success(status === 'archived' ? 'Vault archived.' : 'Vault restored.');
-      await refreshVaults(selectedOrganizationId);
+      return true;
     } catch (error: unknown) {
       toast.error(getApiErrorMessage(error, 'Unable to change vault status.'));
+      return false;
     } finally {
       setIsVaultActionBusy(false);
     }
@@ -5046,6 +4718,7 @@ export default function OrganizationsPage() {
       setIsItemActionBusy(true);
       const encryptedCiphertext = await encryptOrganizationItemPayload(itemFormPayload, {
         vaultId: selectedVaultId,
+        itemId: crypto.randomUUID(),
         itemType: itemFormType,
       });
       const result = await createOrganizationVaultItem(selectedOrganizationId, selectedVaultId, {
@@ -5316,6 +4989,8 @@ export default function OrganizationsPage() {
       setIsSavingPolicies(true);
       const result = await updateOrganizationPolicies(selectedOrganizationId, policyDraft);
       setPolicyDraft(result.policy);
+      setDashboardPolicies(result.policy);
+      markDashboardData('policies', 'ready');
       setVaultGovernanceDefaultsDraft(result.vaultGovernanceDefaults);
       setLastPolicyUpdatedAt(result.updatedAt || new Date().toISOString());
       toast.success('Policies updated.');
@@ -5612,7 +5287,7 @@ export default function OrganizationsPage() {
     }
     const nowIso = new Date().toISOString();
     const nextRule: OrganizationPolicyEngineRule = {
-      id: `rule_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
+      id: secureRandomId('rule'),
       name,
       description: policyRuleDraft.description.trim(),
       enabled: policyRuleDraft.enabled,
@@ -5775,11 +5450,11 @@ export default function OrganizationsPage() {
       setLastScimSyncResult(result.sync);
       setLastIdentityUpdatedAt(result.settings.scimLastSyncAt || new Date().toISOString());
       if (result.sync.status === 'failed') {
-        toast.error(result.sync.error?.message || 'SCIM sync failed.');
+        toast.error(result.sync.error?.message || 'SCIM discovery failed.');
       } else if (result.sync.status === 'warning') {
-        toast.warning(`SCIM sync completed with warnings. members:${result.sync.syncedMembers} groups:${result.sync.syncedGroups}`);
+        toast.warning('SCIM discovery completed with warnings.');
       } else {
-        toast.success(`SCIM sync success. members:${result.sync.syncedMembers} groups:${result.sync.syncedGroups}`);
+        toast.success(`SCIM discovery found ${result.sync.discoveredMembers ?? 0} users and ${result.sync.discoveredGroups ?? 0} groups.`);
       }
       await Promise.all([
         refreshProvisioningEvents(selectedOrganizationId, {
@@ -6138,9 +5813,9 @@ export default function OrganizationsPage() {
     toast.success('Report CSV exported.');
   };
 
-  const verifyStepUpCode = async () => {
+  const verifyStepUpCode = async (credentials?: import('@/lib/stepUpApi').StepUpPasswordCredentials) => {
     if (!stepUpChallenge) return;
-    if (!stepUpCode.trim() && !stepUpRecoveryCode.trim()) {
+    if (!credentials && !stepUpCode.trim() && !stepUpRecoveryCode.trim()) {
       toast.error('Enter TOTP or recovery code.');
       return;
     }
@@ -6148,6 +5823,7 @@ export default function OrganizationsPage() {
       setStepUpBusy(true);
       await verifyStepUpChallenge({
         challengeId: stepUpChallenge.challengeId,
+        password: credentials ? { challenge: stepUpChallenge, credentials } : undefined,
         code: stepUpCode.trim() || undefined,
         recoveryCode: stepUpRecoveryCode.trim().toUpperCase() || undefined,
       });
@@ -6219,53 +5895,101 @@ export default function OrganizationsPage() {
     }
   };
 
-  const panelLoadingFallback = (
-    <div className="rounded-xl border border-white/10 bg-slate-950/35 px-4 py-6 text-sm text-slate-300">
-      Loading panel...
-    </div>
-  );
+  const refreshDashboardData = () => {
+    void Promise.allSettled([
+      refreshVaults(selectedOrganizationId), refreshMembers(selectedOrganizationId), refreshPolicies(selectedOrganizationId),
+      refreshPendingGrantQueue(selectedOrganizationId), refreshActivity(selectedOrganizationId),
+    ]);
+  };
+  const dashboardRefreshing = Object.values(dashboardDataStates).some(state => state === 'loading');
+  const panelLoadingFallback = <LoadingState workspace title="Opening Organization" description="Loading the details for this workspace." />;
 
-  if (!isOrganizationsLoading && !selectedOrganizationId) {
+  if (organizations.length === 0) {
+    if (organizationListFailed) {
+      return <WorkspaceLoadError title="Couldn’t load organizations" error={organizationListFailure} retrying={isOrganizationsLoading} onRetry={() => refreshOrganizations()} />;
+    }
+    if (isOrganizationsLoading) return panelLoadingFallback;
+
     return (
-      <div className="min-h-screen flex items-center justify-center p-8">
-        <div className="max-w-md w-full space-y-6 text-center">
-          <div className="w-24 h-24 mx-auto mb-6 p-6 bg-gradient-to-br from-slate-900/50 to-slate-800/50 rounded-3xl border border-white/10">
-            <Building2 className="w-12 h-12 mx-auto text-slate-400" />
+      <div className="zk-org-workspace">
+        <section className="zk-org-setup" aria-labelledby="organization-setup-heading">
+          <div className="zk-org-setup-intro">
+            <div className="zk-org-setup-art"><WorkspaceIllustration kind="sharing" /></div>
+            <h1 id="organization-setup-heading">Set up your organization</h1>
+            <p>Give your team a place to share credentials, manage access, and review activity.</p>
+            <ul className="zk-org-setup-features">
+              <li><KeyRound size={17} aria-hidden="true" /> Shared vaults</li>
+              <li><Users size={17} aria-hidden="true" /> Member roles and groups</li>
+              <li><Activity size={17} aria-hidden="true" /> Audit history</li>
+            </ul>
           </div>
-          <div>
-            <h1 className="text-3xl font-black bg-gradient-to-r from-white via-slate-100 to-slate-200 bg-clip-text text-transparent mb-4">
-              Organization Workspace
-            </h1>
-            <p className="text-xl text-slate-400 mb-8 max-w-md mx-auto leading-relaxed">
-              Secure shared vaults, role governance, and enterprise-grade access controls
-            </p>
+          <div className="zk-org-setup-form-area">
+            <header>
+              <span className="zk-org-setup-form-icon"><Building2 size={21} aria-hidden="true" /></span>
+              <h2>Create a workspace</h2>
+              <p>Start with the name your team will recognize.</p>
+            </header>
+            <form
+              className="zk-org-setup-form"
+              aria-busy={isCreatingOrg}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void handleCreateOrganization();
+              }}
+            >
+              <div>
+                <label htmlFor="empty-organization-name">Organization name</label>
+                <Input
+                  id="empty-organization-name"
+                  value={newOrgName}
+                  onChange={(event) => setNewOrgName(event.target.value)}
+                  placeholder="Example: ZeroKey Team"
+                  autoComplete="organization"
+                  required
+                />
+              </div>
+              <div>
+                <label htmlFor="empty-organization-slug">URL slug <span>(optional)</span></label>
+                <Input
+                  id="empty-organization-slug"
+                  value={newOrgSlug}
+                  onChange={(event) => setNewOrgSlug(event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, ''))}
+                  aria-describedby="organization-slug-help"
+                  placeholder="zerokey-team"
+                  autoComplete="off"
+                />
+                <p id="organization-slug-help">Leave blank to use a slug based on the organization name.</p>
+              </div>
+              <Button type="submit" className="zk-org-create-button" disabled={isCreatingOrg}>
+                {isCreatingOrg ? <ZeroKeyMark size={17} /> : <Plus size={18} aria-hidden="true" />}
+                {isCreatingOrg ? 'Creating…' : 'Create organization'}
+              </Button>
+            </form>
           </div>
-          <div className="grid gap-3">
-            <Button size="lg" className="h-14 bg-gradient-to-r from-emerald-500 to-teal-600 hover:shadow-emerald-500/25 shadow-lg font-bold text-lg">
-              Create Organization
-            </Button>
-            <Button variant="outline" size="lg" className="h-14 border-white/20 bg-white/5 backdrop-blur font-bold">
-              Import from CSV
-            </Button>
-          </div>
-        </div>
+        </section>
       </div>
     );
   }
 
+  if (selectedOrganization && !canOpenOrganizationSection(activeTabGroup, selectedOrganization.role)) {
+    const next = new URLSearchParams(searchParams);
+    next.set('tab', 'overview');
+    next.delete('focus');
+    next.delete('view');
+    return <Navigate to={`?${next.toString()}`} replace />;
+  }
+
   return (
-    <div className="space-y-8 max-w-7xl mx-auto">
+    <div className="zk-org-workspace">
       {activeTab === 'overview' ? (
         <Suspense fallback={panelLoadingFallback}>
           <OrganizationsOverviewPanel
             isOrganizationsLoading={isOrganizationsLoading}
             organizations={organizations}
             selectedOrganizationId={selectedOrganizationId}
-            onSelectOrganization={setSelectedOrganizationId}
+            onSelectOrganization={selectOrganization}
+            selectorRef={selectorRef}
             onRefreshOrganizations={() => void refreshOrganizations()}
-            selectedOrganizationName={selectedOrganization?.name || ''}
-            securityScore={organizationSecurityScore}
-            readinessProgress={readinessProgressPercent}
             memberStats={{
               total: memberStats.total,
               active: memberStats.active,
@@ -6274,30 +5998,45 @@ export default function OrganizationsPage() {
               total: vaults.length,
               active: Math.max(vaults.length - archivedVaultCount, 0),
             }}
-            pendingApprovals={pendingApprovalsCount}
-            unresolvedRisks={unresolvedRiskCount}
+            groups={groups}
+            resourceStates={{ members: dashboardDataStates.members, vaults: dashboardDataStates.vaults, policies: dashboardDataStates.policies, groups: overviewGroupsState }}
+            onRefreshData={() => { void Promise.allSettled([refreshMembers(selectedOrganizationId), refreshVaults(selectedOrganizationId), refreshGroups(selectedOrganizationId), refreshPolicies(selectedOrganizationId)]); }}
+            onOpenGroup={(id) => { setSelectedGroupId(id); navigateToTab('groups'); }}
             organizationNeedsBootstrap={organizationNeedsBootstrap}
             isBootstrappingWorkspace={isBootstrappingWorkspace}
             onBootstrapWorkspace={() => void handleBootstrapWorkspace()}
-            onQuickInvite={selectedOrganizationId ? () => navigateToTab('invite-revoke') : undefined}
-            onCreateVault={selectedOrganizationId ? () => navigateToTab('shared-vaults') : undefined}
-            readinessCompletedCount={readinessCompletedCount}
+            onQuickInvite={selectedOrganizationId && canOpenOrganizationSection('access', currentOrganizationRole) ? () => navigateToTab('invite-revoke') : undefined}
+            initialLoading={!initialWorkspaceReady}
             readinessChecks={organizationReadinessChecks}
-            activeEntryTab="overview"
-            onSelectEntryTab={(tab) => navigateToTab(tab)}
-            onPrefetchEntryTab={(tab) => prefetchOrganizationTabData(tab)}
+            onNavigateToTab={(tab) => navigateToTab(tab)}
           />
         </Suspense>
       ) : null}
 
       {activeTab !== 'overview' ? (
-        <section className="rounded-2xl border border-white/10 bg-background/40 p-6 shadow-glass backdrop-blur-2xl">
-          <div>
+        <section className="zk-org-module" aria-label={activeTabGroupMeta.label}>
+          <div className="zk-org-module-stack">
             <Suspense fallback={null}>
-              <OrganizationsSectionHeaderPanel
+              {activeTab === 'dashboard' || activeTab === 'org-creation' ? <OrganizationHomeHeader
+                page="dashboard"
+                organizations={organizations}
+                selectedId={selectedOrganizationId}
+                loading={isOrganizationsLoading}
+                onSelect={selectOrganization}
+                selectorRef={selectorRef}
+                actions={<div className="zk-od-commandbar" role="group" aria-label="Quick organization actions">
+                  <Button type="button" variant="outline" aria-label="Refresh dashboard data" disabled={dashboardRefreshing || isOrganizationsLoading} onClick={() => {
+                    void refreshOrganizations();
+                    refreshDashboardData();
+                  }}><SyncIndicator busy={dashboardRefreshing || isOrganizationsLoading} />Refresh</Button>
+                  {canOpenOrganizationSection('vaults', currentOrganizationRole) && <Button type="button" variant="outline" onClick={() => navigateToTab('shared-vaults')}><FolderPlus size={16} />Shared vaults</Button>}
+                  {canOpenOrganizationSection('access', currentOrganizationRole) && <Button type="button" data-primary onClick={() => navigateToTab('invite-revoke')}><UserPlus size={16} />Invite member</Button>}
+                </div>}
+              /> : <OrganizationsSectionHeaderPanel
                 sectionLabel={activeTabGroupMeta.label}
-                sectionPillClass={activeTabGroupMeta.pillClass}
+                pageLabel={TAB_GUIDANCE[activeTab].label}
                 sectionTitle={TAB_GUIDANCE[activeTab].title}
+                sectionAccent={TAB_GUIDANCE[activeTab].accent}
                 sectionSummary={TAB_GUIDANCE[activeTab].summary}
                 isOrganizationsLoading={isOrganizationsLoading}
                 organizationCount={organizations.length}
@@ -6308,20 +6047,11 @@ export default function OrganizationsPage() {
                 adminConsoleLinkLabel={adminConsoleLinkLabel}
                 selectedOrganizationId={selectedOrganizationId}
                 organizations={organizations}
-                onSelectOrganizationId={setSelectedOrganizationId}
+                onSelectOrganizationId={selectOrganization}
+                selectorRef={selectorRef}
                 onRefreshOrganizations={() => void refreshOrganizations()}
-              />
+              />}
             </Suspense>
-            {activeTabGroup === 'overview' ? (
-              <Suspense fallback={null}>
-                <OrganizationsOverviewSectionStripPanel
-                  activeTab={activeTab}
-                  tabs={OVERVIEW_SECTION_TABS}
-                  onNavigateToTab={(tab) => navigateToTab(tab as TabId)}
-                  onPrefetchTab={(tab) => prefetchOrganizationTabData(tab as TabId)}
-                />
-              </Suspense>
-            ) : null}
             {activeTabGroup === 'access' ? (
               <OrganizationsAccessTab
                 activeTab={activeAccessPanelTab}
@@ -6375,48 +6105,42 @@ export default function OrganizationsPage() {
                 <OrganizationsSettingsSectionStripPanel />
               </Suspense>
             ) : null}
-            {activeTab !== 'dashboard' && activeTab !== 'org-creation' ? (
-              <div className="mb-4">
-                {renderPanelWorkspaceMap(activeTab)}
-              </div>
-            ) : null}
             {activeTab === 'dashboard' || activeTab === 'org-creation' ? (
               <Suspense fallback={panelLoadingFallback}>
-                <OrganizationsDashboardPanel
+                {!initialWorkspaceReady ? panelLoadingFallback : <OrganizationsDashboardPanel
+                  key={selectedOrganizationId}
+                  organizationId={selectedOrganizationId}
                   memberStats={memberStats}
-                  vaultCount={vaults.length}
-                  archivedVaultCount={archivedVaultCount}
-                  organizationSecurityScore={organizationSecurityScore}
-                  unresolvedRiskCount={unresolvedRiskCount}
-                  pendingApprovalsCount={pendingApprovalsCount}
+                  vaults={vaults}
+                  pendingGrantsCount={pendingGrantQueue.length}
+                  policies={dashboardPolicies}
+                  activeOwnersCount={activeOwnersCount}
+                  dataStates={dashboardDataStates}
+                  onRefreshData={refreshDashboardData}
+                  onOpenVault={(id) => { setSelectedVaultId(id); navigateToTab('shared-vaults'); }}
                   privilegedMembersCount={privilegedMembersCount}
                   staleMembersCount={staleMembers.length}
-                  organizationSystemMap={renderOrganizationSystemMap()}
                   onRefreshActivity={() => void refreshActivity(selectedOrganizationId)}
-                  isActivityLoading={isActivityLoading}
                   activityEvents={activityEvents}
+                  activityHasMore={activityHasMore}
                   formatDateTime={formatDateTime}
                   onNavigateToTab={(tab) => navigateToTab(tab)}
-                  securityRecommendations={securityRecommendations}
                   newOrgName={newOrgName}
                   onNewOrgNameChange={setNewOrgName}
                   newOrgSlug={newOrgSlug}
                   onNewOrgSlugChange={setNewOrgSlug}
                   onCreateOrganization={() => void handleCreateOrganization()}
                   isCreatingOrg={isCreatingOrg}
-                />
+                  role={currentOrganizationRole}
+                />}
               </Suspense>
             ) : null}
 
             {activeTab === 'members' ? (
-              <div className="space-y-5">
-                {renderAccessSectionCommandStrip(
-                  'members',
-                  'Members Control Surface',
-                  'Track lifecycle state, role posture, stale activity, and enforcement-ready member visibility.'
-                )}
+              <div className="zk-org-module-stack">
                 <Suspense fallback={panelLoadingFallback}>
                   <OrganizationsMembersPanel
+                    resourceState={dashboardDataStates.members}
                     activeFocus={activeFocus}
                     onSelectFocus={(focus) => {
                       if (focus === 'all') {
@@ -6458,6 +6182,7 @@ export default function OrganizationsPage() {
             {activeTab === 'roles' ? (
               <Suspense fallback={panelLoadingFallback}>
                 <OrganizationsRolesPanel
+                  resourceState={accessStates.roles}
                   rolesAccessBlocked={rolesAccessBlocked}
                   currentOrganizationRole={currentOrganizationRole}
                   roleLabels={ROLE_LABELS}
@@ -6492,6 +6217,7 @@ export default function OrganizationsPage() {
             {activeTab === 'groups' ? (
               <Suspense fallback={panelLoadingFallback}>
                 <OrganizationsGroupsPanel
+                  resourceState={overviewGroupsState}
                   groupsAccessBlocked={groupsAccessBlocked}
                   groupStats={groupStats}
                   groups={groups}
@@ -6532,7 +6258,6 @@ export default function OrganizationsPage() {
                   vaultSystemPassCount={vaultSystemPassCount}
                   vaultSystemChecks={vaultSystemChecks}
                   vaultSystemPrimaryAction={vaultSystemPrimaryAction}
-                  vaultSystemProgressPercent={vaultSystemProgressPercent}
                   handleRefreshVaultControlPlane={() => void handleRefreshVaultControlPlane()}
                   isVaultControlPlaneRefreshing={isVaultControlPlaneRefreshing}
                   selectedOrganizationId={selectedOrganizationId}
@@ -6546,11 +6271,10 @@ export default function OrganizationsPage() {
                   vaultDirectorySearch={vaultDirectorySearch}
                   setVaultDirectorySearch={setVaultDirectorySearch}
                   setSelectedVaultId={setSelectedVaultId}
-                  handleCreateVault={() => void handleCreateVault()}
+                  handleCreateVault={handleCreateVault}
+                  vaultsState={dashboardDataStates.vaults}
                   isVaultActionBusy={isVaultActionBusy}
                   newVaultName={newVaultName}
-                  handleBootstrapWorkspace={() => void handleBootstrapWorkspace()}
-                  isBootstrappingWorkspace={isBootstrappingWorkspace}
                   selectedVault={selectedVault}
                   newVaultDescription={newVaultDescription}
                   newVaultDepartmentTag={newVaultDepartmentTag}
@@ -6566,7 +6290,7 @@ export default function OrganizationsPage() {
                   setVaultEditDescription={setVaultEditDescription}
                   setVaultEditDepartmentTag={setVaultEditDepartmentTag}
                   handleUpdateVault={() => void handleUpdateVault()}
-                  handleChangeVaultStatus={(status) => void handleChangeVaultStatus(status)}
+                  handleChangeVaultStatus={canManageSelectedVaultGovernance ? handleChangeVaultStatus : undefined}
                   keyHierarchyAccessBlocked={keyHierarchyAccessBlocked}
                   selectedVaultKeyState={selectedVaultKeyState}
                   refreshKeyHierarchy={(organizationId) => void refreshKeyHierarchy(organizationId)}
@@ -6590,7 +6314,6 @@ export default function OrganizationsPage() {
                   vaultAccessApprovalModeOptions={VAULT_ACCESS_APPROVAL_MODE_OPTIONS}
                   vaultGovernanceToggleOptions={VAULT_GOVERNANCE_TOGGLE_OPTIONS}
                   effectiveVaultAccessApprovalModeOptions={EFFECTIVE_VAULT_ACCESS_APPROVAL_MODE_OPTIONS}
-                  policyDraft={policyDraft}
                   handleSaveVaultGovernance={() => void handleSaveVaultGovernance()}
                   handleResetVaultGovernanceToInherit={() => void handleResetVaultGovernanceToInherit()}
                   handleSaveVaultGovernanceDefaults={() => void handleSaveVaultGovernanceDefaults()}
@@ -6626,6 +6349,7 @@ export default function OrganizationsPage() {
                   selectedVaultId={selectedVaultId}
                   includeDeletedItems={includeDeletedItems}
                   isItemsLoading={isItemsLoading}
+                  itemsLoadError={itemsLoadError}
                   activeFocus={activeFocus}
                   itemSearchQuery={itemSearchQuery}
                   setItemSearchQuery={setItemSearchQuery}
@@ -6637,6 +6361,7 @@ export default function OrganizationsPage() {
                   itemTypeLabels={ORGANIZATION_ITEM_TYPE_LABELS}
                   setIncludeDeletedItems={setIncludeDeletedItems}
                   itemsAccessBlocked={itemsAccessBlocked}
+                  canEncryptSharedItems={canEncryptSharedItems}
                   selectedItem={selectedItem}
                   itemFormType={itemFormType}
                   setItemFormType={setItemFormType}
@@ -6672,6 +6397,7 @@ export default function OrganizationsPage() {
             {activeTab === 'invite-revoke' ? (
               <Suspense fallback={panelLoadingFallback}>
                 <OrganizationsInviteRevokePanel
+                  resourceStates={{ incoming: accessStates.incoming, sent: accessStates.sent, grants: dashboardDataStates.requests }}
                   inviteDraftStats={inviteDraftStats}
                   isPendingGrantQueueLoading={isPendingGrantQueueLoading}
                   selectedOrganizationId={selectedOrganizationId}
@@ -6817,6 +6543,8 @@ export default function OrganizationsPage() {
             {activeTab === 'approvals' ? (
               <Suspense fallback={panelLoadingFallback}>
                 <OrganizationsApprovalsPanel
+                  resourceState={accessStates.approvals}
+                  configState={accessStates.approvalConfig}
                   activeFocus={activeFocus}
                   onClearFocus={() => navigateToTab('approvals')}
                   selectedOrganizationId={selectedOrganizationId}
@@ -6899,6 +6627,7 @@ export default function OrganizationsPage() {
             {activeTab === 'offboarding' ? (
               <Suspense fallback={panelLoadingFallback}>
                 <OrganizationsOffboardingPanel
+                  resourceState={[dashboardDataStates.members, overviewGroupsState, dashboardDataStates.requests].includes('restricted') ? 'restricted' : [dashboardDataStates.members, overviewGroupsState, dashboardDataStates.requests].includes('error') ? 'error' : [dashboardDataStates.members, overviewGroupsState, dashboardDataStates.requests].every(state => state === 'ready') ? 'ready' : 'loading'}
                   activeFocus={activeFocus}
                   onClearFocus={() => navigateToTab('offboarding')}
                   offboardingCandidates={offboardingCandidates}
@@ -7033,7 +6762,7 @@ export default function OrganizationsPage() {
 
             {activeTab === 'business-continuity' || activeTab === 'integrations' || activeTab === 'settings' ? (
               <Suspense fallback={(
-                <div className="rounded-xl border border-white/10 bg-slate-950/35 p-4 text-sm text-slate-300">
+                <div className="rounded-xl border border-border bg-card p-4 text-sm text-muted-foreground">
                   Loading organization tools...
                 </div>
               )}>
@@ -7135,7 +6864,7 @@ export default function OrganizationsPage() {
         onRecoveryCodeChange={setStepUpRecoveryCode}
         onToggleRecovery={() => setUseStepUpRecovery((value) => !value)}
         onCancel={resetStepUpState}
-        onVerifyCode={() => void verifyStepUpCode()}
+        onVerifyCode={credentials => void verifyStepUpCode(credentials)}
         onVerifyPasskey={() => void verifyStepUpPasskey()}
         formatDateTime={formatDateTime}
       />

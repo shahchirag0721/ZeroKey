@@ -1,534 +1,185 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import type { LucideIcon } from 'lucide-react';
-import {
-  Activity,
-  AlertTriangle,
-  ChevronRight,
-  Fingerprint,
-  HelpCircle,
-  KeyRound,
-  LifeBuoy,
-  Lock,
-  LogOut,
-  Menu,
-  Share2,
-  ShieldCheck,
-  Sparkles,
-  User,
-  Wallet,
-  X,
-} from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu';
-import {
-  NavigationMenu,
-  NavigationMenuContent,
-  NavigationMenuItem,
-  NavigationMenuList,
-  NavigationMenuTrigger,
-} from '@/components/ui/navigation-menu';
-import { resolveFeaturePathToDocsPath } from '@/lib/featureDocsRouting';
+import * as NavigationMenu from '@radix-ui/react-navigation-menu';
+import * as Dialog from '@radix-ui/react-dialog';
+import { ArrowLeft, ArrowRight, ChevronDown, Menu, X } from 'lucide-react';
 import BrandLogo from '@/components/BrandLogo';
+import DesignButton from '@/components/marketing/DesignButton';
+import { resolveFeatureSlugToDocsPath } from '@/lib/featureDocsRouting';
+import '@/styles/marketing-navigation.css';
 
 interface NavigationProps {
   isAuthenticated: boolean;
   onLogout: () => void;
 }
 
-type MegaMenuLink = {
-  title: string;
-  description: string;
-  href: string;
-  icon: LucideIcon;
-  badge?: string;
-};
-
-type MegaMenuColumn = {
-  heading: string;
-  links: MegaMenuLink[];
-};
-
-type MegaMenu = {
-  label: string;
-  summaryTitle: string;
-  summaryDescription: string;
-  summaryHref: string;
-  summaryCta: string;
-  columns: MegaMenuColumn[];
-};
-
-const LANDING_MEGA_MENUS: MegaMenu[] = [
+const navigationMenus = [
   {
-    label: 'Why ZeroKey?',
-    summaryTitle: 'Built for zero-knowledge security from day one.',
-    summaryDescription: 'Client-side encryption, strong unlock controls, and secure workflows across your full password lifecycle.',
-    summaryHref: '/features/zero-knowledge',
-    summaryCta: 'See architecture',
-    columns: [
-      {
-        heading: 'Core Platform',
-        links: [
-          {
-            title: 'Password Vault',
-            description: 'Store and access credentials with encrypted vault records.',
-            href: '/features/password-vault',
-            icon: KeyRound,
-          },
-          {
-            title: 'Password Generator',
-            description: 'Create strong randomized passwords with live strength tuning.',
-            href: '/features/password-generator',
-            icon: Sparkles,
-          },
-          {
-            title: 'Passkey Support',
-            description: 'Use modern passkey flows for phishing-resistant sign-in.',
-            href: '/features/passkeys',
-            icon: Fingerprint,
-          },
-        ],
-      },
-      {
-        heading: 'Protected Flows',
-        links: [
-          {
-            title: 'Secure Sharing',
-            description: 'Share secrets via encrypted recipient-bound paths.',
-            href: '/features/secure-sharing',
-            icon: Share2,
-          },
-          {
-            title: 'Emergency Access',
-            description: 'Policy-gated emergency workflow with encrypted package handling.',
-            href: '/features/emergency-access',
-            icon: ShieldCheck,
-          },
-          {
-            title: 'Device Trust',
-            description: 'Device-bound session model for sensitive actions.',
-            href: '/features/device-security',
-            icon: Lock,
-          },
-        ],
-      },
-      {
-        heading: 'Learn Flow',
-        links: [
-          {
-            title: 'How It Works',
-            description: 'Understand onboarding and vault usage in 3 guided steps.',
-            href: '/features/onboarding-flow',
-            icon: Activity,
-          },
-          {
-            title: 'Security Deep Dive',
-            description: 'Explore crypto model, lock lifecycle, and storage semantics.',
-            href: '/features/security-overview',
-            icon: ShieldCheck,
-          },
-          {
-            title: 'User Stories',
-            description: 'See real-world feedback and practical usage outcomes.',
-            href: '/features/cross-device-access',
-            icon: HelpCircle,
-          },
-        ],
-      },
+    label: 'Business', eyebrow: 'FOR YOUR TEAM',
+    title: 'Good work starts with secure access.',
+    description: 'Keep shared credentials organized and give your team a safer way to work.',
+    href: '/?mode=business', cta: 'Explore ZeroKey for business',
+    links: [
+      { title: 'Business overview', description: 'A secure home for your team’s passwords.', href: '/?mode=business' },
+      { title: 'Secure sharing', description: 'Share selected secrets with access controls.', href: '/features/secure-sharing' },
+      { title: 'Device & session controls', description: 'See connected devices and manage access.', href: resolveFeatureSlugToDocsPath('device-security') },
+      { title: 'Talk to sales', description: 'Find the right fit for your team.', href: '/sales' },
     ],
   },
   {
-    label: 'Personal',
-    summaryTitle: 'Personal plans for daily secure access.',
-    summaryDescription: 'Start free, upgrade to Premium for advanced controls, or choose Family for multi-user sharing.',
-    summaryHref: '/features/personal-plans',
-    summaryCta: 'Compare plans',
-    columns: [
-      {
-        heading: 'Plan Options',
-        links: [
-          {
-            title: 'Free',
-            description: 'Unlimited passwords, notes, generator, and basic protection.',
-            href: '/features/personal-plans',
-            icon: Wallet,
-          },
-          {
-            title: 'Premium',
-            description: 'Emergency access, security reports, and enhanced monitoring.',
-            href: '/features/premium-plan',
-            icon: Sparkles,
-            badge: 'Popular',
-          },
-          {
-            title: 'Family',
-            description: 'Shared management with private member vaults and controls.',
-            href: '/features/family-plan',
-            icon: Share2,
-          },
-        ],
-      },
-      {
-        heading: 'Included Security',
-        links: [
-          {
-            title: 'Watchtower Reports',
-            description: 'Password strength and risk analysis from your vault data.',
-            href: '/features/watchtower',
-            icon: ShieldCheck,
-          },
-          {
-            title: 'Breach Awareness',
-            description: 'Compromised-password and breach signal visibility.',
-            href: '/features/breach-monitor',
-            icon: AlertTriangle,
-          },
-          {
-            title: 'Cross-Device Access',
-            description: 'Use desktop and mobile with synced secure workflows.',
-            href: '/features/cross-device-access',
-            icon: Activity,
-          },
-        ],
-      },
+    label: 'Personal', eyebrow: 'FOR YOUR EVERYDAY',
+    title: 'A little less to remember. A lot more peace of mind.',
+    description: 'Bring your passwords, private notes, and important details together.',
+    href: '/?mode=personal', cta: 'Explore ZeroKey for personal use',
+    links: [
+      { title: 'Personal overview', description: 'Make your digital life easier to manage.', href: '/?mode=personal' },
+      { title: 'Password vault', description: 'Keep your important details in one place.', href: resolveFeatureSlugToDocsPath('password-vault') },
+      { title: 'Password generator', description: 'Create strong, unique passwords.', href: '/features/password-generator' },
+      { title: 'Watchtower', description: 'Find weak, reused, and compromised passwords.', href: resolveFeatureSlugToDocsPath('watchtower') },
     ],
   },
   {
-    label: 'Security',
-    summaryTitle: 'Defense layers across auth, vault, and sharing.',
-    summaryDescription: 'Encryption and controls are integrated in login, unlock, sharing, recovery, and session protection.',
-    summaryHref: '/features/security-overview',
-    summaryCta: 'Open security section',
-    columns: [
-      {
-        heading: 'Architecture',
-        links: [
-          {
-            title: 'AES-256 Vault Encryption',
-            description: 'Vault records remain encrypted at rest with local decrypt path.',
-            href: '/features/encryption-standards',
-            icon: Lock,
-          },
-          {
-            title: 'Argon2id Derivation',
-            description: 'Memory-hard derivation helps resist brute-force attempts.',
-            href: '/features/argon2id-kdf',
-            icon: KeyRound,
-          },
-          {
-            title: 'Zero-Knowledge Model',
-            description: 'Server stores ciphertext and verifier data, not plaintext secrets.',
-            href: '/features/zero-knowledge',
-            icon: ShieldCheck,
-          },
-        ],
-      },
-      {
-        heading: 'Operational Controls',
-        links: [
-          {
-            title: 'Watchtower Analysis',
-            description: 'Find weak, reused, and compromised credentials quickly.',
-            href: '/features/watchtower',
-            icon: Activity,
-          },
-          {
-            title: 'Passkey + 2FA Layers',
-            description: 'Step-up and strong auth flows for sensitive operations.',
-            href: '/features/passkeys',
-            icon: Fingerprint,
-          },
-          {
-            title: 'Emergency + Recovery',
-            description: 'Controlled recovery paths and emergency access governance.',
-            href: '/features/recovery-controls',
-            icon: LifeBuoy,
-          },
-        ],
-      },
+    label: 'Developers', eyebrow: 'UNDER THE HOOD',
+    title: 'Understand how your data is protected.',
+    description: 'Explore ZeroKey’s encryption model, security controls, and technical documentation.',
+    href: '/docs/technical-whitepaper-code-verified', cta: 'Read the technical whitepaper',
+    links: [
+      { title: 'Documentation', description: 'Guides to ZeroKey’s features and workflows.', href: '/docs' },
+      { title: 'Encryption architecture', description: 'How client-side vault encryption works.', href: '/docs/zero-knowledge-and-encryption' },
+      { title: 'Passkeys & recovery', description: 'Understand account access and recovery.', href: '/docs/passkeys-2fa-recovery-and-deletion' },
+      { title: 'Technical whitepaper', description: 'A closer look at the security model.', href: '/docs/technical-whitepaper-code-verified' },
     ],
   },
   {
-    label: 'Pricing',
-    summaryTitle: 'Clear billing with monthly and yearly modes.',
-    summaryDescription: 'Choose the right plan and move to secure checkout from the landing flow.',
-    summaryHref: '/features/pricing-overview',
-    summaryCta: 'View pricing cards',
-    columns: [
-      {
-        heading: 'Billing Modes',
-        links: [
-          {
-            title: 'Monthly Billing',
-            description: 'Flexible monthly pricing for all supported plans.',
-            href: '/features/monthly-billing',
-            icon: Wallet,
-          },
-          {
-            title: 'Yearly Billing',
-            description: 'Annual mode with savings shown directly in the pricing UI.',
-            href: '/features/yearly-billing',
-            icon: Sparkles,
-          },
-          {
-            title: 'Family Seats',
-            description: 'Family plan and sharing-oriented usage for multiple users.',
-            href: '/features/family-plan',
-            icon: Share2,
-          },
-        ],
-      },
-      {
-        heading: 'Checkout Path',
-        links: [
-          {
-            title: 'Plan Selection',
-            description: 'Select tier and billing cycle from pricing cards.',
-            href: '/features/pricing-overview',
-            icon: Activity,
-          },
-          {
-            title: 'Secure Checkout',
-            description: 'Authenticated users proceed into protected checkout flow.',
-            href: '/features/secure-checkout',
-            icon: Lock,
-          },
-          {
-            title: 'Billing FAQ',
-            description: 'See common plan and subscription questions.',
-            href: '/features/faq-guide',
-            icon: HelpCircle,
-          },
-        ],
-      },
+    label: 'Resources', eyebrow: 'A LITTLE HELP GOES A LONG WAY',
+    title: 'Get comfortable with better security.',
+    description: 'Practical guides to getting started and making the most of your vault.',
+    href: '/docs', cta: 'Visit the help center',
+    links: [
+      { title: 'Getting started', description: 'Create your account and your first vault item.', href: '/docs/create-account-and-first-vault' },
+      { title: 'Security', description: 'Learn about ZeroKey’s approach to privacy.', href: resolveFeatureSlugToDocsPath('zero-knowledge') },
+      { title: 'Emergency access', description: 'Prepare for the times you need extra help.', href: resolveFeatureSlugToDocsPath('emergency-access') },
+      { title: 'Contact us', description: 'Get in touch with the ZeroKey team.', href: '/contact' },
     ],
   },
 ];
 
-function resolveLandingHref(target: string, isLandingPage: boolean) {
-  const resolvedTarget = resolveFeaturePathToDocsPath(target);
-  if (!resolvedTarget.startsWith('#')) return resolvedTarget;
-  return isLandingPage ? resolvedTarget : `/${resolvedTarget}`;
-}
-
 export default function Navigation({ isAuthenticated, onLogout }: NavigationProps) {
-  const [isScrolled, setIsScrolled] = useState(false);
-  const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const location = useLocation();
-
-  useEffect(() => {
-    const handleScroll = () => {
-      setIsScrolled(window.scrollY > 50);
-    };
-    window.addEventListener('scroll', handleScroll);
-    return () => window.removeEventListener('scroll', handleScroll);
-  }, []);
-
-  const isLandingPage = location.pathname === '/';
-  const isMarketingPage = isLandingPage || location.pathname.startsWith('/features/') || location.pathname.startsWith('/docs');
-
-  const mobileLandingLinks = [
-    { href: '/features/zero-knowledge', label: 'Why ZeroKey?' },
-    { href: '/features/personal-plans', label: 'Personal' },
-    { href: '/features/security-overview', label: 'Security' },
-    { href: '/features/pricing-overview', label: 'Pricing' },
-    { href: '/features/faq-guide', label: 'FAQ' },
-  ];
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [activeMenu, setActiveMenu] = useState('');
+  const [announcementVisible, setAnnouncementVisible] = useState(true);
+  const [mobileGroup, setMobileGroup] = useState<string | null>(null);
+  const mode = new URLSearchParams(location.search).get('mode') === 'personal' ? 'personal' : 'business';
+  const pricingHref = `/pricing?mode=${mode}#pricing`;
+  const closeMenus = () => { setMobileMenuOpen(false); setActiveMenu(''); setMobileGroup(null); };
+  const signOut = () => { closeMenus(); onLogout(); };
+  const selectedMobileMenu = navigationMenus.find(menu => menu.label === mobileGroup);
 
   return (
-    <header
-      className={`fixed top-0 left-0 right-0 z-50 transition-all duration-500 custom-expo ${
-        isScrolled
-          ? 'bg-background/80 backdrop-blur-xl border-b border-border/50'
-          : 'bg-transparent'
-      }`}
-    >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        <div className="flex items-center justify-between h-16 lg:h-20">
-          <Link to="/" className="group">
-            <BrandLogo
-              size="md"
-              className="transition-transform duration-300 group-hover:scale-[1.03]"
-              textClassName="text-xl"
-            />
+    <header className="zk-marketing-header">
+      <a className="zk-marketing-skip" href="#public-page-content">Skip to main content</a>
+      {announcementVisible && <div className="zk-announcement">
+        <div className="zk-header-container zk-announcement-inner">
+          <Link to={resolveFeatureSlugToDocsPath('zero-knowledge')} className="zk-announcement-message" onClick={closeMenus}>
+            <span>Your passwords. Your privacy. Discover ZeroKey’s zero-knowledge approach.</span>
+            <ArrowRight size={17} aria-hidden="true" />
           </Link>
-
-          <nav className="hidden lg:flex items-center">
-            {isMarketingPage && (
-              <NavigationMenu viewport={false}>
-                <NavigationMenuList className="gap-1">
-                  {LANDING_MEGA_MENUS.map((menu) => (
-                    <NavigationMenuItem key={menu.label}>
-                      <NavigationMenuTrigger className="!bg-transparent px-3 text-[0.95rem] font-semibold text-slate-300 hover:!bg-white/5 hover:!text-white data-[state=open]:!bg-white/10 data-[state=open]:!text-white">
-                        {menu.label}
-                      </NavigationMenuTrigger>
-                      <NavigationMenuContent className="mt-3 overflow-hidden rounded-2xl border border-white/10 bg-[#070f1f]/95 shadow-[0_24px_70px_rgba(0,0,0,0.45)] backdrop-blur-xl md:w-[860px] p-0">
-                        <div className="grid grid-cols-[260px_1fr]">
-                          <div className="h-full border-r border-white/10 bg-gradient-to-b from-cyan-500/10 via-blue-500/5 to-transparent p-6">
-                            <h3 className="text-lg font-bold text-white leading-tight">{menu.summaryTitle}</h3>
-                            <p className="mt-3 text-sm text-slate-300 leading-relaxed">{menu.summaryDescription}</p>
-                            <a
-                              href={resolveLandingHref(menu.summaryHref, isLandingPage)}
-                              className="mt-5 inline-flex items-center gap-2 rounded-xl border border-cyan-400/30 bg-cyan-500/10 px-3 py-2 text-xs font-semibold uppercase tracking-[0.12em] text-cyan-300 hover:bg-cyan-500/20"
-                            >
-                              {menu.summaryCta}
-                              <ChevronRight className="w-3.5 h-3.5" />
-                            </a>
-                          </div>
-
-                          <div className={`grid ${menu.columns.length > 2 ? 'grid-cols-3' : 'grid-cols-2'} divide-x divide-white/10`}>
-                            {menu.columns.map((column) => (
-                              <div key={column.heading} className="p-5">
-                                <p className="text-[0.68rem] font-bold uppercase tracking-[0.16em] text-cyan-300/80">
-                                  {column.heading}
-                                </p>
-                                <div className="mt-3 space-y-2.5">
-                                  {column.links.map((link) => (
-                                    <a
-                                      key={link.title}
-                                      href={resolveLandingHref(link.href, isLandingPage)}
-                                      className="group block rounded-xl border border-white/5 bg-white/[0.02] p-3.5 hover:border-cyan-400/40 hover:bg-cyan-500/[0.08] transition-colors"
-                                    >
-                                      <div className="flex items-start gap-3">
-                                        <span className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-cyan-300">
-                                          <link.icon className="h-3.5 w-3.5" />
-                                        </span>
-                                        <div>
-                                          <div className="flex items-center gap-2">
-                                            <p className="text-sm font-semibold text-slate-100 group-hover:text-white">{link.title}</p>
-                                            {link.badge && (
-                                              <span className="rounded-full border border-emerald-400/25 bg-emerald-500/15 px-2 py-0.5 text-[0.58rem] font-bold uppercase tracking-[0.12em] text-emerald-300">
-                                                {link.badge}
-                                              </span>
-                                            )}
-                                          </div>
-                                          <p className="mt-1 text-[0.76rem] leading-relaxed text-slate-400">{link.description}</p>
-                                        </div>
-                                      </div>
-                                    </a>
-                                  ))}
-                                </div>
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      </NavigationMenuContent>
-                    </NavigationMenuItem>
-                  ))}
-                  <li className="list-none px-1">
-                    <a
-                      href={resolveLandingHref('/features/faq-guide', isLandingPage)}
-                      className="inline-flex h-10 items-center rounded-lg px-3 text-[0.95rem] font-semibold text-slate-300 transition-colors hover:bg-white/5 hover:text-white"
-                    >
-                      FAQ
-                    </a>
-                  </li>
-                </NavigationMenuList>
-              </NavigationMenu>
-            )}
-          </nav>
-
-          <div className="hidden lg:flex items-center gap-4">
-            {isAuthenticated ? (
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" className="gap-2">
-                    <div className="w-8 h-8 rounded-full bg-gradient-to-br from-blue-500 to-cyan-500 flex items-center justify-center">
-                      <User className="w-4 h-4 text-white" />
-                    </div>
-                    <span className="text-sm font-medium">My Vault</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" className="w-48">
-                  <DropdownMenuItem asChild>
-                    <Link to="/dashboard">Dashboard</Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuItem asChild>
-                    <Link to="/dashboard/settings">Settings</Link>
-                  </DropdownMenuItem>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuItem onClick={onLogout} className="text-destructive">
-                    <LogOut className="w-4 h-4 mr-2" />
-                    Logout
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
-            ) : (
-              <>
-                <Link to="/login">
-                  <Button variant="ghost" className="text-sm font-medium">
-                    Unlock Vault
-                  </Button>
-                </Link>
-                <Link to="/signup">
-                  <Button className="bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700 text-white gap-2">
-                    Get Started
-                  </Button>
-                </Link>
-              </>
-            )}
-          </div>
-
-          <button
-            className="lg:hidden p-2 rounded-lg hover:bg-white/5 transition-colors"
-            onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-          >
-            {isMobileMenuOpen ? (
-              <X className="w-6 h-6" />
-            ) : (
-              <Menu className="w-6 h-6" />
-            )}
-          </button>
+          <Link to={isAuthenticated ? '/dashboard' : '/login'} className="zk-announcement-signin" onClick={closeMenus}>
+            {isAuthenticated ? 'Open vault' : 'Sign in'}
+          </Link>
+          <button type="button" className="zk-announcement-close" aria-label="Dismiss announcement" onClick={() => setAnnouncementVisible(false)}><X size={16} /></button>
         </div>
-      </div>
-
-      <div
-        className={`lg:hidden absolute top-full left-0 right-0 bg-background/95 backdrop-blur-xl border-b border-border/50 transition-all duration-300 ${
-          isMobileMenuOpen ? 'opacity-100 visible' : 'opacity-0 invisible'
-        }`}
-      >
-        <div className="px-4 py-6 space-y-4">
-          {isMarketingPage && mobileLandingLinks.map((link) => (
-            <a
-              key={`${link.href}-${link.label}`}
-              href={resolveLandingHref(link.href, isLandingPage)}
-              className="block text-lg font-medium text-muted-foreground hover:text-foreground transition-colors"
-              onClick={() => setIsMobileMenuOpen(false)}
-            >
-              {link.label}
-            </a>
-          ))}
-          <div className="pt-4 border-t border-border/50 space-y-3">
-            {isAuthenticated ? (
-              <>
-                <Link to="/dashboard" onClick={() => setIsMobileMenuOpen(false)}>
-                  <Button className="w-full">Dashboard</Button>
-                </Link>
-                <Button variant="outline" className="w-full" onClick={onLogout}>
-                  <LogOut className="w-4 h-4 mr-2" />
-                  Logout
-                </Button>
-              </>
-            ) : (
-              <>
-                <Link to="/login" onClick={() => setIsMobileMenuOpen(false)}>
-                  <Button variant="outline" className="w-full">Unlock Vault</Button>
-                </Link>
-                <Link to="/signup" onClick={() => setIsMobileMenuOpen(false)}>
-                  <Button className="w-full bg-gradient-to-r from-blue-600 to-cyan-600">
-                    Get Started
-                  </Button>
-                </Link>
-              </>
-            )}
-          </div>
+      </div>}
+      <div className="zk-header-container zk-header-row">
+        <Link to="/" aria-label="ZeroKey home" className="zk-header-brand" onClick={closeMenus}>
+          <BrandLogo size="md" iconClassName="zk-brand-mark" textClassName="zk-brand-word" />
+        </Link>
+        <NavigationMenu.Root className="zk-desktop-navigation" aria-label="Main navigation" value={activeMenu} onValueChange={setActiveMenu} delayDuration={120}>
+          <NavigationMenu.List className="zk-navigation-list">
+            {navigationMenus.map((menu) => (
+              <NavigationMenu.Item key={menu.label} value={menu.label}>
+                <NavigationMenu.Trigger className="zk-navigation-trigger">
+                  {menu.label}<ChevronDown size={15} aria-hidden="true" />
+                </NavigationMenu.Trigger>
+                <NavigationMenu.Content className="zk-navigation-dropdown">
+                  <div className="zk-dropdown-intro">
+                    <span className="zk-dropdown-eyebrow">{menu.eyebrow}</span>
+                    <h2>{menu.title}</h2>
+                    <p>{menu.description}</p>
+                    <NavigationMenu.Link asChild>
+                      <Link to={menu.href} onClick={closeMenus} className="zk-dropdown-cta">{menu.cta}<ArrowRight size={17} aria-hidden="true" /></Link>
+                    </NavigationMenu.Link>
+                  </div>
+                  <div className="zk-dropdown-links">
+                    {menu.links.map((link) => (
+                      <NavigationMenu.Link key={link.title} asChild>
+                        <Link to={link.href} onClick={closeMenus} className="zk-dropdown-link">
+                          <span>{link.title}<ArrowRight size={16} aria-hidden="true" /></span>
+                          <p>{link.description}</p>
+                        </Link>
+                      </NavigationMenu.Link>
+                    ))}
+                  </div>
+                </NavigationMenu.Content>
+              </NavigationMenu.Item>
+            ))}
+            <NavigationMenu.Item>
+              <NavigationMenu.Link asChild><Link to={pricingHref} className="zk-navigation-trigger" onClick={closeMenus}>Pricing</Link></NavigationMenu.Link>
+            </NavigationMenu.Item>
+          </NavigationMenu.List>
+        </NavigationMenu.Root>
+        <div className="zk-header-actions">
+          {isAuthenticated ? (
+            <>
+              <button type="button" className="zk-header-text-link" onClick={signOut}>Sign out</button>
+              <DesignButton to="/dashboard" className="zk-header-primary" onClick={closeMenus} arrow={false}>Open your vault</DesignButton>
+            </>
+          ) : (
+            <>
+              <Link to="/sales" className="zk-header-text-link" onClick={closeMenus}>Talk to sales</Link>
+              <DesignButton to="/signup" className="zk-header-primary" onClick={closeMenus} arrow={false}>Create your vault</DesignButton>
+            </>
+          )}
         </div>
+        <Dialog.Root open={mobileMenuOpen} onOpenChange={open => { setMobileMenuOpen(open); if (!open) setMobileGroup(null); }}>
+          <Dialog.Trigger asChild>
+            <button type="button" className="zk-mobile-trigger" aria-label="Open navigation"><Menu size={25} aria-hidden="true" /></button>
+          </Dialog.Trigger>
+          <Dialog.Portal>
+            <Dialog.Overlay className="zk-mobile-overlay" />
+            <Dialog.Content className="zk-mobile-panel" aria-describedby={undefined}>
+              <div className="zk-mobile-panel-heading">
+                <Dialog.Title className="zk-mobile-title">Explore ZeroKey</Dialog.Title>
+                <Dialog.Close asChild><button type="button" className="zk-mobile-close" aria-label="Close navigation"><X size={24} aria-hidden="true" /></button></Dialog.Close>
+              </div>
+              <nav aria-label={selectedMobileMenu ? `${selectedMobileMenu.label} navigation` : 'Mobile navigation'} className="zk-mobile-links" key={mobileGroup || 'main'}>
+                {selectedMobileMenu ? <>
+                  <button type="button" className="zk-mobile-back" onClick={() => setMobileGroup(null)}><ArrowLeft size={18} /> All sections</button>
+                  <h2>{selectedMobileMenu.label}</h2>
+                  {selectedMobileMenu.links.map(link => <Link key={link.title} to={link.href} onClick={closeMenus} className="zk-mobile-plain-link">{link.title}<ArrowRight size={18} /></Link>)}
+                </> : <>
+                  {navigationMenus.map(menu => <button type="button" className="zk-mobile-plain-link" key={menu.label} onClick={() => setMobileGroup(menu.label)}>{menu.label}<ArrowRight size={18} /></button>)}
+                  <Link to={pricingHref} className="zk-mobile-plain-link" onClick={closeMenus}>Pricing</Link>
+                  <Link to="/sales" className="zk-mobile-plain-link" onClick={closeMenus}>Talk to sales</Link>
+                </>}
+              </nav>
+              <div className="zk-mobile-actions">
+                {isAuthenticated ? (
+                  <>
+                    <DesignButton to="/dashboard" onClick={closeMenus}>Open your vault</DesignButton>
+                    <button type="button" className="zk-mobile-signin" onClick={signOut}>Sign out</button>
+                  </>
+                ) : (
+                  <>
+                    <DesignButton to="/signup" onClick={closeMenus}>Create your vault</DesignButton>
+                    <Link to="/login" className="zk-mobile-signin" onClick={closeMenus}>Sign in to ZeroKey</Link>
+                  </>
+                )}
+              </div>
+            </Dialog.Content>
+          </Dialog.Portal>
+        </Dialog.Root>
       </div>
     </header>
   );

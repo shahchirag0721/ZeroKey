@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+require('../lib/disposableTestDatabase').assertDisposableSqliteTarget();
 const crypto = require('node:crypto');
 const http = require('node:http');
 const { argon2id } = require('@noble/hashes/argon2.js');
@@ -47,8 +48,8 @@ const STATIC_FIELDS = {
     urlNonce: Buffer.from('url-nonce-1234').toString('base64'),
     notesEncrypted: Buffer.from('notes-value').toString('base64'),
     notesNonce: Buffer.from('notes-nonce-12').toString('base64'),
-    wrappedItemKey: Buffer.from('wrapped-item-key-32-bytes-material').toString('base64'),
-    itemKeyWrapNonce: Buffer.from('wrap-nonce-123').toString('base64'),
+    wrappedItemKey: Buffer.alloc(48, 1).toString('base64'),
+    itemKeyWrapNonce: Buffer.alloc(12, 2).toString('base64'),
 };
 
 let baseUrl = 'http://127.0.0.1:0';

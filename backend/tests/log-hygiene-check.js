@@ -10,7 +10,7 @@ const BACKEND_SCAN_TARGETS = [
 ];
 const FRONTEND_SCAN_TARGET = path.join(ROOT_DIR, 'frontend', 'src');
 
-const CODE_FILE_EXTENSIONS = new Set(['.js', '.jsx', '.ts', '.tsx']);
+const CODE_FILE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.jsx', '.ts', '.tsx']);
 
 function walkFiles(rootDir, accumulator = []) {
     const entries = fs.readdirSync(rootDir, { withFileTypes: true });
@@ -50,13 +50,13 @@ function scanLines(filePath, lines, findings) {
         }
 
         if (
-            /frontend[\\/]src/i.test(filePath)
+            /frontend[\\/]src|backend[\\/]routes[\\/]admin\.js/i.test(filePath)
             && /console\.(log|info|warn|error)\s*\([^)]*,\s*(err|error)\b/i.test(line)
         ) {
             findings.push({
                 filePath,
                 lineNo,
-                reason: 'Frontend console logging with raw error object detected.',
+                reason: 'Console logging with raw error object detected.',
             });
         }
     });

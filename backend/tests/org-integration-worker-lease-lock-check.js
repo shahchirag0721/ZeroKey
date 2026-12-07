@@ -7,6 +7,8 @@ process.env.EMAIL_LOOKUP_PEPPER = process.env.EMAIL_LOOKUP_PEPPER || 'emaillooku
 process.env.EMAIL_ENCRYPTION_KEY = process.env.EMAIL_ENCRYPTION_KEY || 'emailencryptiontestkey-0123456789abcdef';
 process.env.DATA_AT_REST_KEY = process.env.DATA_AT_REST_KEY || 'atresttestkey-0123456789abcdef';
 
+const { installProviderFixture, providerEndpoints, seedProviderRetry } = require('./organization-provider-fixture');
+const transport = installProviderFixture();
 const { createApp } = require('../server');
 const orgRoutes = require('../routes/orgs');
 const prisma = require('../prisma/client');
@@ -156,7 +158,7 @@ async function run() {
 
     const app = createApp();
     const server = await new Promise((resolve) => {
-        const instance = app.listen(0, () => resolve(instance));
+        const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
     });
     const address = server.address();
     const actualPort = typeof address === 'object' && address ? address.port : 0;
@@ -180,10 +182,10 @@ async function run() {
                         customWebhook: {
                             enabled: true,
                             status: 'connected',
-                            endpoint: 'https://example.com/webhook',
+                            endpoint: providerEndpoints.webhook,
                         },
                     },
-                    webhookUrl: 'https://example.com/webhook',
+                    webhookUrl: providerEndpoints.webhook,
                     retryEnabled: true,
                     retryMaxAttempts: 3,
                     retryBaseDelaySeconds: 5,
@@ -193,24 +195,22 @@ async function run() {
         });
         assert.equal(saveSettings.status, 200, 'owner should save integration settings');
 
+        transport.setStatus(503);
         const failedTest = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/test`, {
             method: 'POST',
             headers: owner.headers,
             body: {
                 provider: 'customWebhook',
-                endpoint: 'https://example.com/webhook',
-                status: 'failed',
             },
         });
         assert.equal(failedTest.status, 200, 'failed delivery should be accepted');
-        assert.ok(
-            Array.isArray(failedTest.body?.settings?.deliveryQueue) && failedTest.body.settings.deliveryQueue.length >= 1,
-            'failed delivery should enter retry queue'
-        );
+        assert.equal(failedTest.body?.delivery?.httpStatus, 503);
+        assert.equal(failedTest.body?.settings?.deliveryQueue?.length, 0, 'provider probe must leave the queue unchanged');
+        await seedProviderRetry(prisma, { organizationId: organization.id });
+        transport.setStatus(202);
 
         const primaryWorkerPromise = orgRoutes.processDueIntegrationDeliveryQueues({
-            mode: 'simulate',
-            forceStatus: 'replayed',
+            mode: 'live',
             includeFuture: true,
             organizationIds: [organization.id],
             organizationLimit: 1,
@@ -221,8 +221,7 @@ async function run() {
         });
         await waitMs(120);
         const secondaryWorkerPromise = orgRoutes.processDueIntegrationDeliveryQueues({
-            mode: 'simulate',
-            forceStatus: 'replayed',
+            mode: 'live',
             includeFuture: true,
             organizationIds: [organization.id],
             organizationLimit: 1,
@@ -242,6 +241,7 @@ async function run() {
 
         assert.equal(combinedProcessedEntries, 1, 'only one worker should process queue entries under lease lock');
         assert.equal(combinedDeliveredCount, 1, 'only one replay delivery should be emitted');
+        assert.equal(transport.requests.length, 2, 'competing worker should not send a second retry');
         assert.ok(combinedLeaseSkipped >= 1, 'competing worker should skip due active lease');
 
         const deliveriesSnapshot = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries?limit=50`, {
@@ -286,7 +286,7 @@ async function run() {
     }
 }
 
-run().catch((error) => {
+run().finally(() => transport.restore()).catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

@@ -1,47 +1,25 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import SharingWorkspace, { SharePasswordStrength } from '@/components/workspace/SharingWorkspace';
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
+import type { LucideIcon } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import {
-  AlertTriangle,
-  Clock,
-  Copy,
-  CreditCard,
-  Eye,
-  EyeOff,
-  FileText,
-  Globe,
-  Key,
-  KeyRound,
-  Link,
-  Lock,
-  RefreshCw,
-  Share2,
-  Shield,
-  Terminal,
-  Trash2,
-  User,
-  Users,
-  X,
-  type LucideIcon,
-} from 'lucide-react';
+import { Clock, Copy, CreditCard, Eye, EyeOff, FileText, Globe, Key, KeyRound, Lock, Terminal, User, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Slider } from '@/components/ui/slider';
 import { Switch } from '@/components/ui/switch';
 import { toast } from 'sonner';
-import AboutSection from '@/components/AboutSection';
 import StepUpModal from '@/components/security/StepUpModal';
 import { copyTextToClipboardSecure } from '@/lib/clipboardSecurity';
 import { useVaultKey } from '@/contexts/VaultKeyContext';
 import { getAuthToken } from '@/lib/authToken';
 import { apiUrl } from '@/lib/apiBase';
 import { buildVaultFieldAad, PERSONAL_VAULT_BINDING_ID } from '@/lib/vaultCrypto';
-import { extractDomain } from '@/lib/vaultSecurity';
 import {
   createShareLink,
   fetchOwnedShareLinks,
   revokeShareLink,
   type ShareLinkRecord,
-  type ShareLinkStatus,
 } from '@/lib/shareApi';
 import {
   encryptSharePayloadForRecipient,
@@ -102,12 +80,12 @@ const NOTE_META_PREFIX = '__zerokey_note__:';
 const SSH_META_PREFIX = '__zerokey_ssh__:';
 
 const ITEM_TYPE_META: Record<string, ItemVisualMeta> = {
-  login: { label: 'Login', icon: Globe, color: 'text-blue-400' },
-  card: { label: 'Card', icon: CreditCard, color: 'text-pink-400' },
-  identity: { label: 'Identity', icon: User, color: 'text-purple-400' },
-  note: { label: 'Secure Note', icon: FileText, color: 'text-amber-400' },
-  sshkey: { label: 'SSH Key', icon: Key, color: 'text-emerald-400' },
-  apikey: { label: 'API Key', icon: Terminal, color: 'text-cyan-400' },
+  login: { label: 'Login', icon: Globe, color: 'text-blue-700' },
+  card: { label: 'Card', icon: CreditCard, color: 'text-pink-700' },
+  identity: { label: 'Identity', icon: User, color: 'text-purple-700' },
+  note: { label: 'Secure Note', icon: FileText, color: 'text-amber-700' },
+  sshkey: { label: 'SSH Key', icon: Key, color: 'text-emerald-700' },
+  apikey: { label: 'API Key', icon: Terminal, color: 'text-cyan-700' },
 };
 const SHARE_ITEM_TYPES = ['login', 'card', 'identity', 'note', 'sshkey', 'apikey'] as const;
 
@@ -143,47 +121,22 @@ function isStructuredMetaUrl(rawValue: string): boolean {
     || rawValue.startsWith(SSH_META_PREFIX);
 }
 
-function getShareItemFaviconDomain(itemType: string, rawUrl: string): string {
-  if (normalizeItemType(itemType) !== 'login') return '';
-  const safeUrl = String(rawUrl || '').trim();
-  if (!safeUrl || isStructuredMetaUrl(safeUrl)) return '';
-  return extractDomain(safeUrl);
-}
-
 type ShareItemAvatarProps = {
   itemType: string;
-  url: string;
   wrapperClassName?: string;
   iconClassName?: string;
-  imageClassName?: string;
 };
 
 function ShareItemAvatar({
   itemType,
-  url,
   wrapperClassName = 'w-10 h-10 rounded-full',
   iconClassName = 'w-5 h-5',
-  imageClassName = 'w-8 h-8 rounded-full object-cover',
 }: ShareItemAvatarProps) {
   const normalizedItemType = normalizeItemType(itemType);
   const itemMeta = ITEM_TYPE_META[normalizedItemType] || ITEM_TYPE_META.login;
-  const faviconDomain = getShareItemFaviconDomain(normalizedItemType, url);
-  const [brokenFaviconDomain, setBrokenFaviconDomain] = useState('');
-  const faviconBroken = Boolean(faviconDomain) && brokenFaviconDomain === faviconDomain;
-
   return (
-    <div className={`${wrapperClassName} flex items-center justify-center bg-slate-900/55 overflow-hidden shrink-0`}>
-      {normalizedItemType === 'login' && faviconDomain && !faviconBroken ? (
-        <img
-          key={faviconDomain}
-          src={`https://www.google.com/s2/favicons?domain=${faviconDomain}&sz=64`}
-          alt=""
-          className={imageClassName}
-          onError={() => setBrokenFaviconDomain(faviconDomain)}
-        />
-      ) : (
-        <itemMeta.icon className={`${iconClassName} ${itemMeta.color}`} />
-      )}
+    <div className={`${wrapperClassName} flex items-center justify-center bg-card overflow-hidden shrink-0`} aria-hidden="true">
+      <itemMeta.icon className={`${iconClassName} ${itemMeta.color}`} />
     </div>
   );
 }
@@ -325,20 +278,6 @@ function formatDateTime(value: string | null): string {
   return date.toLocaleString();
 }
 
-function getStatusLabel(status: ShareLinkStatus): string {
-  if (status === 'active') return 'ACTIVE';
-  if (status === 'expired') return 'EXPIRED';
-  if (status === 'revoked') return 'REVOKED';
-  return 'LIMIT REACHED';
-}
-
-function getStatusClass(status: ShareLinkStatus): string {
-  if (status === 'active') return 'text-emerald-400 border-emerald-500/30 bg-emerald-500/10';
-  if (status === 'revoked') return 'text-rose-400 border-rose-500/30 bg-rose-500/10';
-  if (status === 'expired') return 'text-amber-400 border-amber-500/30 bg-amber-500/10';
-  return 'text-orange-400 border-orange-500/30 bg-orange-500/10';
-}
-
 function buildShareUrl(token: string, recipientPrivateKey?: string): string {
   const base = `${window.location.origin}/share/${token}`;
   const safePrivateKey = typeof recipientPrivateKey === 'string' ? recipientPrivateKey.trim() : '';
@@ -366,9 +305,11 @@ export default function SecretSharing() {
   const [isGenerating, setIsGenerating] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [loadingVault, setLoadingVault] = useState(false);
-  const [loadingLinks, setLoadingLinks] = useState(false);
+  const [loadingLinks, setLoadingLinks] = useState(true);
+  const [linksLoaded, setLinksLoaded] = useState(false);
+  const [linksError, setLinksError] = useState('');
   const [senderFingerprintPhrase, setSenderFingerprintPhrase] = useState(() => readStoredUserProfile().fingerprintPhrase);
-  const [attachFingerprintPhrase, setAttachFingerprintPhrase] = useState(true);
+  const [includeFingerprintPhrase, setIncludeFingerprintPhrase] = useState(true);
   const [recipientPublicKey, setRecipientPublicKey] = useState(() => readStoredRecipientPublicKey());
   const [generatedRecipientPrivateKey, setGeneratedRecipientPrivateKey] = useState('');
   const [stepUpChallenge, setStepUpChallenge] = useState<StepUpChallenge | null>(null);
@@ -377,16 +318,9 @@ export default function SecretSharing() {
   const [useStepUpRecovery, setUseStepUpRecovery] = useState(false);
   const [stepUpBusy, setStepUpBusy] = useState(false);
   const [pendingCreateAfterStepUp, setPendingCreateAfterStepUp] = useState(false);
-
-  const activeShareCount = useMemo(
-    () => shareLinks.filter((entry) => entry.status === 'active').length,
-    [shareLinks],
-  );
-
-  const totalViews = useMemo(
-    () => shareLinks.reduce((sum, entry) => sum + entry.viewCount, 0),
-    [shareLinks],
-  );
+  const hasFingerprintPhrase = Boolean(senderFingerprintPhrase.trim());
+  const attachFingerprintPhrase = hasFingerprintPhrase && includeFingerprintPhrase;
+  const shareRefreshInFlight = useRef(false);
 
   const selectedVaultItem = useMemo(
     () => vaultItems.find((item) => item.id === selectedItem) || null,
@@ -410,16 +344,20 @@ export default function SecretSharing() {
   );
   const canGenerateShareLink = Boolean(selectedVaultItem)
     && isUnlocked
-    && (!requirePassword || Boolean(accessPassword.trim()))
-    && (!attachFingerprintPhrase || Boolean(senderFingerprintPhrase.trim()))
+    && (!requirePassword || accessPassword.trim().length >= 4)
     && Boolean(recipientPublicKey.trim());
 
   const loadShareLinks = useCallback(async (silent = false) => {
+    if (silent && shareRefreshInFlight.current) return;
+    shareRefreshInFlight.current = true;
     try {
       if (!silent) setLoadingLinks(true);
       const links = await fetchOwnedShareLinks();
       setShareLinks(links);
+      setLinksLoaded(true);
+      setLinksError('');
     } catch (error: unknown) {
+      setLinksError('Unable to refresh link history.');
       if (!silent) {
         const message = axios.isAxiosError(error)
           ? toSafeString(error.response?.data?.error) || error.message
@@ -427,6 +365,7 @@ export default function SecretSharing() {
         toast.error(message || 'Unable to load share links.');
       }
     } finally {
+      shareRefreshInFlight.current = false;
       if (!silent) setLoadingLinks(false);
     }
   }, []);
@@ -495,11 +434,14 @@ export default function SecretSharing() {
 
   useEffect(() => {
     void loadShareLinks(false);
-    const intervalId = window.setInterval(() => {
-      void loadShareLinks(true);
-    }, 15000);
+    const refreshVisible = () => {
+      if (document.visibilityState === 'visible') void loadShareLinks(true);
+    };
+    const intervalId = window.setInterval(refreshVisible, 60000);
+    document.addEventListener('visibilitychange', refreshVisible);
     return () => {
       window.clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', refreshVisible);
     };
   }, [loadShareLinks]);
 
@@ -570,11 +512,11 @@ export default function SecretSharing() {
     return true;
   };
 
-  const handleVerifyStepUpCode = async () => {
+  const handleVerifyStepUpCode = async (credentials?: import('@/lib/stepUpApi').StepUpPasswordCredentials) => {
     if (!stepUpChallenge) return;
     const code = stepUpCode.trim();
     const recoveryCode = stepUpRecoveryCode.trim().toUpperCase();
-    if (!code && !recoveryCode) {
+    if (!credentials && !code && !recoveryCode) {
       toast.error('Enter TOTP code or recovery code.');
       return;
     }
@@ -583,6 +525,7 @@ export default function SecretSharing() {
       setStepUpBusy(true);
       await verifyStepUpChallenge({
         challengeId: stepUpChallenge.challengeId,
+        password: credentials ? { challenge: stepUpChallenge, credentials } : undefined,
         code: code || undefined,
         recoveryCode: recoveryCode || undefined,
       });
@@ -645,11 +588,6 @@ export default function SecretSharing() {
       toast.error('Access password should be at least 4 characters.');
       return;
     }
-    if (attachFingerprintPhrase && !senderFingerprintPhrase.trim()) {
-      toast.error('Fingerprint phrase unavailable. Re-login once to regenerate profile fingerprint.');
-      return;
-    }
-
     setIsGenerating(true);
     try {
       const payload: SharePayload = {
@@ -750,63 +688,13 @@ export default function SecretSharing() {
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 px-2">
-        <div>
-          <h1 className="text-[26px] lg:text-[30px] font-bold text-white tracking-tight">
-            Secret Sharing
-          </h1>
-          <p className="text-slate-300 mt-2 text-[13px] font-medium tracking-wide">
-            Create real expiring links with encrypted payloads and optional access password
-          </p>
-        </div>
-        <div className="flex items-center gap-3">
-          <Button
-            onClick={() => void loadShareLinks(false)}
-            disabled={loadingLinks}
-            variant="outline"
-            className="h-11 border-white/10 bg-white/[0.02] text-slate-100 hover:bg-white/[0.05]"
-          >
-            <RefreshCw className={`w-4 h-4 mr-2 ${loadingLinks ? 'animate-spin' : ''}`} />
-            Refresh
-          </Button>
-          <div className="hidden sm:flex items-center gap-3 px-4 py-2 rounded-xl bg-[#0d1117]/60 border border-white/5 h-11">
-            <div className={`w-2 h-2 rounded-full ${isUnlocked ? 'bg-cyan-500 animate-pulse' : 'bg-amber-500'}`} />
-            <span className="text-[10px] font-bold text-slate-300 uppercase tracking-widest">
-              Vault: {isUnlocked ? 'Unlocked' : 'Locked'}
-            </span>
-          </div>
-        </div>
-      </div>
-
-      {!isUnlocked && (
-        <div className="p-4 rounded-2xl border border-amber-500/20 bg-amber-500/10 text-amber-200 text-sm flex items-start gap-3">
-          <AlertTriangle className="w-4 h-4 mt-0.5" />
-          Unlock vault to load item names and create new share links.
-        </div>
-      )}
-
-      <div className="p-5 rounded-2xl bg-cyan-500/[0.03] border border-cyan-500/10 flex items-start gap-4">
-        <Shield className="w-5 h-5 text-cyan-500/60 flex-shrink-0 mt-0.5" />
-        <div>
-          <h3 className="text-cyan-400 text-[14px] font-bold mb-1">Encrypted Share Architecture</h3>
-          <p className="text-[12px] text-slate-400 font-medium leading-relaxed">
-            The secret payload is encrypted client-side with AES-GCM. In recipient-key mode, the share key is wrapped with the recipient public key,
-            and the server stores only ciphertext envelopes.
-          </p>
-        </div>
-      </div>
-
-      <div className="grid lg:grid-cols-2 gap-6 lg:items-stretch">
-        <div className="bg-[#0d1117]/40 backdrop-blur-xl border border-white/5 hover:border-white/10 rounded-2xl p-8 relative overflow-hidden group hover:-translate-y-1 hover:shadow-xl transition-all duration-500">
-          <div className="flex items-center justify-between relative z-10">
-            <h2 className="text-[15px] font-bold text-white uppercase tracking-wider">Create Share Link</h2>
-            <Link className="w-4 h-4 text-slate-500 group-hover:text-cyan-400 transition-colors" />
-          </div>
-
+    <div>
+      <SharingWorkspace links={shareLinks} loading={loadingLinks} loaded={linksLoaded} error={linksError}
+        unlocked={isUnlocked} onRefresh={() => void loadShareLinks(false)} onCopy={(link) => void copyExistingLink(link)} onRevoke={revokeExistingLink}
+        composer={<>
           <div className="space-y-4 relative z-10 mt-6">
             <div className="flex items-center justify-between ml-1">
-              <label className="text-[11px] font-bold text-slate-400 uppercase tracking-widest">Select Type</label>
+              <label className="text-[11px] font-bold text-muted-foreground uppercase tracking-widest">Select Type</label>
               <span className="text-[9px] font-bold text-cyan-500/40 uppercase bg-cyan-500/5 px-2 py-0.5 rounded border border-cyan-500/10">
                 {loadingVault ? 'Loading...' : `${vaultItems.length} items`}
               </span>
@@ -827,19 +715,19 @@ export default function SecretSharing() {
                     type="button"
                     className={`w-full flex items-center justify-between p-4 rounded-xl transition-all duration-300 border ${active
                       ? 'bg-cyan-500/[0.06] border-cyan-500/25'
-                      : 'bg-white/[0.01] border-white/10 hover:bg-white/[0.03]'
+                      : 'bg-muted border-border hover:bg-muted'
                       }`}
                   >
                     <div className="flex items-center gap-3 text-left">
                       <itemMeta.icon className={`w-5 h-5 ${itemMeta.color}`} />
                       <div>
-                        <p className="text-[13px] font-semibold text-white">{itemMeta.label}</p>
-                        <p className="text-[11px] text-slate-400">{count} item(s)</p>
+                        <p className="text-[13px] font-semibold text-foreground">{itemMeta.label}</p>
+                        <p className="text-[11px] text-muted-foreground">{count} item(s)</p>
                       </div>
                     </div>
                     <span className={`text-[10px] font-bold uppercase tracking-wider px-2 py-1 rounded-full border ${selectedFromType
-                      ? 'text-cyan-300 border-cyan-500/30 bg-cyan-500/10'
-                      : 'text-slate-400 border-white/10 bg-white/[0.02]'
+                      ? 'text-cyan-700 border-cyan-500/30 bg-cyan-500/10'
+                      : 'text-muted-foreground border-border bg-muted'
                       }`}>
                       {selectedFromType ? 'Selected' : 'Pick'}
                     </span>
@@ -848,35 +736,33 @@ export default function SecretSharing() {
               })}
             </div>
 
-            <div className="rounded-xl border border-white/10 bg-black/20 p-3">
+            <div className="rounded-xl border border-border bg-black/20 p-3">
               {selectedVaultItem ? (
-                <div className="flex items-center gap-3 text-[12px] text-slate-300">
+                <div className="flex items-center gap-3 text-[12px] text-muted-foreground">
                   <ShareItemAvatar
                     itemType={selectedVaultItem.itemType}
-                    url={selectedVaultItem.url}
                     wrapperClassName="w-8 h-8 rounded-full"
                     iconClassName="w-4 h-4"
-                    imageClassName="w-6 h-6 rounded-full object-cover"
                   />
-                  <span className="text-slate-500 uppercase tracking-wider text-[10px] mr-2">Selected:</span>
+                  <span className="text-muted-foreground uppercase tracking-wider text-[10px] mr-2">Selected:</span>
                   <span className="font-semibold">{selectedVaultItem.title}</span>
-                  <span className="text-slate-500"> | {ITEM_TYPE_META[normalizeItemType(selectedVaultItem.itemType)]?.label || 'Item'}</span>
+                  <span className="text-muted-foreground"> | {ITEM_TYPE_META[normalizeItemType(selectedVaultItem.itemType)]?.label || 'Item'}</span>
                 </div>
               ) : (
-                <div className="text-[12px] text-slate-500">Choose a type and pick one item from popup.</div>
+                <div className="text-[12px] text-muted-foreground">Choose a category, then select the item to share.</div>
               )}
             </div>
 
             {selectedVaultItem && (
               <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/[0.05] p-3">
                 <div className="flex items-center justify-between mb-2">
-                  <p className="text-[11px] font-bold uppercase tracking-wider text-cyan-300">Data Included In Share</p>
-                  <span className="text-[10px] text-cyan-400">{selectedShareFields.length} fields</span>
+                  <p className="text-[11px] font-bold uppercase tracking-wider text-cyan-700">Included in this copy</p>
+                  <span className="text-[10px] text-cyan-700">{selectedShareFields.length} fields</span>
                 </div>
                 <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
                   {selectedShareFields.map((field) => (
-                    <div key={`${field.label}-${field.value.slice(0, 8)}`} className="text-[11px] text-slate-300 flex items-center justify-between gap-2">
-                      <span className="text-slate-400">{field.label}</span>
+                    <div key={`${field.label}-${field.value.slice(0, 8)}`} className="text-[11px] text-muted-foreground flex items-center justify-between gap-2">
+                      <span className="text-muted-foreground">{field.label}</span>
                       <span className="truncate max-w-[55%] text-right">
                         {field.secret ? '******' : field.value}
                       </span>
@@ -887,15 +773,16 @@ export default function SecretSharing() {
               )}
             </div>
 
-          <div className="space-y-6 pt-4 border-t border-white/5 relative z-10">
+          <div className="space-y-6 pt-4 border-t border-border relative z-10">
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <Clock className="w-4 h-4 text-cyan-400/60" />
-                  <span className="text-[12px] font-bold text-slate-200 uppercase tracking-widest">TTL: {expiration}h</span>
+                  <Clock className="w-4 h-4 text-cyan-700" />
+                  <span className="text-[12px] font-bold text-foreground uppercase tracking-widest">Expires after {expiration} hours</span>
                 </div>
               </div>
               <Slider
+                aria-label="Share expiry in hours"
                 value={[expiration]}
                 onValueChange={(value) => setExpiration(value[0])}
                 min={1}
@@ -906,23 +793,25 @@ export default function SecretSharing() {
             </div>
 
             <div className="grid grid-cols-1 gap-4">
-              <div className="flex items-center justify-between p-4 rounded-xl bg-white/[0.02] border border-white/5">
+              <div className="flex items-center justify-between p-4 rounded-xl bg-muted border border-border">
                 <div>
-                  <p className="text-[13px] font-bold text-slate-100">View Threshold</p>
-                  <p className="text-[11px] text-slate-400 font-medium">Auto disable after {maxViews} view(s)</p>
+                  <p className="text-[13px] font-bold text-foreground">View limit</p>
+                  <p className="text-[11px] text-muted-foreground font-medium">Auto disable after {maxViews} view(s)</p>
                 </div>
                 <div className="flex items-center gap-3">
                   <button
+                    aria-label="Decrease view limit"
                     onClick={() => setMaxViews((prev) => Math.max(1, prev - 1))}
-                    className="w-6 h-6 rounded bg-white/5 flex items-center justify-center text-slate-400 hover:text-white"
+                    className="w-6 h-6 rounded bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground"
                     type="button"
                   >
                     -
                   </button>
-                  <span className="text-[11px] font-bold text-cyan-400 w-4 text-center">{maxViews}</span>
+                  <span className="text-[11px] font-bold text-cyan-700 w-4 text-center">{maxViews}</span>
                   <button
+                    aria-label="Increase view limit"
                     onClick={() => setMaxViews((prev) => Math.min(50, prev + 1))}
-                    className="w-6 h-6 rounded bg-white/5 flex items-center justify-center text-slate-400 hover:text-white"
+                    className="w-6 h-6 rounded bg-muted flex items-center justify-center text-muted-foreground hover:text-foreground"
                     type="button"
                   >
                     +
@@ -930,32 +819,34 @@ export default function SecretSharing() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-4 rounded-xl bg-white/[0.02] border border-white/5">
+              <div className="flex items-center justify-between p-4 rounded-xl bg-muted border border-border">
                 <div className="max-w-[78%]">
-                  <p className="text-[13px] font-bold text-slate-100">Attach Fingerprint Phrase</p>
-                  <p className="text-[11px] text-slate-400 font-medium">Recipient can verify the sender phrase.</p>
+                  <p className="text-[13px] font-bold text-foreground">Attach Fingerprint Phrase</p>
+                  <p className="text-[11px] text-muted-foreground font-medium">The recipient can compare the phrase with one you provide through a trusted channel.</p>
                   {senderFingerprintPhrase ? (
-                    <p className="text-[10px] text-cyan-400/80 mt-1 font-mono break-all">{senderFingerprintPhrase}</p>
+                    <p className="text-[10px] text-cyan-700 mt-1 font-mono break-all">{senderFingerprintPhrase}</p>
                   ) : (
-                    <p className="text-[10px] text-amber-400/80 mt-1">Phrase unavailable on this session.</p>
+                    <p className="text-[10px] text-amber-700 mt-1">Phrase unavailable on this session.</p>
                   )}
                 </div>
                 <Switch
+                  aria-label="Attach sender fingerprint phrase"
                   checked={attachFingerprintPhrase}
-                  onCheckedChange={setAttachFingerprintPhrase}
-                  className="data-[state=checked]:bg-cyan-500"
+                  onCheckedChange={setIncludeFingerprintPhrase}
+                  disabled={!hasFingerprintPhrase}
                 />
               </div>
 
-              <div className="p-4 rounded-xl bg-white/[0.02] border border-white/5 space-y-3">
+              <div className="p-4 rounded-xl bg-muted border border-border space-y-3">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <p className="text-[13px] font-bold text-slate-100">Share Key Mode</p>
-                    <p className="text-[11px] text-slate-400 font-medium">Recipient key mode active for zero-knowledge sharing.</p>
+                    <p className="text-[13px] font-bold text-foreground">Recipient key</p>
+                    <p className="text-[11px] text-muted-foreground font-medium">The matching private key is needed to open this item.</p>
                   </div>
                 </div>
                 <div className="space-y-2">
                   <Input
+                    aria-label="Recipient public key"
                     value={recipientPublicKey}
                     onChange={(event) => setRecipientPublicKey(event.target.value)}
                     onKeyDown={(event) => {
@@ -965,26 +856,26 @@ export default function SecretSharing() {
                       void generateSecureLink();
                     }}
                     placeholder="Recipient public key (base64url)"
-                    className="bg-black/20 border-white/5 h-10 text-[12px] focus-visible:ring-cyan-500/20"
+                    className="bg-black/20 border-border h-10 text-[12px] focus-visible:ring-cyan-500/20"
                   />
-                  <p className="text-[10px] text-slate-500">
+                  <p className="text-[10px] text-muted-foreground">
                     Do not include the recipient private key in the URL. Exchange keys through a secure channel.
                   </p>
                   <Button
                     type="button"
                     variant="outline"
                     onClick={() => void generateTemporaryRecipientKeys()}
-                    className="h-9 border-cyan-500/30 bg-cyan-500/10 text-cyan-200 hover:bg-cyan-500/20"
+                    className="h-9 border-cyan-500/30 bg-cyan-500/10 text-cyan-700 hover:bg-cyan-500/20"
                   >
                     <KeyRound className="mr-2 h-4 w-4" />
-                    Generate Temporary Recipient Keys
+                    Generate temporary keys
                   </Button>
                   {generatedRecipientPrivateKey ? (
                     <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-2">
-                      <p className="text-amber-200">
+                      <p className="text-amber-700">
                         Temporary recipient private key (share with recipient via secure channel only)
                       </p>
-                      <code className="block break-all text-amber-100/90 font-mono max-h-24 overflow-y-auto pr-1">
+                      <code className="block break-all text-amber-700 font-mono max-h-24 overflow-y-auto pr-1">
                         {generatedRecipientPrivateKey}
                       </code>
                       <Button
@@ -997,7 +888,7 @@ export default function SecretSharing() {
                             toast.error('Unable to copy private key.');
                           }
                         })}
-                        className="h-8 border-amber-500/30 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                        className="h-8 border-amber-500/30 bg-amber-500/10 text-amber-700 hover:bg-amber-500/20"
                       >
                         <Copy className="mr-2 h-3.5 w-3.5" />
                         Copy Private Key
@@ -1007,15 +898,15 @@ export default function SecretSharing() {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between p-4 rounded-xl bg-white/[0.02] border border-white/5">
+              <div className="flex items-center justify-between p-4 rounded-xl bg-muted border border-border">
                 <div>
-                  <p className="text-[13px] font-bold text-slate-100">Access Password</p>
-                  <p className="text-[11px] text-slate-400 font-medium">Recipient will need this password.</p>
+                  <p className="text-[13px] font-bold text-foreground">Access Password</p>
+                  <p className="text-[11px] text-muted-foreground font-medium">Recipient will need this password.</p>
                 </div>
                 <Switch
+                  aria-label="Require an access password"
                   checked={requirePassword}
                   onCheckedChange={setRequirePassword}
-                  className="data-[state=checked]:bg-cyan-500"
                 />
               </div>
             </div>
@@ -1024,20 +915,24 @@ export default function SecretSharing() {
               <div className="space-y-3">
                 <div className="relative">
                   <Input
+                    aria-label="Access password"
+                    autoComplete="new-password"
                     type={showPassword ? 'text' : 'password'}
                     placeholder="Enter access password"
                     value={accessPassword}
                     onChange={(e) => setAccessPassword(e.target.value)}
-                    className="bg-black/20 border-white/5 h-11 text-[13px] pr-12 focus-visible:ring-cyan-500/20"
+                    className="bg-black/20 border-border h-11 text-[13px] pr-12 focus-visible:ring-cyan-500/20"
                   />
                   <button
+                    aria-label={showPassword ? 'Hide access password' : 'Show access password'}
                     onClick={() => setShowPassword((prev) => !prev)}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-200"
+                    className="absolute right-4 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
                     type="button"
                   >
                     {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                <SharePasswordStrength password={accessPassword} />
               </div>
             )}
 
@@ -1048,7 +943,7 @@ export default function SecretSharing() {
                 className="flex-1 h-12 bg-cyan-600 hover:bg-cyan-500 text-[#0d1117] font-bold text-sm rounded-xl transition-all active:scale-95"
               >
                 {isGenerating ? (
-                  <RefreshCw className="w-4 h-4 mr-2 animate-spin" />
+                  <ZeroKeyMark  className="w-4 h-4 mr-2" />
                 ) : (
                   <Lock className="w-4 h-4 mr-2" />
                 )}
@@ -1056,11 +951,12 @@ export default function SecretSharing() {
               </Button>
               {generatedLink && (
                 <Button
+                  aria-label="Copy generated link"
                   onClick={() => void copyLink(generatedLink)}
                   size="icon"
-                  className="h-12 w-12 bg-white/5 border border-white/5 hover:bg-white/10 rounded-xl"
+                  className="h-12 w-12 bg-muted border border-border hover:bg-muted rounded-xl"
                 >
-                  <Copy className="w-4 h-4 text-cyan-400" />
+                  <Copy className="w-4 h-4 text-cyan-700" />
                 </Button>
               )}
             </div>
@@ -1069,174 +965,15 @@ export default function SecretSharing() {
               <div className="p-5 rounded-2xl bg-emerald-500/[0.03] border border-emerald-500/10 relative z-10">
                 <div className="flex items-center justify-between mb-3">
                   <span className="text-[10px] font-bold text-emerald-500/60 uppercase tracking-widest">Secure Link Ready</span>
-                  <span className="text-[9px] font-medium text-slate-500">Encrypted payload</span>
+                  <span className="text-[9px] font-medium text-muted-foreground">Encrypted payload</span>
                 </div>
-                <div className="bg-black/40 p-3.5 rounded-xl border border-white/5">
-                  <code className="text-[12px] text-emerald-400 font-mono block break-all">{generatedLink}</code>
+                <div className="bg-black/40 p-3.5 rounded-xl border border-border">
+                  <code className="text-[12px] text-emerald-700 font-mono block break-all">{generatedLink}</code>
                 </div>
               </div>
             )}
           </div>
-
-          <div className="absolute inset-0 bg-[radial-gradient(#ffffff03_1px,transparent_1px)] [background-size:16px_16px] pointer-events-none" />
-        </div>
-
-        <div className="bg-[#0d1117]/40 backdrop-blur-xl border border-white/5 hover:border-white/10 rounded-2xl p-8 space-y-6 h-full flex flex-col lg:min-h-[740px] group hover:-translate-y-1 hover:shadow-xl transition-all duration-500">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-bold text-white uppercase tracking-wider">Active Share Links</h2>
-            <div className="flex items-center gap-2 px-3 py-1 rounded-full bg-cyan-500/10 border border-cyan-500/20">
-              <span className="text-[9px] font-bold text-cyan-400 uppercase tracking-widest">{activeShareCount} Active</span>
-            </div>
-          </div>
-
-          <div className="space-y-4 min-h-[360px] lg:min-h-[520px] max-h-[720px] overflow-y-auto pr-1 flex-1">
-            {shareLinks.map((link) => {
-              const resolvedUrl = resolveShareUrl(link);
-              return (
-                <div
-                  key={link.id}
-                  className="group p-5 rounded-2xl border bg-white/[0.02] border-white/5 hover:border-cyan-500/20 transition-all duration-300"
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2 mb-2 flex-wrap">
-                        <h3 className="text-[15px] font-bold text-white">{link.itemLabel}</h3>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border border-cyan-500/20 bg-cyan-500/10 text-cyan-300">
-                          {ITEM_TYPE_META[normalizeItemType(link.itemType)]?.label || link.itemType}
-                        </span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${getStatusClass(link.status)}`}>
-                          {getStatusLabel(link.status)}
-                        </span>
-                        {link.hasAccessCode && (
-                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border border-indigo-500/20 bg-indigo-500/10 text-indigo-300">
-                            PASSWORD
-                          </span>
-                        )}
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold border border-emerald-500/20 bg-emerald-500/10 text-emerald-300">
-                          RECIPIENT-KEY
-                        </span>
-                      </div>
-                      <code className="text-[11px] text-cyan-400/70 block truncate mb-3 font-mono select-all">
-                        {resolvedUrl}
-                      </code>
-                      <div className="flex items-center gap-5 text-[10px] font-bold text-slate-400 uppercase tracking-widest flex-wrap">
-                        <span className="flex items-center gap-2">
-                          <Clock className="w-3.5 h-3.5 opacity-50" />
-                          {formatDateTime(link.expiresAt)}
-                        </span>
-                        <span className="flex items-center gap-2">
-                          <Eye className="w-3.5 h-3.5 opacity-50" />
-                          {link.viewCount}/{link.maxViews} views
-                        </span>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <button
-                        onClick={() => void copyExistingLink(link)}
-                        className="p-2.5 rounded-xl bg-white/5 border border-white/5 text-slate-400 hover:text-white hover:bg-white/10 transition-all"
-                        title="Copy share link"
-                        type="button"
-                      >
-                        <Copy className="w-4 h-4" />
-                      </button>
-                      <button
-                        onClick={() => void revokeExistingLink(link)}
-                        disabled={link.status === 'revoked'}
-                        className={`p-2.5 rounded-xl border transition-all ${link.status === 'revoked'
-                          ? 'bg-white/5 border-white/5 text-slate-500'
-                          : 'bg-red-500/10 border-red-500/20 text-red-500/70 hover:text-red-400 hover:bg-red-500/20'
-                          }`}
-                        title="Revoke link"
-                        type="button"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              );
-            })}
-
-            {shareLinks.length === 0 && (
-              <div className="text-center py-12 border-2 border-dashed border-white/5 rounded-2xl">
-                <div className="w-12 h-12 rounded-full bg-white/5 flex items-center justify-center mx-auto mb-4">
-                  <Share2 className="w-6 h-6 text-slate-500" />
-                </div>
-                <p className="text-[13px] font-medium text-slate-400 tracking-wide uppercase">No Share Links Yet</p>
-              </div>
-            )}
-          </div>
-
-          <div className="grid grid-cols-3 gap-3 pt-6 border-t border-white/5">
-            {[
-              { label: 'Active', value: String(activeShareCount), icon: Lock, color: 'text-cyan-400' },
-              { label: 'Total', value: String(shareLinks.length), icon: Link, color: 'text-slate-200' },
-              { label: 'Views', value: String(totalViews), icon: Eye, color: 'text-emerald-400' },
-            ].map((stat) => (
-              <div key={stat.label} className="bg-black/20 p-4 rounded-xl border border-white/5 text-center">
-                <stat.icon className={`w-3.5 h-3.5 mx-auto mb-2 ${stat.color} opacity-70`} />
-                <p className="text-[18px] font-bold text-white mb-1">{stat.value}</p>
-                <p className="text-[9px] font-black text-slate-500 uppercase tracking-widest">{stat.label}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-
-      <div className="bg-[#0d1117]/40 border border-white/5 hover:border-white/10 rounded-2xl p-8 relative overflow-hidden group hover:-translate-y-1 hover:shadow-xl transition-all duration-500">
-        <h2 className="text-[14px] font-bold text-slate-300 mb-8 uppercase tracking-[0.2em] flex items-center gap-3">
-          <div className="w-1 h-3 bg-cyan-500/40 rounded-full" />
-          Sharing Protocol
-        </h2>
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-8 relative z-10">
-          {[
-            { step: '01', title: 'Select', desc: 'Pick vault entry to share', icon: Shield, color: 'text-blue-400', bg: 'bg-blue-500/10', border: 'border-blue-500/20' },
-            { step: '02', title: 'Limits', desc: 'Set expiry + max views', icon: Clock, color: 'text-amber-400', bg: 'bg-amber-500/10', border: 'border-amber-500/20' },
-            { step: '03', title: 'Encrypt', desc: 'Payload encrypted in browser', icon: Lock, color: 'text-purple-400', bg: 'bg-purple-500/10', border: 'border-purple-500/20' },
-            { step: '04', title: 'Revoke', desc: 'Disable anytime instantly', icon: Trash2, color: 'text-rose-400', bg: 'bg-rose-500/10', border: 'border-rose-500/20' },
-          ].map((item) => (
-            <div key={item.step}>
-              <div className={`w-12 h-12 rounded-2xl ${item.bg} border ${item.border} flex items-center justify-center mb-4`}>
-                <item.icon className={`w-5 h-5 ${item.color}`} />
-              </div>
-              <p className="text-[10px] font-black text-cyan-500/40 uppercase mb-1 tracking-widest">{item.step}</p>
-              <p className="text-[14px] font-bold text-white mb-1">{item.title}</p>
-              <p className="text-[12px] text-slate-400 font-medium leading-tight">{item.desc}</p>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="grid sm:grid-cols-3 gap-5">
-        {[
-          { title: 'Encrypted Payload', desc: 'Share data stays encrypted at rest on server.', icon: Lock, color: 'text-emerald-400', bg: 'bg-emerald-500/10', border: 'border-emerald-500/20' },
-          { title: 'Optional Password', desc: 'Extra gate before opening shared link.', icon: Users, color: 'text-indigo-400', bg: 'bg-indigo-500/10', border: 'border-indigo-500/20' },
-          { title: 'Kill Switch', desc: 'Revoke instantly from link registry.', icon: Shield, color: 'text-rose-400', bg: 'bg-rose-500/10', border: 'border-rose-500/20' },
-        ].map((feature) => (
-          <div
-            key={feature.title}
-            className="p-6 rounded-2xl bg-[#0d1117]/40 border border-white/5 flex items-start gap-4 hover:border-white/10 hover:-translate-y-0.5 hover:shadow-lg transition-all duration-300"
-
-          >
-            <div className={`p-3 rounded-2xl ${feature.bg} border ${feature.border} flex flex-shrink-0 mt-0.5`}>
-              <feature.icon className={`w-5 h-5 ${feature.color}`} />
-            </div>
-            <div>
-              <h3 className="text-[14px] font-bold text-slate-100 mb-1">{feature.title}</h3>
-              <p className="text-[12px] text-slate-400 font-medium leading-relaxed">{feature.desc}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <AboutSection
-        title="About Secret Sharing"
-        description="Share vault entries via expiring links with view limits and revoke control."
-        bullets={[
-          'Each link has independent expiry and max view count.',
-          'Optional access password can be enforced per link.',
-          'Recipient-key mode wraps the share key with recipient public key before upload.',
-        ]}
+        </>}
       />
 
       <StepUpModal
@@ -1249,7 +986,7 @@ export default function SecretSharing() {
         onRecoveryCodeChange={setStepUpRecoveryCode}
         onToggleRecovery={() => setUseStepUpRecovery((prev) => !prev)}
         onCancel={resetStepUpState}
-        onVerifyCode={() => void handleVerifyStepUpCode()}
+        onVerifyCode={credentials => void handleVerifyStepUpCode(credentials)}
         onVerifyPasskey={() => void handleVerifyStepUpPasskey()}
         formatDateTime={formatDateTime}
       />
@@ -1263,20 +1000,20 @@ export default function SecretSharing() {
             }
           }}
         >
-          <div className="max-w-2xl mx-auto mt-12 rounded-2xl border border-white/10 bg-[#0b1120] shadow-2xl">
-            <div className="flex items-center justify-between p-4 border-b border-white/10">
+          <div className="max-w-2xl mx-auto mt-12 rounded-2xl border border-border bg-card shadow-2xl">
+            <div className="flex items-center justify-between p-4 border-b border-border">
               <div>
-                <h3 className="text-white font-semibold text-base">
+                <h3 className="text-foreground font-semibold text-base">
                   Select {ITEM_TYPE_META[pickerCategory]?.label || 'Item'}
                 </h3>
-                <p className="text-[12px] text-slate-400">
+                <p className="text-[12px] text-muted-foreground">
                   {pickerItems.length} item(s) available in this category
                 </p>
               </div>
               <button
                 onClick={() => setIsPickerOpen(false)}
                 type="button"
-                className="w-9 h-9 rounded-lg border border-white/10 bg-white/[0.02] text-slate-300 hover:bg-white/[0.06]"
+                className="w-9 h-9 rounded-lg border border-border bg-muted text-muted-foreground hover:bg-muted"
               >
                 <X className="w-4 h-4 mx-auto" />
               </button>
@@ -1293,25 +1030,23 @@ export default function SecretSharing() {
                       type="button"
                       className={`w-full flex items-center justify-between p-4 rounded-xl border transition-all ${selectedItem === item.id
                         ? 'bg-cyan-500/[0.08] border-cyan-500/30'
-                        : 'bg-white/[0.01] border-white/10 hover:bg-white/[0.04]'
+                        : 'bg-muted border-border hover:bg-muted'
                         }`}
                     >
                       <div className="flex items-center gap-3 text-left min-w-0">
                         <ShareItemAvatar
                           itemType={item.itemType}
-                          url={item.url}
                           wrapperClassName="w-10 h-10 rounded-full"
                           iconClassName="w-5 h-5"
-                          imageClassName="w-8 h-8 rounded-full object-cover"
                         />
                         <div className="min-w-0">
-                          <p className="text-[14px] text-slate-100 font-semibold truncate">{item.title}</p>
-                          <p className="text-[11px] text-slate-500 truncate">
+                          <p className="text-[14px] text-foreground font-semibold truncate">{item.title}</p>
+                          <p className="text-[11px] text-muted-foreground truncate">
                             {itemMeta.label} | {item.subtitle || 'No username'}
                           </p>
                         </div>
                       </div>
-                      <span className="text-[10px] uppercase tracking-wider text-cyan-300 border border-cyan-500/30 bg-cyan-500/10 rounded-full px-2 py-1">
+                      <span className="text-[10px] uppercase tracking-wider text-cyan-700 border border-cyan-500/30 bg-cyan-500/10 rounded-full px-2 py-1">
                         Select
                       </span>
                     </button>
@@ -1319,13 +1054,13 @@ export default function SecretSharing() {
                 })}
 
                 {!loadingVault && pickerItems.length === 0 && (
-                  <div className="p-6 rounded-xl border border-dashed border-white/10 text-center text-sm text-slate-500">
+                  <div className="p-6 rounded-xl border border-dashed border-border text-center text-sm text-muted-foreground">
                     No items found in this category.
                   </div>
                 )}
 
                 {loadingVault && (
-                  <div className="p-6 rounded-xl border border-white/10 text-center text-sm text-slate-400">
+                  <div className="p-6 rounded-xl border border-border text-center text-sm text-muted-foreground">
                     Loading vault items...
                   </div>
                 )}

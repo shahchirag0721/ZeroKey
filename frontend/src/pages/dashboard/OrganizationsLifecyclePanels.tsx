@@ -1,5 +1,6 @@
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
 import { Suspense, lazy } from 'react';
-import { RefreshCw } from 'lucide-react';
+
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -225,13 +226,13 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
     <>
             {activeTab === 'business-continuity' ? (
               <div className="space-y-4">
-                <div className="rounded-xl border border-white/10 bg-slate-950/35 p-3">
+                <div className="rounded-xl border border-border bg-card p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs uppercase tracking-[0.12em] text-slate-300">Filter Shortcuts (This Page)</p>
+                    <p className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Filter Shortcuts (This Page)</p>
                     <Button
                       type="button"
                       variant="outline"
-                      className="h-8 border-white/10 bg-slate-900/60 px-3 text-xs text-slate-200 hover:bg-slate-900"
+                      className="h-8 border-border bg-card px-3 text-xs text-foreground hover:bg-card"
                       onClick={() => {
                         void handleCopyCurrentViewLink();
                       }}
@@ -245,8 +246,8 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                       onClick={() => navigateToTab('business-continuity', 'active')}
                       className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
                         activeTab === 'business-continuity' && activeFocus === 'active'
-                          ? 'border-orange-400/60 bg-orange-500/15 text-orange-100'
-                          : 'border-white/10 bg-slate-900/50 text-slate-200 hover:border-white/25 hover:bg-slate-900/70'
+                          ? 'border-orange-400/60 bg-orange-500/15 text-orange-700'
+                          : 'border-border bg-card text-foreground hover:border-border hover:bg-card'
                       }`}
                     >
                       Active
@@ -256,8 +257,8 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                       onClick={() => navigateToTab('business-continuity', 'pending')}
                       className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
                         activeTab === 'business-continuity' && activeFocus === 'pending'
-                          ? 'border-orange-400/60 bg-orange-500/15 text-orange-100'
-                          : 'border-white/10 bg-slate-900/50 text-slate-200 hover:border-white/25 hover:bg-slate-900/70'
+                          ? 'border-orange-400/60 bg-orange-500/15 text-orange-700'
+                          : 'border-border bg-card text-foreground hover:border-border hover:bg-card'
                       }`}
                     >
                       Pending
@@ -267,8 +268,8 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                       onClick={() => navigateToTab('business-continuity', 'archived')}
                       className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
                         activeTab === 'business-continuity' && activeFocus === 'archived'
-                          ? 'border-orange-400/60 bg-orange-500/15 text-orange-100'
-                          : 'border-white/10 bg-slate-900/50 text-slate-200 hover:border-white/25 hover:bg-slate-900/70'
+                          ? 'border-orange-400/60 bg-orange-500/15 text-orange-700'
+                          : 'border-border bg-card text-foreground hover:border-border hover:bg-card'
                       }`}
                     >
                       Archived
@@ -278,8 +279,8 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                       onClick={() => navigateToTab('business-continuity')}
                       className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
                         activeTab === 'business-continuity' && !activeFocus
-                          ? 'border-orange-400/60 bg-orange-500/15 text-orange-100'
-                          : 'border-white/10 bg-slate-900/50 text-slate-200 hover:border-white/25 hover:bg-slate-900/70'
+                          ? 'border-orange-400/60 bg-orange-500/15 text-orange-700'
+                          : 'border-border bg-card text-foreground hover:border-border hover:bg-card'
                       }`}
                     >
                       All Packages
@@ -287,28 +288,28 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                   </div>
                 </div>
                 <div className="grid gap-3 md:grid-cols-4">
-                  <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 text-xs text-emerald-100">
+                  <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 text-xs text-emerald-700">
                     <p className="uppercase tracking-[0.12em] opacity-80">Owners</p>
-                    <p className="mt-2 text-sm font-semibold text-white">
+                    <p className="mt-2 text-sm font-semibold text-foreground">
                       {activeOwnersCount}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-violet-500/25 bg-violet-500/10 px-3 py-3 text-xs text-violet-100">
+                  <div className="rounded-lg border border-violet-500/25 bg-violet-500/10 px-3 py-3 text-xs text-violet-700">
                     <p className="uppercase tracking-[0.12em] opacity-80">Recovery Admin Surface</p>
-                    <p className="mt-2 text-sm font-semibold text-white">
+                    <p className="mt-2 text-sm font-semibold text-foreground">
                       {privilegedMembersCount}
                     </p>
                   </div>
-                  <div className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-3 py-3 text-xs text-cyan-100">
+                  <div className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-3 py-3 text-xs text-cyan-700">
                     <p className="uppercase tracking-[0.12em] opacity-80">Active Packages</p>
-                    <p className="mt-2 text-sm font-semibold text-white">
+                    <p className="mt-2 text-sm font-semibold text-foreground">
                       {activeContinuityPackages.length}
                     </p>
-                    <p className="mt-1 text-[11px] text-cyan-100/80">Pending: {pendingContinuityPackages.length}</p>
+                    <p className="mt-1 text-[11px] text-cyan-700">Pending: {pendingContinuityPackages.length}</p>
                   </div>
-                  <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-3 text-xs text-amber-100">
+                  <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-3 text-xs text-amber-700">
                     <p className="uppercase tracking-[0.12em] opacity-80">Continuity Risk</p>
-                    <p className="mt-2 text-sm font-semibold text-white">
+                    <p className="mt-2 text-sm font-semibold text-foreground">
                       {continuityRiskLabel}
                     </p>
                   </div>
@@ -318,14 +319,14 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                   <Button
                     type="button"
                     variant="outline"
-                    className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
+                    className="border-border bg-card text-foreground hover:bg-card"
                     onClick={() => void refreshContinuityPackages(selectedOrganizationId, continuityIncludeArchived)}
                     disabled={isContinuityLoading}
                   >
-                    {isContinuityLoading ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
+                    {isContinuityLoading ? <ZeroKeyMark  className="h-4 w-4 mr-2" /> : null}
                     Refresh Continuity Packages
                   </Button>
-                  <label className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-slate-950/50 px-3 py-2 text-xs text-slate-300">
+                  <label className="inline-flex items-center gap-2 rounded-lg border border-border bg-card px-3 py-2 text-xs text-muted-foreground">
                     Include archived
                     <Switch
                       checked={continuityIncludeArchived}
@@ -333,11 +334,11 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                     />
                   </label>
                   {lastContinuityUpdatedAt ? (
-                    <p className="text-xs text-slate-400">Last updated: {formatDateTime(lastContinuityUpdatedAt)}</p>
+                    <p className="text-xs text-muted-foreground">Last updated: {formatDateTime(lastContinuityUpdatedAt)}</p>
                   ) : null}
                 </div>
                 {activeFocus ? (
-                  <div className="inline-flex items-center gap-2 rounded-lg border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-xs text-orange-100">
+                  <div className="inline-flex items-center gap-2 rounded-lg border border-orange-500/30 bg-orange-500/10 px-3 py-2 text-xs text-orange-700">
                     Filter: {activeFocus} ({focusedContinuityPackages.length})
                     <button type="button" className="underline underline-offset-2" onClick={() => navigateToTab('business-continuity')}>
                       Clear
@@ -346,13 +347,13 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                 ) : null}
 
                 <div className="grid gap-4 xl:grid-cols-2">
-                  <div className="rounded-xl border border-white/10 bg-gradient-to-br from-slate-950/80 to-slate-900/50 p-4 space-y-3 shadow-[0_10px_24px_rgba(2,6,23,0.22)]">
-                    <p className="text-sm font-semibold text-white">Create Continuity Package</p>
+                  <div className="rounded-xl border border-border bg-gradient-to-br from-card to-card p-4 space-y-3 shadow-[0_10px_24px_rgba(2,6,23,0.22)]">
+                    <p className="text-sm font-semibold text-foreground">Create Continuity Package</p>
                     <div className="grid gap-3 md:grid-cols-2">
                       <select
                         value={continuityPolicyTypeDraft}
                         onChange={(event) => setContinuityPolicyTypeDraft(event.target.value)}
-                        className="h-10 rounded-md border border-white/10 bg-slate-950/60 px-3 text-sm text-slate-200"
+                        className="h-10 rounded-md border border-border bg-card px-3 text-sm text-foreground"
                       >
                         {CONTINUITY_POLICY_TYPES.map((option) => (
                           <option key={option} value={option}>{option}</option>
@@ -364,7 +365,7 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                         onClick={() => void handleCreateContinuityPackage()}
                         disabled={isContinuityActionBusy || !selectedOrganizationId || !canManageContinuityPackages}
                       >
-                        {isContinuityActionBusy ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
+                        {isContinuityActionBusy ? <ZeroKeyMark  className="h-4 w-4 mr-2" /> : null}
                         Save Continuity Package
                       </Button>
                     </div>
@@ -372,30 +373,30 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                       value={continuityCiphertextDraft}
                       onChange={(event) => setContinuityCiphertextDraft(event.target.value)}
                       placeholder="Encrypted continuity payload (optional). Leave empty to use fallback encrypted bootstrap envelope."
-                      className="min-h-[120px] border-white/10 bg-slate-950/70 text-sm text-slate-200"
+                      className="min-h-[120px] border-border bg-card text-sm text-foreground"
                     />
-                    <p className="text-xs text-slate-400">
+                    <p className="text-xs text-muted-foreground">
                       Continuity actions are step-up protected. Use owner/admin role for package updates.
                     </p>
                     {!canManageContinuityPackages ? (
-                      <p className="text-xs text-amber-300">Current role is read-only for continuity package changes.</p>
+                      <p className="text-xs text-amber-700">Current role is read-only for continuity package changes.</p>
                     ) : null}
                   </div>
 
-                  <div className="rounded-xl border border-white/10 bg-gradient-to-br from-slate-950/80 to-slate-900/50 p-4 space-y-3 shadow-[0_10px_24px_rgba(2,6,23,0.22)]">
-                    <p className="text-sm font-semibold text-white">Continuity Packages</p>
+                  <div className="rounded-xl border border-border bg-gradient-to-br from-card to-card p-4 space-y-3 shadow-[0_10px_24px_rgba(2,6,23,0.22)]">
+                    <p className="text-sm font-semibold text-foreground">Continuity Packages</p>
                     {continuityAccessBlocked ? (
-                      <p className="text-sm text-amber-300">Manager/Admin/Owner role required for continuity visibility.</p>
+                      <p className="text-sm text-amber-700">Manager/Admin/Owner role required for continuity visibility.</p>
                     ) : focusedContinuityPackages.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-white/15 bg-black/20 p-4">
-                        <p className="text-sm font-semibold text-white">No continuity packages yet.</p>
-                        <p className="mt-1 text-xs text-slate-400">Create the first encrypted continuity package for organization recovery readiness.</p>
+                      <div className="rounded-xl border border-dashed border-border bg-black/20 p-4">
+                        <p className="text-sm font-semibold text-foreground">No continuity packages yet.</p>
+                        <p className="mt-1 text-xs text-muted-foreground">Create the first encrypted continuity package for organization recovery readiness.</p>
                         <div className="mt-3 flex flex-wrap gap-2">
                           <Button type="button" className="bg-cyan-500 text-black hover:bg-cyan-400" onClick={() => void handleCreateContinuityPackage()} disabled={isContinuityActionBusy || !selectedOrganizationId || !canManageContinuityPackages}>
-                            {isContinuityActionBusy ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
+                            {isContinuityActionBusy ? <ZeroKeyMark  className="h-4 w-4 mr-2" /> : null}
                             Create Package
                           </Button>
-                          <Button type="button" variant="outline" className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900" onClick={() => navigateToTab('identity')}>
+                          <Button type="button" variant="outline" className="border-border bg-card text-foreground hover:bg-card" onClick={() => navigateToTab('identity')}>
                             Review Recovery Admins
                           </Button>
                         </div>
@@ -403,14 +404,14 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                     ) : (
                       <div className="space-y-2">
                         {focusedContinuityPackages.map((entry) => (
-                          <div key={entry.id} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+                          <div key={entry.id} className="rounded-lg border border-border bg-black/20 px-3 py-2">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <p className="text-sm font-semibold text-white">{entry.policyType}</p>
-                              <span className="rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[11px] uppercase tracking-[0.12em] text-cyan-200">
+                              <p className="text-sm font-semibold text-foreground">{entry.policyType}</p>
+                              <span className="rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[11px] uppercase tracking-[0.12em] text-cyan-700">
                                 {entry.status}
                               </span>
                             </div>
-                            <p className="mt-1 text-xs text-slate-400 break-all">
+                            <p className="mt-1 text-xs text-muted-foreground break-all">
                               id:{entry.id} | ciphertext:{entry.packageCiphertext.length} chars | updated:{formatDateTime(entry.updatedAt)}
                             </p>
                             <div className="mt-2 flex flex-wrap gap-2">
@@ -422,11 +423,11 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                                     type="button"
                                     size="sm"
                                     variant="outline"
-                                    className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
+                                    className="border-border bg-card text-foreground hover:bg-card"
                                     onClick={() => void handleUpdateContinuityPackageStatus(entry.id, status)}
                                     disabled={continuityStatusBusyKey === busyKey || !selectedOrganizationId || !canManageContinuityPackages}
                                   >
-                                    {continuityStatusBusyKey === busyKey ? <RefreshCw className="h-3.5 w-3.5 mr-1 animate-spin" /> : null}
+                                    {continuityStatusBusyKey === busyKey ? <ZeroKeyMark  className="h-3.5 w-3.5 mr-1" /> : null}
                                     Mark {status}
                                   </Button>
                                 );
@@ -439,12 +440,12 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                   </div>
                 </div>
 
-                <div className="rounded-lg border border-white/10 bg-slate-950/50 p-3 text-sm text-slate-300 space-y-2">
-                  <p className="font-semibold text-white">Continuity Notes</p>
+                <div className="rounded-lg border border-border bg-card p-3 text-sm text-muted-foreground space-y-2">
+                  <p className="font-semibold text-foreground">Continuity Notes</p>
                   <p>Use at least two active owners for lockout safety.</p>
                   <p>After offboarding, rotate affected vault keys and regrant active members.</p>
                   {lastOffboardVaultIds.length > 0 ? (
-                    <p className="text-xs text-amber-200 break-all">
+                    <p className="text-xs text-amber-700 break-all">
                       Last rotation-required vaults: {lastOffboardVaultIds.join(', ')}
                     </p>
                   ) : null}
@@ -453,20 +454,20 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
             ) : null}
 
             {activeTab === 'integrations' ? (
-              <Suspense fallback={<p className="text-xs text-slate-400">Loading integrations workspace...</p>}>
+              <Suspense fallback={<p className="text-xs text-muted-foreground">Loading integrations workspace...</p>}>
                 <OrganizationsLifecycleIntegrationsPanel panelsProps={props} />
               </Suspense>
             ) : null}
 
             {activeTab === 'settings' ? (
               <div className="space-y-4">
-                <div className="rounded-xl border border-white/10 bg-slate-950/35 p-3">
+                <div className="rounded-xl border border-border bg-card p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <p className="text-xs uppercase tracking-[0.12em] text-slate-300">Open Panels</p>
+                    <p className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Open Panels</p>
                     <Button
                       type="button"
                       variant="outline"
-                      className="h-8 border-white/10 bg-slate-900/60 px-3 text-xs text-slate-200 hover:bg-slate-900"
+                      className="h-8 border-border bg-card px-3 text-xs text-foreground hover:bg-card"
                       onClick={() => {
                         void handleCopyCurrentViewLink();
                       }}
@@ -478,81 +479,81 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                     <button
                       type="button"
                       onClick={() => navigateToTab('policies')}
-                      className="rounded-full border border-white/10 bg-slate-900/50 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-slate-900/70"
+                      className="rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold text-foreground transition hover:border-border hover:bg-card"
                     >
                       Policies
                     </button>
                     <button
                       type="button"
                       onClick={() => navigateToTab('identity')}
-                      className="rounded-full border border-white/10 bg-slate-900/50 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-slate-900/70"
+                      className="rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold text-foreground transition hover:border-border hover:bg-card"
                     >
                       Identity
                     </button>
                     <button
                       type="button"
                       onClick={() => navigateToTab('integrations')}
-                      className="rounded-full border border-white/10 bg-slate-900/50 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-slate-900/70"
+                      className="rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold text-foreground transition hover:border-border hover:bg-card"
                     >
                       Integrations
                     </button>
                   </div>
                 </div>
                 {!selectedOrganization ? (
-                  <div className="rounded-2xl border border-dashed border-white/15 bg-slate-950/35 p-5">
-                    <p className="text-sm font-semibold text-white">No organization selected.</p>
-                    <p className="mt-1 text-xs text-slate-400">Select an organization to review settings and baseline governance defaults.</p>
+                  <div className="rounded-2xl border border-dashed border-border bg-card p-5">
+                    <p className="text-sm font-semibold text-foreground">No organization selected.</p>
+                    <p className="mt-1 text-xs text-muted-foreground">Select an organization to review settings and baseline governance defaults.</p>
                     <div className="mt-3 flex flex-wrap gap-2">
-                      <Button type="button" variant="outline" className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900" onClick={() => navigateToTab('overview')}>
+                      <Button type="button" variant="outline" className="border-border bg-card text-foreground hover:bg-card" onClick={() => navigateToTab('overview')}>
                         Go Overview
                       </Button>
                       <Button type="button" className="bg-cyan-500 text-black hover:bg-cyan-400" onClick={() => void handleBootstrapWorkspace()} disabled={isBootstrappingWorkspace || !canManageOrganizationSettings}>
-                        {isBootstrappingWorkspace ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
+                        {isBootstrappingWorkspace ? <ZeroKeyMark  className="h-4 w-4 mr-2" /> : null}
                         Create Starter Organization
                       </Button>
                     </div>
                   </div>
                 ) : null}
                 <div className="grid gap-3 md:grid-cols-2">
-                  <div className="rounded-2xl border border-white/10 bg-gradient-to-br from-slate-950/80 to-slate-900/50 p-4 shadow-[0_12px_30px_rgba(2,6,23,0.24)]">
-                    <p className="text-sm font-semibold text-white">General</p>
-                    <p className="mt-2 text-xs text-slate-400">Organization naming, timezone, branding, and domain defaults.</p>
+                  <div className="rounded-2xl border border-border bg-gradient-to-br from-card to-card p-4 shadow-[0_12px_30px_rgba(2,6,23,0.24)]">
+                    <p className="text-sm font-semibold text-foreground">General</p>
+                    <p className="mt-2 text-xs text-muted-foreground">Organization naming, timezone, branding, and domain defaults.</p>
                     <div className="mt-3 grid gap-2">
-                      <Input value={selectedOrganization?.name || ''} readOnly className="bg-slate-950/70 border-white/10" />
-                      <Input value={selectedOrganization?.slug || ''} readOnly className="bg-slate-950/70 border-white/10" />
+                      <Input value={selectedOrganization?.name || ''} readOnly className="bg-card border-border" />
+                      <Input value={selectedOrganization?.slug || ''} readOnly className="bg-card border-border" />
                     </div>
                   </div>
-                  <div className="rounded-2xl border border-white/10 bg-gradient-to-br from-slate-950/80 to-slate-900/50 p-4 shadow-[0_12px_30px_rgba(2,6,23,0.24)]">
-                    <p className="text-sm font-semibold text-white">Security Defaults</p>
-                    <p className="mt-2 text-xs text-slate-400">Policy defaults are controlled in the Policies tab.</p>
+                  <div className="rounded-2xl border border-border bg-gradient-to-br from-card to-card p-4 shadow-[0_12px_30px_rgba(2,6,23,0.24)]">
+                    <p className="text-sm font-semibold text-foreground">Security Defaults</p>
+                    <p className="mt-2 text-xs text-muted-foreground">Policy defaults are controlled in the Policies tab.</p>
                     <Button type="button" className="mt-3 bg-cyan-500 text-black hover:bg-cyan-400" onClick={() => navigateToTab('policies')}>
                       Open Policies
                     </Button>
                   </div>
-                  <div className="rounded-2xl border border-white/10 bg-gradient-to-br from-slate-950/80 to-slate-900/50 p-4 shadow-[0_12px_30px_rgba(2,6,23,0.24)]">
-                    <p className="text-sm font-semibold text-white">Notifications</p>
-                    <p className="mt-2 text-xs text-slate-400">Organization alerts, approvals, and audit digests.</p>
-                    <p className="mt-3 text-xs text-slate-200">Pending alerts: {pendingApprovalsCount}</p>
+                  <div className="rounded-2xl border border-border bg-gradient-to-br from-card to-card p-4 shadow-[0_12px_30px_rgba(2,6,23,0.24)]">
+                    <p className="text-sm font-semibold text-foreground">Notifications</p>
+                    <p className="mt-2 text-xs text-muted-foreground">Organization alerts, approvals, and audit digests.</p>
+                    <p className="mt-3 text-xs text-foreground">Pending alerts: {pendingApprovalsCount}</p>
                   </div>
-                  <div className="rounded-2xl border border-white/10 bg-gradient-to-br from-slate-950/80 to-slate-900/50 p-4 shadow-[0_12px_30px_rgba(2,6,23,0.24)]">
-                    <p className="text-sm font-semibold text-white">Data Retention / Export</p>
-                    <p className="mt-2 text-xs text-slate-400">Retention and export controls aligned with policy engine and audit pipeline.</p>
-                    <p className="mt-3 text-xs text-slate-200">Export step-up required: {policyDraft.requireStepUpForExport ? 'Yes' : 'No'}</p>
+                  <div className="rounded-2xl border border-border bg-gradient-to-br from-card to-card p-4 shadow-[0_12px_30px_rgba(2,6,23,0.24)]">
+                    <p className="text-sm font-semibold text-foreground">Data Retention / Export</p>
+                    <p className="mt-2 text-xs text-muted-foreground">Retention and export controls aligned with policy engine and audit pipeline.</p>
+                    <p className="mt-3 text-xs text-foreground">Export step-up required: {policyDraft.requireStepUpForExport ? 'Yes' : 'No'}</p>
                   </div>
                 </div>
                 {selectedOrganization ? (
                   <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 shadow-[0_10px_24px_rgba(120,53,15,0.18)]">
-                    <p className="text-sm font-semibold text-amber-100">Leave Organization (Self-Exit)</p>
-                    <p className="mt-2 text-xs text-amber-100/85">
-                      This removes only your membership from <span className="font-semibold text-white">{selectedOrganization.name}</span>. Organization and other members remain unchanged.
+                    <p className="text-sm font-semibold text-amber-700">Leave Organization (Self-Exit)</p>
+                    <p className="mt-2 text-xs text-amber-700">
+                      This removes only your membership from <span className="font-semibold text-foreground">{selectedOrganization.name}</span>. Organization and other members remain unchanged.
                     </p>
                     {ownerLeaveBlocked ? (
-                      <p className="mt-2 text-xs text-rose-200">
+                      <p className="mt-2 text-xs text-rose-700">
                         You are the last active owner. Add another active owner before leaving.
                       </p>
                     ) : (
-                      <p className="mt-2 text-xs text-amber-100/85">
-                        Confirm by typing <span className="font-semibold text-white">LEAVE</span>.
+                      <p className="mt-2 text-xs text-amber-700">
+                        Confirm by typing <span className="font-semibold text-foreground">LEAVE</span>.
                       </p>
                     )}
                     <div className="mt-3 flex flex-wrap gap-2">
@@ -560,7 +561,7 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                         value={leaveOrgConfirmText}
                         onChange={(event) => setLeaveOrgConfirmText(event.target.value)}
                         placeholder='Type "LEAVE" to confirm self-exit'
-                        className="max-w-sm bg-slate-950/70 border-amber-300/30 text-amber-50"
+                        className="max-w-sm bg-card border-amber-300/30 text-amber-50"
                       />
                       <Button
                         type="button"
@@ -569,7 +570,7 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                         onClick={() => void handleLeaveOrganization()}
                         disabled={isLeavingOrganization || !canLeaveCurrentOrganization || ownerLeaveBlocked || leaveOrgConfirmText.trim().toUpperCase() !== 'LEAVE'}
                       >
-                        {isLeavingOrganization ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
+                        {isLeavingOrganization ? <ZeroKeyMark  className="h-4 w-4 mr-2" /> : null}
                         Leave Selected Organization
                       </Button>
                     </div>
@@ -577,38 +578,38 @@ export default function OrganizationsLifecyclePanels(props: OrganizationsLifecyc
                 ) : null}
                 {selectedOrganization && canManageOrganizationSettings ? (
                   <div className="rounded-2xl border border-rose-500/35 bg-rose-500/10 p-4 shadow-[0_12px_30px_rgba(127,29,29,0.18)]">
-                    <p className="text-sm font-semibold text-rose-100">Danger Zone</p>
-                    <p className="mt-2 text-xs text-rose-100/85">
-                      Delete only selected organization: <span className="font-semibold text-white">{selectedOrganization.name}</span>
+                    <p className="text-sm font-semibold text-rose-700">Danger Zone</p>
+                    <p className="mt-2 text-xs text-rose-700">
+                      Delete only selected organization: <span className="font-semibold text-foreground">{selectedOrganization.name}</span>
                     </p>
-                    <p className="mt-2 text-xs text-rose-100/85">
+                    <p className="mt-2 text-xs text-rose-700">
                       This will not delete your account or other organizations.
                     </p>
-                    <p className="mt-2 text-xs text-rose-100/85">
-                      Confirm by typing exact name: <span className="font-semibold text-white">{selectedOrganization.name}</span>
+                    <p className="mt-2 text-xs text-rose-700">
+                      Confirm by typing exact name: <span className="font-semibold text-foreground">{selectedOrganization.name}</span>
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <Input
                         value={deleteOrgConfirmText}
                         onChange={(event) => setDeleteOrgConfirmText(event.target.value)}
                         placeholder={`Type "${selectedOrganization.name}" to confirm`}
-                        className="max-w-sm bg-slate-950/70 border-rose-300/30 text-rose-50"
+                        className="max-w-sm bg-card border-rose-300/30 text-rose-50"
                       />
                       <Button
                         type="button"
                         variant="outline"
-                        className="border-rose-300/45 bg-rose-500/20 text-rose-100 hover:bg-rose-500/30"
+                        className="border-rose-300/45 bg-rose-500/20 text-rose-700 hover:bg-rose-500/30"
                         onClick={() => void handleDeleteOrganization()}
                         disabled={isDeletingOrg || !selectedOrganizationId}
                       >
-                        {isDeletingOrg ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
+                        {isDeletingOrg ? <ZeroKeyMark  className="h-4 w-4 mr-2" /> : null}
                         Delete Selected Organization
                       </Button>
                     </div>
                   </div>
                 ) : null}
                 {!canManageOrganizationSettings ? (
-                  <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-4 text-xs text-amber-100">
+                  <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-4 text-xs text-amber-700">
                     Current role is read-only for organization settings and danger-zone actions.
                   </div>
                 ) : null}

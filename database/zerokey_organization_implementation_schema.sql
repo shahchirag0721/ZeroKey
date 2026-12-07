@@ -1,3 +1,5 @@
+-- Historical design draft. Do not apply to a ZeroKey runtime database.
+-- The runtime schema is backend/prisma/schema.prisma.
 PRAGMA foreign_keys = ON;
 
 -- ZeroKey Organization implementation schema (SQLite, draft v1)

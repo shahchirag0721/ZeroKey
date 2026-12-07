@@ -1,0 +1,12 @@
+[package]
+name = "zerokey-sdk-platform"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.94.1"
+publish = false
+
+[lib]
+crate-type = ["rlib", "cdylib"]
+
+[dependencies]
+zerokey-crypto-core = { path = "../core" }

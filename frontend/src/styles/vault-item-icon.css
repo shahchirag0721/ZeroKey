@@ -1,0 +1,31 @@
+.zk-vault-item-icon { display: inline-grid; place-items: center; width: 40px; height: 40px; flex-shrink: 0; overflow: hidden; border: 1px solid #d7e3f5; border-radius: 12px; background: #eaf1fd; color: #1d4ed8; }
+.zk-vault-item-icon[data-kind='note'] { background: #fff4d9; border-color: #eeddb2; color: #b45309; }
+.zk-vault-item-icon[data-kind='card'] { background: #fbeaf0; border-color: #efd0dc; color: #be185d; }
+.zk-vault-item-icon[data-kind='identity'] { background: #f0eafa; border-color: #ddd0ef; color: #6d28d9; }
+.zk-vault-item-icon[data-kind='sshkey'] { background: #e5f4ed; border-color: #c7e5d8; color: #047857; }
+.zk-vault-item-icon > img { width: 28px; height: 28px; object-fit: contain; border-radius: 6px; }
+.zk-vault-item-icon > svg { width: 20px; height: 20px; flex-shrink: 0; }
+
+.zk-vault-site-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 auto;
+  overflow: hidden;
+  border: 1px solid #d7e3f5;
+  border-radius: 12px;
+}
+
+.zk-vault-site-icon[data-site-mark] {
+  background: #fff;
+  border-color: #dce4ee;
+}
+
+.zk-vault-site-icon img {
+  grid-area: 1 / 1;
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+}
+.zk-vault-site-icon .zk-vault-site-placeholder { grid-area: 1 / 1; width: 100%; height: 100%; border: 0; border-radius: inherit; }

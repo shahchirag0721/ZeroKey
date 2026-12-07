@@ -133,9 +133,11 @@ function applyClientFilters(events: ActivityEvent[], options: FetchOptions) {
   return filtered.slice(0, limit);
 }
 
-export async function fetchActivityEvents(options: FetchOptions = {}): Promise<ActivityEvent[]> {
+export type ActivityEventsResult = { events: ActivityEvent[]; source: 'server' | 'legacy' | 'unavailable' };
+
+export async function fetchActivityEventsResult(options: FetchOptions = {}): Promise<ActivityEventsResult> {
   const authConfig = getAuthConfig();
-  if (!authConfig) return [];
+  if (!authConfig) return { events: [], source: 'unavailable' };
 
   const params = new URLSearchParams();
   if (typeof options.limit === 'number' && options.limit > 0) {
@@ -159,18 +161,24 @@ export async function fetchActivityEvents(options: FetchOptions = {}): Promise<A
 
   try {
     const res = await axios.get(endpoint, authConfig);
-    const events = Array.isArray(res.data?.events) ? res.data.events : [];
-    return events;
+    if (!Array.isArray(res.data?.events)) throw new Error('Activity response unavailable');
+    const events = res.data.events;
+    return { events, source: 'server' };
   } catch {
     // Activity route can be unavailable on old databases; fall back to vault-derived events.
   }
 
   try {
     const legacyEvents = await fetchLegacyVaultActivityEvents(authConfig);
-    return applyClientFilters(legacyEvents, options);
+    return { events: applyClientFilters(legacyEvents, options), source: 'legacy' };
   } catch {
-    return [];
+    return { events: [], source: 'unavailable' };
   }
+}
+
+// Preserve the array contract for existing consumers; History also needs source availability.
+export async function fetchActivityEvents(options: FetchOptions = {}): Promise<ActivityEvent[]> {
+  return (await fetchActivityEventsResult(options)).events;
 }
 
 export async function fetchActivitySummary(): Promise<ActivitySummary | null> {

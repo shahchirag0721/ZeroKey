@@ -7,6 +7,8 @@ process.env.EMAIL_LOOKUP_PEPPER = process.env.EMAIL_LOOKUP_PEPPER || 'emaillooku
 process.env.EMAIL_ENCRYPTION_KEY = process.env.EMAIL_ENCRYPTION_KEY || 'emailencryptiontestkey-0123456789abcdef';
 process.env.DATA_AT_REST_KEY = process.env.DATA_AT_REST_KEY || 'atresttestkey-0123456789abcdef';
 
+const { installProviderFixture, providerEndpoints, seedProviderRetry } = require('./organization-provider-fixture');
+const transport = installProviderFixture();
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
 const { encryptEmail, hashEmailLookup } = require('../lib/security');
@@ -149,7 +151,7 @@ async function run() {
 
     const app = createApp();
     const server = await new Promise((resolve) => {
-        const instance = app.listen(0, () => resolve(instance));
+        const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
     });
     const address = server.address();
     const actualPort = typeof address === 'object' && address ? address.port : 0;
@@ -174,10 +176,10 @@ async function run() {
                         customWebhook: {
                             enabled: true,
                             status: 'connected',
-                            endpoint: 'https://example.com/webhook',
+                            endpoint: providerEndpoints.webhook,
                         },
                     },
-                    webhookUrl: 'https://example.com/webhook',
+                    webhookUrl: providerEndpoints.webhook,
                     retryEnabled: true,
                     retryMaxAttempts: 3,
                     retryBaseDelaySeconds: 5,
@@ -187,25 +189,25 @@ async function run() {
         });
         assert.equal(saveSettings.status, 200, 'owner should save integration settings');
 
+        transport.setStatus(503);
         const failedTest = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/test`, {
             method: 'POST',
             headers: owner.headers,
             body: {
                 provider: 'customWebhook',
-                endpoint: 'https://example.com/webhook',
-                status: 'failed',
             },
         });
         assert.equal(failedTest.status, 200, 'failed test delivery should be accepted');
-        assert.equal(Number(failedTest.body?.settings?.deliveryQueue?.length || 0), 1, 'failed test should enqueue one retry');
+        assert.equal(failedTest.body?.delivery?.httpStatus, 503);
+        assert.equal(failedTest.body?.settings?.deliveryQueue?.length, 0, 'provider probe must leave the queue unchanged');
+        await seedProviderRetry(prisma, { organizationId: organization.id });
 
         const firstFailedProcess = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/process-queue`, {
             method: 'POST',
             headers: owner.headers,
             body: {
-                mode: 'simulate',
+                mode: 'live',
                 includeFuture: true,
-                forceStatus: 'failed',
             },
         });
         assert.equal(firstFailedProcess.status, 200, 'first failed queue process should succeed');
@@ -216,9 +218,8 @@ async function run() {
             method: 'POST',
             headers: owner.headers,
             body: {
-                mode: 'simulate',
+                mode: 'live',
                 includeFuture: true,
-                forceStatus: 'failed',
             },
         });
         assert.equal(secondFailedProcess.status, 200, 'second failed queue process should succeed');
@@ -246,20 +247,20 @@ async function run() {
             method: 'POST',
             headers: owner.headers,
             body: {
-                endpoint: 'https://example.com/webhook',
+                endpoint: providerEndpoints.webhook,
             },
         });
         assert.equal(replayDeadLetter.status, 200, 'owner should replay dead-letter entry');
         assert.equal(Number(replayDeadLetter.body?.settings?.deliveryQueue?.length || 0), 1, 'replay should enqueue one retry entry');
         assert.equal(Number(replayDeadLetter.body?.settings?.deadLetterLog?.length || 0), 0, 'replay should remove dead-letter row');
 
+        transport.setStatus(202);
         const replayedQueueProcess = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/process-queue`, {
             method: 'POST',
             headers: owner.headers,
             body: {
-                mode: 'simulate',
+                mode: 'live',
                 includeFuture: true,
-                forceStatus: 'replayed',
             },
         });
         assert.equal(replayedQueueProcess.status, 200, 'replayed dead-letter queue entry should process');
@@ -273,6 +274,7 @@ async function run() {
         });
         assert.equal(deadLetterAfterReplay.status, 200, 'owner should view dead-letter list');
         assert.equal(Number(deadLetterAfterReplay.body?.total || 0), 0, 'dead-letter list should be empty after replay');
+        assert.equal(transport.requests.length, 4, 'provider mock should receive a probe and three retry deliveries');
 
         console.log('PASS: organization integration dead-letter replay checks');
     } finally {
@@ -303,7 +305,7 @@ async function run() {
     }
 }
 
-run().catch((error) => {
+run().finally(() => transport.restore()).catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

@@ -14,7 +14,7 @@ export type KdfProfileStatus = {
   keyVersion: number;
   argonCalibrationVersion: number;
   needsUpgrade: boolean;
-  reason: 'argon_profile_version' | 'argon_wrap_profile' | null;
+  reason: 'argon_profile_version' | 'argon_wrap_profile' | 'legacy_wrap_format' | null;
   profileCreatedAt: string | null;
   profileUpdatedAt: string | null;
 };
@@ -61,7 +61,7 @@ function normalizeStatus(raw: unknown): KdfProfileStatus | null {
     keyVersion: toPositiveInt(record.keyVersion, 1),
     argonCalibrationVersion: toPositiveInt(record.argonCalibrationVersion, 1),
     needsUpgrade: Boolean(record.needsUpgrade),
-    reason: record.reason === 'argon_profile_version' || record.reason === 'argon_wrap_profile'
+    reason: record.reason === 'argon_profile_version' || record.reason === 'argon_wrap_profile' || record.reason === 'legacy_wrap_format'
       ? record.reason
       : null,
     profileCreatedAt: typeof record.profileCreatedAt === 'string' ? record.profileCreatedAt : null,

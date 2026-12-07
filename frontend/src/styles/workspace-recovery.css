@@ -1,0 +1,39 @@
+.zk-recovery-surface { display: grid; place-items: center; min-height: clamp(420px, 68svh, 760px); padding: 32px 0; color: #263b52; }
+.zk-recovery-panel { width: min(100%, 860px); display: grid; grid-template-columns: minmax(230px,.82fr) minmax(0,1.18fr); overflow: hidden; border: 1px solid #d3e0ec; border-radius: 22px; background: #fff; box-shadow: 0 14px 48px -28px #25456730; }
+.zk-recovery-scene { display: flex; align-items: center; flex-direction: column; justify-content: space-between; gap: 12px; padding: 32px 22px 28px; background: #eff6f2; border-right: 1px solid #dae7e0; }
+.zk-recovery-brand { align-self: flex-start; color: #5b766d; font-size: 10px; font-weight: 650; letter-spacing: 1.6px; }
+.zk-recovery-art { display: block; width: min(100%,280px); height: auto; margin: 10px 0; }
+.zk-recovery-scene-caption { color: #567065; text-align: center; font-size: 11px; line-height: 1.6; }
+.zk-recovery-copy { display: flex; flex-direction: column; justify-content: center; min-width: 0; padding: 44px 34px 32px; }
+.zk-recovery-copy .zk-recovery-badge { display: inline-flex; align-items: center; align-self: flex-start; gap: 7px; margin: 0 0 18px; padding: 6px 9px; border: 1px solid #ebdcb9; border-radius: 6px; background: #fbf4e6; color: #815f25; font-size: 9px; font-weight: 650; letter-spacing: 1px; }
+.zk-recovery-badge > span { width: 5px; height: 5px; flex-shrink: 0; border-radius: 50%; background: #b38737; }
+.zk-recovery-copy .zk-recovery-badge[data-busy=true] { color: #2e609a; border-color: #d1e1f6; background: #edf4ff; }
+.zk-recovery-badge[data-busy=true] > span { background: #2e609a; }
+.zk-recovery-copy h2 { margin: 0; max-width: 380px; color: #23374e; font-size: clamp(24px,2.5vw,31px); font-weight: 650; letter-spacing: -.8px; line-height: 1.25; overflow-wrap: anywhere; }
+.zk-recovery-description { margin: 16px 0 0; color: #576a7d; font-size: 14px; font-weight: 450; line-height: 1.8; }
+.zk-recovery-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 18px; margin-top: 26px; }
+.zk-recovery-actions .zk-recovery-primary { min-width: 142px; min-height: 44px; height: auto; padding: 11px 17px; gap: 9px; border-radius: 9px; background: #1b5bda; color: #fff; border: 1px solid #1b5bda; font-size: 13px; font-weight: 600; }
+.zk-recovery-actions .zk-recovery-primary:hover { background: #144dbd; }
+.zk-recovery-panel .zk-recovery-actions [data-slot=button].zk-recovery-primary:disabled { background: #e8f0fc; border-color: #c9daf3; color: #3d5c83; opacity: 1; }
+.zk-recovery-help { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; color: #526a85; font-size: 11px; line-height: 1.5; text-decoration: none; }
+.zk-recovery-help:hover { color: #1b5bda; text-decoration: underline; text-underline-offset: 4px; }
+.zk-recovery-status { display: flex; align-items: center; gap: 9px; min-height: 52px; margin-top: 28px; padding-top: 16px; border-top: 1px solid #e2e9f1; color: #607185; font-size: 11px; line-height: 1.6; }
+.zk-recovery-status > svg { flex-shrink: 0; }
+.zk-recovery-status-dot { height: 6px; width: 6px; flex-shrink: 0; border-radius: 50%; background: #8b9cad; }
+.zk-recovery-panel :is(button,a):focus-visible { outline: 2px solid #2565c5; outline-offset: 4px; }
+.zk-recovery-spin { animation: zk-recovery-turn 1.1s linear infinite; }
+@keyframes zk-recovery-turn { to { transform: rotate(360deg); } }
+@media(max-width:650px) {
+  .zk-recovery-surface { padding: 22px 0; min-height: 0; }
+  .zk-recovery-panel { max-width: 460px; grid-template-columns: minmax(0,1fr); border-radius: 18px; }
+  .zk-recovery-scene { padding: 18px 22px 10px; gap: 0; border-right: 0; border-bottom: 1px solid #dae7e0; }
+  .zk-recovery-art { width: 164px; margin: -3px auto -2px; }
+  .zk-recovery-scene-caption { display: none; }
+  .zk-recovery-copy { padding: 26px 22px 20px; }
+  .zk-recovery-copy h2 { font-size: 27px; }
+  .zk-recovery-description { font-size: 13px; }
+  .zk-recovery-actions { flex-direction: column; align-items: stretch; gap: 8px; margin-top: 22px; }
+  .zk-recovery-help { justify-content: center; min-height: 44px; }
+  .zk-recovery-status { margin-top: 16px; }
+}
+@media(prefers-reduced-motion:reduce) { .zk-recovery-panel *, .zk-recovery-panel *::before { animation: none; transition: none; } }

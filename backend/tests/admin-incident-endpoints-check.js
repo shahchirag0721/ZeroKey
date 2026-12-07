@@ -347,12 +347,10 @@ async function run() {
         assert.equal(ownerClosed.status, 200, 'owner should close incident');
         assert.equal(String(ownerClosed.body?.incident?.status || ''), 'closed');
 
-        const storedIncidentRows = await prisma.$queryRawUnsafe(
-            'SELECT "id", "organizationId", "correlationId", "status", "severity", "responderMemberIdsJson" FROM "AdminIncidentCase" WHERE "organizationId" = ? AND "id" = ? LIMIT 1',
-            fixture.organizationId,
-            incidentId
-        );
-        const storedIncident = Array.isArray(storedIncidentRows) ? storedIncidentRows[0] : null;
+        const storedIncident = await prisma.adminIncidentCase.findFirst({
+            where: { organizationId: fixture.organizationId, id: incidentId },
+            select: { id: true, organizationId: true, correlationId: true, status: true, severity: true, responderMemberIdsJson: true },
+        });
         assert.ok(storedIncident, 'incident should be stored in normalized AdminIncidentCase table');
         assert.equal(String(storedIncident.status || ''), 'closed');
         assert.equal(String(storedIncident.severity || ''), 'critical');

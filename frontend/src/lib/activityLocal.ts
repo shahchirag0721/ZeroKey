@@ -3,6 +3,7 @@ import { apiUrl } from '@/lib/apiBase';
 import { getAuthToken, getCsrfTokenFromCookie } from '@/lib/authToken';
 import { getOrCreateDeviceId } from '@/lib/deviceId';
 import { sanitizeActivityMetadata } from '@/lib/activitySanitizer';
+import { secureRandomId } from '@/lib/cryptoRandom';
 
 const LOCAL_ACTIVITY_KEY = 'zerokey_local_activity_events';
 const MAX_LOCAL_ACTIVITY_EVENTS = 500;
@@ -93,7 +94,7 @@ function persistFallbackEvent(event: ActivityEvent) {
 function buildFallbackEvent(input: LocalActivityInput): ActivityEvent {
   const safeMetadata = sanitizeActivityMetadata(input.metadata || null);
   return {
-    id: `local-activity-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+    id: secureRandomId('local-activity'),
     category: input.category,
     action: input.action,
     status: input.status || 'info',

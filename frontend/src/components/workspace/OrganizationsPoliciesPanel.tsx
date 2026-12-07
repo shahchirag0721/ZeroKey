@@ -1,5 +1,6 @@
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
 import type { Dispatch, SetStateAction } from 'react';
-import { RefreshCw } from 'lucide-react';
+
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
@@ -37,7 +38,7 @@ export function OrganizationsPoliciesPanel({
   return (
     <div className="space-y-3">
       {activeFocus ? (
-        <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
+        <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700">
           Filter: {activeFocus}
           <button type="button" className="underline underline-offset-2" onClick={() => onNavigateToTab('policies')}>
             Clear
@@ -47,15 +48,15 @@ export function OrganizationsPoliciesPanel({
       <Button
         type="button"
         variant="outline"
-        className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
+        className="border-border bg-card text-foreground hover:bg-card"
         onClick={() => onRefreshPolicies(selectedOrganizationId)}
         disabled={isPoliciesLoading}
       >
-        {isPoliciesLoading ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
+        {isPoliciesLoading ? <ZeroKeyMark  className="h-4 w-4 mr-2" /> : null}
         Refresh Policy
       </Button>
       <div className="grid gap-3 md:grid-cols-2">
-        <label className="inline-flex items-center justify-between rounded-lg border border-white/10 bg-slate-950/50 px-3 py-2 text-sm text-slate-200">
+        <label className="inline-flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground">
           Require MFA
           <Switch
             checked={policyDraft.requireMfa}
@@ -63,7 +64,7 @@ export function OrganizationsPoliciesPanel({
             disabled={!canManagePolicies}
           />
         </label>
-        <label className="inline-flex items-center justify-between rounded-lg border border-white/10 bg-slate-950/50 px-3 py-2 text-sm text-slate-200">
+        <label className="inline-flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground">
           Admin passkey
           <Switch
             checked={policyDraft.requireAdminPasskey}
@@ -71,7 +72,7 @@ export function OrganizationsPoliciesPanel({
             disabled={!canManagePolicies}
           />
         </label>
-        <label className="inline-flex items-center justify-between rounded-lg border border-white/10 bg-slate-950/50 px-3 py-2 text-sm text-slate-200">
+        <label className="inline-flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground">
           Step-up for export
           <Switch
             checked={policyDraft.requireStepUpForExport}
@@ -79,7 +80,7 @@ export function OrganizationsPoliciesPanel({
             disabled={!canManagePolicies}
           />
         </label>
-        <label className="inline-flex items-center justify-between rounded-lg border border-white/10 bg-slate-950/50 px-3 py-2 text-sm text-slate-200">
+        <label className="inline-flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground">
           Restrict external sharing
           <Switch
             checked={policyDraft.restrictExternalSharing}
@@ -87,7 +88,7 @@ export function OrganizationsPoliciesPanel({
             disabled={!canManagePolicies}
           />
         </label>
-        <label className="inline-flex items-center justify-between rounded-lg border border-white/10 bg-slate-950/50 px-3 py-2 text-sm text-slate-200">
+        <label className="inline-flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground">
           Restrict quick unlock
           <Switch
             checked={policyDraft.restrictQuickUnlock}
@@ -95,7 +96,7 @@ export function OrganizationsPoliciesPanel({
             disabled={!canManagePolicies}
           />
         </label>
-        <label className="inline-flex items-center justify-between rounded-lg border border-white/10 bg-slate-950/50 px-3 py-2 text-sm text-slate-200">
+        <label className="inline-flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-sm text-foreground">
           Require device approval
           <Switch
             checked={policyDraft.requireDeviceApproval}
@@ -110,7 +111,7 @@ export function OrganizationsPoliciesPanel({
         max={43200}
         value={String(policyDraft.sessionTimeoutMinutes)}
         onChange={(event) => setPolicyDraft((prev) => ({ ...prev, sessionTimeoutMinutes: Number.parseInt(event.target.value || '30', 10) || 30 }))}
-        className="max-w-xs bg-slate-950/50 border-white/10"
+        className="max-w-xs bg-card border-border"
         disabled={!canManagePolicies}
       />
       <Button
@@ -119,11 +120,11 @@ export function OrganizationsPoliciesPanel({
         onClick={onSavePolicies}
         disabled={isSavingPolicies || !selectedOrganizationId || !canManagePolicies}
       >
-        {isSavingPolicies ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
+        {isSavingPolicies ? <ZeroKeyMark  className="h-4 w-4 mr-2" /> : null}
         Save Policies
       </Button>
-      {!canManagePolicies ? <p className="text-xs text-amber-300">Current role is read-only for policy changes.</p> : null}
-      {lastPolicyUpdatedAt ? <p className="text-xs text-slate-400">Last updated: {formatDateTime(lastPolicyUpdatedAt)}</p> : null}
+      {!canManagePolicies ? <p className="text-xs text-amber-700">Current role is read-only for policy changes.</p> : null}
+      {lastPolicyUpdatedAt ? <p className="text-xs text-muted-foreground">Last updated: {formatDateTime(lastPolicyUpdatedAt)}</p> : null}
     </div>
   );
 }

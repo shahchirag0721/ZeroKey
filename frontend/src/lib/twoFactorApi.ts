@@ -2,6 +2,7 @@ import axios from 'axios';
 import { apiUrl } from '@/lib/apiBase';
 import { getAuthToken } from '@/lib/authToken';
 import { getDeviceKeyRegistrationPayload } from '@/lib/deviceAssertion';
+import { requestStepUpChallenge, verifyStepUpChallenge } from '@/lib/stepUpApi';
 
 export type TwoFactorStatus = {
   enabled: boolean;
@@ -39,21 +40,7 @@ const DEFAULT_TWO_FACTOR_STATUS: TwoFactorStatus = {
   recoveryCodesRemaining: 0,
 };
 
-const LOGIN_VERIFY_RETRY_DELAYS_MS: number[] = [250];
 const LOGIN_VERIFY_TIMEOUT_MS = 30000;
-
-function isTransientAuthNetworkError(error: unknown) {
-  const payload = error as { code?: string; response?: unknown; message?: string };
-  if (payload?.response) return false;
-  const code = String(payload?.code || '').toUpperCase();
-  if (code === 'ERR_NETWORK' || code === 'ECONNABORTED') return true;
-  const message = String(payload?.message || '').toLowerCase();
-  return message.includes('network') || message.includes('timeout');
-}
-
-function sleep(ms: number) {
-  return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
 
 function getAuthConfig() {
   const token = getAuthToken();
@@ -125,28 +112,45 @@ export async function enableTwoFactor(code: string): Promise<TwoFactorEnableResp
   };
 }
 
-export async function disableTwoFactor(payload: TwoFactorVerifyPayload): Promise<TwoFactorStatus> {
-  const config = getAuthConfig();
-  if (!config) {
-    throw new Error('Session expired. Please login again.');
+async function completeTwoFactorChange(
+  action: 'two_factor_disable' | 'two_factor_regenerate_codes',
+  payload: TwoFactorVerifyPayload,
+) {
+  const challenge = await requestStepUpChallenge(action);
+  if (challenge.action !== action) throw new Error('Unexpected 2FA settings challenge.');
+
+  const result = await verifyStepUpChallenge({
+    challengeId: challenge.challengeId,
+    ...(payload.recoveryCode ? { recoveryCode: payload.recoveryCode } : { code: payload.code }),
+  });
+  if (result?.verified !== true || result.action !== action || result.enabled !== (action !== 'two_factor_disable')) {
+    throw new Error('Unable to confirm the 2FA change. Refresh your 2FA status before trying again.');
   }
-  const res = await axios.post(apiUrl('/api/auth/2fa/disable'), payload, config);
-  return normalizeStatus(res.data);
+  return result;
+}
+
+export async function disableTwoFactor(payload: TwoFactorVerifyPayload): Promise<TwoFactorStatus> {
+  try {
+    return normalizeStatus(await completeTwoFactorChange('two_factor_disable', payload));
+  } catch (error) {
+    if (axios.isAxiosError(error) && (!error.response || error.response.status === 409 || error.response.status >= 500)) {
+      // Verify the committed state instead of resubmitting a potentially consumed code.
+      const status = await fetchTwoFactorStatus().catch(() => null);
+      if (status && getAuthConfig() && !status.enabled) return status;
+    }
+    throw error;
+  }
 }
 
 export async function regenerateTwoFactorRecoveryCodes(
   payload: TwoFactorVerifyPayload
 ): Promise<TwoFactorEnableResponse> {
-  const config = getAuthConfig();
-  if (!config) {
-    throw new Error('Session expired. Please login again.');
-  }
-  const res = await axios.post(apiUrl('/api/auth/2fa/recovery/regenerate'), payload, config);
-  const status = normalizeStatus(res.data);
+  const result = await completeTwoFactorChange('two_factor_regenerate_codes', payload);
+  const status = normalizeStatus(result);
   return {
     ...status,
-    recoveryCodes: Array.isArray(res.data?.recoveryCodes)
-      ? res.data.recoveryCodes.map((entry: unknown) => String(entry || ''))
+    recoveryCodes: Array.isArray(result.recoveryCodes)
+      ? result.recoveryCodes.map((entry: unknown) => String(entry || ''))
       : [],
   };
 }
@@ -162,47 +166,14 @@ export async function verifyLoginTwoFactor(params: {
     headers['x-device-id'] = params.deviceId;
   }
   const deviceKeyRegistration = await getDeviceKeyRegistrationPayload();
-  const baseUrl = apiUrl('/api/auth/login/2fa-verify');
-  const candidateUrls = (() => {
-    const urls = new Set<string>();
-    const safeBase = String(baseUrl || '').trim();
-    if (safeBase) urls.add(safeBase);
-    if (import.meta.env.DEV && safeBase.startsWith('/')) {
-      urls.add(`http://localhost:5000${safeBase}`);
-      urls.add(`http://127.0.0.1:5000${safeBase}`);
-    }
-    return Array.from(urls);
-  })();
-  let attempt = 0;
-  let lastNetworkError: unknown = null;
-  while (true) {
-    for (const candidateUrl of candidateUrls) {
-      try {
-        const res = await axios.post(
-          candidateUrl,
-          {
-            challengeId: params.challengeId,
-            code: params.code,
-            recoveryCode: params.recoveryCode,
-            ...(deviceKeyRegistration || {}),
-          },
-          { headers, timeout: LOGIN_VERIFY_TIMEOUT_MS }
-        );
-        return res.data;
-      } catch (error: unknown) {
-        if (!isTransientAuthNetworkError(error)) {
-          throw error;
-        }
-        lastNetworkError = error;
-      }
-    }
-    const retryDelay = LOGIN_VERIFY_RETRY_DELAYS_MS[attempt];
-    if (retryDelay === undefined) {
-      throw (lastNetworkError || new Error('Unable to connect to backend.'));
-    }
-    attempt += 1;
-    await sleep(retryDelay);
-  }
+  // The challenge and factor are consumed on success, so a lost response must not trigger an automatic re-submit.
+  const response = await axios.post(apiUrl('/api/auth/login/2fa-verify'), {
+    challengeId: params.challengeId,
+    code: params.code,
+    recoveryCode: params.recoveryCode,
+    ...(deviceKeyRegistration || {}),
+  }, { headers, timeout: LOGIN_VERIFY_TIMEOUT_MS });
+  return response.data;
 }
 
 

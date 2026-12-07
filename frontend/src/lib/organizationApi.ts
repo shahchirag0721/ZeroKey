@@ -851,6 +851,8 @@ export type OrganizationScimSyncResult = {
   scimProviderPreset?: OrganizationScimProviderPreset;
   syncedMembers: number;
   syncedGroups: number;
+  discoveredMembers?: number;
+  discoveredGroups?: number;
   failedMembers: number;
   warningCount?: number;
   warnings?: string[];
@@ -1548,6 +1550,11 @@ function fromItemCiphertextPayload(ciphertext: string): OrganizationItemPayload 
   if (!decoded) return { ...EMPTY_ORGANIZATION_ITEM_PAYLOAD };
   try {
     const payload = JSON.parse(decoded) as Record<string, unknown>;
+    // Versioned envelopes require their explicit reader, including unknown future formats.
+    if (payload && typeof payload === 'object' && ('v' in payload || payload.scope === 'organization-item'
+      || (typeof payload.kind === 'string' && payload.kind.includes('item-envelope')))) {
+      return { ...EMPTY_ORGANIZATION_ITEM_PAYLOAD };
+    }
     return {
       title: String(payload.title || payload.name || ''),
       username: String(payload.username || payload.user || ''),
@@ -2111,7 +2118,10 @@ export function getApiErrorMessage(error: unknown, fallback: string) {
 
 export async function listOrganizations(): Promise<OrganizationSummary[]> {
   const response = await axios.get(apiUrl('/api/orgs'), getAuthConfigOrThrow());
-  const rows = Array.isArray(response.data?.organizations) ? response.data.organizations : [];
+  const rows: unknown = response.data?.organizations;
+  if (!Array.isArray(rows) || rows.some(row => !toStringOrEmpty(toRecord(row).id))) {
+    throw new Error('The organization list could not be read. Please try again.');
+  }
   return rows.map((row: Record<string, unknown>) => ({
     id: toStringOrEmpty(row.id),
     name: toStringOrEmpty(row.name),
@@ -2125,7 +2135,7 @@ export async function listOrganizations(): Promise<OrganizationSummary[]> {
     adminCapabilitySources: toStringArrayMap(row.adminCapabilitySources),
     createdAt: toStringOrEmpty(row.createdAt),
     updatedAt: toStringOrEmpty(row.updatedAt),
-  })).filter((org: OrganizationSummary) => Boolean(org.id));
+  }));
 }
 
 export async function createOrganizationWorkspace(
@@ -2210,6 +2220,7 @@ export async function listOrganizationVaults(organizationId: string): Promise<Or
   const safeOrgId = String(organizationId || '').trim();
   if (!safeOrgId) return [];
   const response = await axios.get(apiUrl(`/api/orgs/${safeOrgId}/vaults`), getAuthConfigOrThrow());
+  if (!Array.isArray(response.data?.vaults)) throw new Error('Shared vault data is unavailable.');
   const rows = Array.isArray(response.data?.vaults) ? response.data.vaults : [];
   return rows.map((row: Record<string, unknown>) => {
     const nameEncrypted = toStringOrEmpty(row.nameEncrypted);
@@ -2455,7 +2466,7 @@ export async function removeOrganizationVaultPermission(
 export async function listOrganizationVaultItems(
   organizationId: string,
   vaultId: string,
-  options?: { includeDeleted?: boolean },
+  options?: { includeDeleted?: boolean; signal?: AbortSignal },
 ): Promise<OrganizationItemSummary[]> {
   const safeOrgId = String(organizationId || '').trim();
   const safeVaultId = String(vaultId || '').trim();
@@ -2465,6 +2476,7 @@ export async function listOrganizationVaultItems(
     {
       ...getAuthConfigOrThrow(),
       params: options?.includeDeleted ? { includeDeleted: 'true' } : undefined,
+      signal: options?.signal,
     },
   );
   const rows = Array.isArray(response.data?.items) ? response.data.items : [];
@@ -2590,13 +2602,14 @@ export async function updateOrganizationItem(
 export async function listOrganizationItemVersions(
   organizationId: string,
   itemId: string,
+  signal?: AbortSignal,
 ): Promise<OrganizationItemVersionSummary[]> {
   const safeOrgId = String(organizationId || '').trim();
   const safeItemId = String(itemId || '').trim();
   if (!safeOrgId || !safeItemId) return [];
   const response = await axios.get(
     apiUrl(`/api/orgs/${safeOrgId}/items/${safeItemId}/versions`),
-    getAuthConfigOrThrow(),
+    { ...getAuthConfigOrThrow(), signal },
   );
   const rows = Array.isArray(response.data?.versions) ? response.data.versions : [];
   return rows.map((row: Record<string, unknown>) => {
@@ -2702,6 +2715,10 @@ export async function listOrganizationMembers(
   }
 
   const response = await axios.get(apiUrl(`/api/orgs/${safeOrgId}/members`), getAuthConfigOrThrow());
+  if (!Array.isArray(response.data?.members) || !response.data?.stats
+    || ['total', 'active', 'pending', 'suspended', 'removed'].some(key => !Number.isSafeInteger(response.data.stats[key]) || response.data.stats[key] < 0)) {
+    throw new Error('Membership data is unavailable.');
+  }
   const rows = Array.isArray(response.data?.members) ? response.data.members : [];
   const statsPayload = toRecord(response.data?.stats);
   return {
@@ -2734,6 +2751,7 @@ export async function listOrganizationGroups(
   const safeOrgId = String(organizationId || '').trim();
   if (!safeOrgId) return [];
   const response = await axios.get(apiUrl(`/api/orgs/${safeOrgId}/groups`), getAuthConfigOrThrow());
+  if (!Array.isArray(response.data?.groups)) throw new Error('Organization team data is unavailable.');
   const rows = Array.isArray(response.data?.groups) ? response.data.groups : [];
   return rows.map((row: Record<string, unknown>) => {
     const membersPayload = Array.isArray(row.members) ? row.members : [];
@@ -2845,6 +2863,7 @@ export async function listOrganizationPendingGrantQueue(
     getAuthConfigOrThrow(),
   );
   const rows = Array.isArray(response.data?.pending) ? response.data.pending : [];
+  if (!Array.isArray(response.data?.pending)) throw new Error('Pending grant data is unavailable.');
   return rows.map((row: Record<string, unknown>) => {
     const permissions = toRecord(row.permissions);
     const vaultNameEncrypted = toStringOrEmpty(row.vaultNameEncrypted);
@@ -3118,6 +3137,9 @@ export async function fetchOrganizationPolicies(organizationId: string): Promise
   }
   const response = await axios.get(apiUrl(`/api/orgs/${safeOrgId}/policies`), getAuthConfigOrThrow());
   const policyPayload = toRecord(response.data?.policy);
+  if (typeof policyPayload.requireMfa !== 'boolean' || typeof policyPayload.requireAdminPasskey !== 'boolean') {
+    throw new Error('Organization policy data is unavailable.');
+  }
   return {
     organizationId: toStringOrEmpty(response.data?.organizationId),
     policy: {
@@ -3921,6 +3943,7 @@ export async function listOrganizationActivity(
   options?: {
     limit?: number;
     before?: string;
+    signal?: AbortSignal;
     from?: string;
     to?: string;
     actionType?: string;
@@ -3960,8 +3983,10 @@ export async function listOrganizationActivity(
 
   const response = await axios.get(apiUrl(`/api/orgs/${safeOrgId}/activity`), {
     ...getAuthConfigOrThrow(),
+    signal: options?.signal,
     params,
   });
+  if (!Array.isArray(response.data?.events)) throw new Error('Organization activity data is unavailable.');
 
   const rows = Array.isArray(response.data?.events) ? response.data.events : [];
   return {
@@ -4392,6 +4417,8 @@ export async function triggerOrganizationScimSyncNow(
         : undefined,
       syncedMembers: Math.max(0, toInt(syncPayload.syncedMembers, 0)),
       syncedGroups: Math.max(0, toInt(syncPayload.syncedGroups, 0)),
+      discoveredMembers: Math.max(0, toInt(syncPayload.discoveredMembers, 0)),
+      discoveredGroups: Math.max(0, toInt(syncPayload.discoveredGroups, 0)),
       failedMembers: Math.max(0, toInt(syncPayload.failedMembers, 0)),
       warningCount: Math.max(0, toInt(syncPayload.warningCount, syncWarnings.length)),
       warnings: syncWarnings,
@@ -4535,6 +4562,7 @@ export async function updateOrganizationApprovalConfig(
 
 export async function listOrganizationApprovalQueue(
   organizationId: string,
+  signal?: AbortSignal,
 ): Promise<{
   pending: OrganizationApprovalQueueEntry[];
   total: number;
@@ -4556,7 +4584,7 @@ export async function listOrganizationApprovalQueue(
   }
   const response = await axios.get(
     apiUrl(`/api/orgs/${safeOrgId}/approvals/queue`),
-    getAuthConfigOrThrow(),
+    { ...getAuthConfigOrThrow(), signal },
   );
   const rows = Array.isArray(response.data?.pending) ? response.data.pending : [];
   const configPayload = toRecord(response.data?.config);

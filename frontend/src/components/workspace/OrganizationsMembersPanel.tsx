@@ -1,11 +1,15 @@
-import { Clock3, RefreshCw } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { useMemo, useState } from 'react';
+import { ArrowRight, ChevronLeft, ChevronRight, Search, UserRoundPlus } from 'lucide-react';
 import type { OrganizationMemberStats, OrganizationMemberSummary, OrganizationRole } from '@/lib/organizationApi';
-
+import type { DashboardResourceState } from '@/lib/organizationDashboardInsights';
+import { AccessArtwork } from './AccessArtwork';
+import { AccessBadge, AccessEmpty, AccessHeading, AccessRefresh, AccessState } from './OrganizationAccessUI';
+import { focusAccessSection } from '@/lib/accessSectionNavigation';
 type MembersFocusId = 'all' | 'active' | 'pending' | 'suspended' | 'removed' | 'stale';
 
 interface OrganizationsMembersPanelProps {
+  resourceState: DashboardResourceState;
+
   activeFocus: string;
   onSelectFocus: (focus: MembersFocusId) => void;
   membersAccessBlocked: boolean;
@@ -35,287 +39,43 @@ interface OrganizationsMembersPanelProps {
   formatDateTime: (value: string | null) => string;
 }
 
-const MEMBERS_FOCUS_OPTIONS: Array<{ id: MembersFocusId; label: string }> = [
-  { id: 'all', label: 'All' },
-  { id: 'active', label: 'Active' },
-  { id: 'pending', label: 'Pending' },
-  { id: 'suspended', label: 'Suspended' },
-  { id: 'removed', label: 'Removed' },
-  { id: 'stale', label: 'Stale 30d+' },
-];
-
-export function OrganizationsMembersPanel({
-  activeFocus,
-  onSelectFocus,
-  membersAccessBlocked,
-  memberStats,
-  privilegedMembersCount,
-  staleMembersCount,
-  inactiveMembersCount,
-  memberSearchQuery,
-  onMemberSearchQueryChange,
-  onRefreshMembers,
-  isMembersLoading,
-  visibleMembers,
-  onOpenInviteTab,
-  onBootstrapWorkspace,
-  isBootstrappingWorkspace,
-  canBootstrapWorkspace,
-  canManageRoleAssignments,
-  memberStatusTargetId,
-  onMemberStatusTargetChange,
-  members,
-  selectedOrganizationMemberId,
-  roleLabels,
-  onMemberStatusChange,
-  isMemberStatusBusy,
-  activeOwnersCount,
-  pendingApprovalsCount,
-  formatDateTime,
-}: OrganizationsMembersPanelProps) {
-  return (
-    <>
-      {activeFocus ? (
-        <div className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100">
-          Filter: {activeFocus}
-          <button type="button" className="underline underline-offset-2" onClick={() => onSelectFocus('all')}>
-            Clear
-          </button>
-        </div>
-      ) : null}
-
-      {membersAccessBlocked ? (
-        <p className="text-sm text-amber-300">Manager/Admin/Owner role required for members visibility.</p>
-      ) : (
-        <>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
-            <div className="rounded-xl border border-cyan-500/25 bg-cyan-500/10 p-3">
-              <p className="text-[11px] uppercase tracking-[0.12em] text-cyan-200">Total Members</p>
-              <p className="mt-1 text-2xl font-bold text-white">{memberStats.total}</p>
-            </div>
-            <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 p-3">
-              <p className="text-[11px] uppercase tracking-[0.12em] text-emerald-200">Active</p>
-              <p className="mt-1 text-2xl font-bold text-white">{memberStats.active}</p>
-            </div>
-            <div className="rounded-xl border border-blue-500/25 bg-blue-500/10 p-3">
-              <p className="text-[11px] uppercase tracking-[0.12em] text-blue-200">Pending</p>
-              <p className="mt-1 text-2xl font-bold text-white">{memberStats.pending}</p>
-            </div>
-            <div className="rounded-xl border border-violet-500/25 bg-violet-500/10 p-3">
-              <p className="text-[11px] uppercase tracking-[0.12em] text-violet-200">Privileged</p>
-              <p className="mt-1 text-2xl font-bold text-white">{privilegedMembersCount}</p>
-            </div>
-            <div className="rounded-xl border border-amber-500/25 bg-amber-500/10 p-3">
-              <p className="text-[11px] uppercase tracking-[0.12em] text-amber-200">Review Required</p>
-              <p className="mt-1 text-2xl font-bold text-white">{staleMembersCount + inactiveMembersCount}</p>
-            </div>
-          </div>
-
-          <div className="space-y-4">
-            <div className="rounded-2xl border border-white/10 bg-gradient-to-br from-slate-950/80 to-slate-900/55 p-4 shadow-[0_12px_30px_rgba(2,6,23,0.24)]">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex flex-wrap gap-2">
-                  {MEMBERS_FOCUS_OPTIONS.map((focusOption) => {
-                    const isActiveFocus = (!activeFocus && focusOption.id === 'all') || activeFocus === focusOption.id;
-                    return (
-                      <button
-                        key={focusOption.id}
-                        type="button"
-                        onClick={() => onSelectFocus(focusOption.id)}
-                        className={`inline-flex items-center rounded-full border px-3 py-1.5 text-xs font-semibold transition ${
-                          isActiveFocus
-                            ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
-                            : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/20 hover:bg-slate-900'
-                        }`}
-                      >
-                        {focusOption.label}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="flex w-full flex-wrap items-center gap-2 md:w-auto md:flex-nowrap">
-                  <div className="w-full md:w-[340px] xl:w-[380px]">
-                    <Input
-                      value={memberSearchQuery}
-                      onChange={(event) => onMemberSearchQueryChange(event.target.value)}
-                      placeholder="Search member/email/role..."
-                      className="h-9 border-white/10 bg-slate-950/60 text-sm"
-                    />
-                  </div>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="h-9 border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
-                    onClick={onRefreshMembers}
-                    disabled={isMembersLoading}
-                  >
-                    {isMembersLoading ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-                    Refresh
-                  </Button>
-                </div>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-gradient-to-br from-slate-950/80 to-slate-900/55 shadow-[0_12px_30px_rgba(2,6,23,0.24)]">
-              <div className="flex items-center justify-between gap-2 border-b border-white/10 px-4 py-3">
-                <p className="text-sm font-semibold text-white">Members Directory</p>
-                <span className="text-xs text-slate-400">{visibleMembers.length} visible</span>
-              </div>
-              {visibleMembers.length === 0 ? (
-                <div className="p-5">
-                  <p className="text-sm font-semibold text-white">No members found for current view.</p>
-                  <p className="mt-1 text-xs text-slate-400">
-                    {memberSearchQuery.trim()
-                      ? 'Try a different search query or clear filters.'
-                      : 'Invite users first or reset filter to see full organization access graph.'}
-                  </p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Button type="button" className="bg-cyan-500 text-black hover:bg-cyan-400" onClick={onOpenInviteTab}>
-                      Invite Member
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
-                      onClick={onBootstrapWorkspace}
-                      disabled={isBootstrappingWorkspace || !canBootstrapWorkspace}
-                    >
-                      {isBootstrappingWorkspace ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-                      Populate Selected Org
-                    </Button>
-                  </div>
-                </div>
-              ) : (
-                <div className="overflow-x-auto">
-                  <div className="min-w-[860px]">
-                    <div className="grid grid-cols-[minmax(0,42%)_12%_12%_10%_10%_14%] items-center gap-3 px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                      <p>Member</p>
-                      <p>Role</p>
-                      <p>Status</p>
-                      <p>Groups</p>
-                      <p>Grants</p>
-                      <p>Last Active</p>
-                    </div>
-                    <div className="divide-y divide-white/10">
-                      {visibleMembers.map((member) => (
-                        <div key={member.id} className="grid grid-cols-[minmax(0,42%)_12%_12%_10%_10%_14%] items-center gap-3 px-4 py-3 text-sm text-slate-200 transition hover:bg-white/[0.02]">
-                          <div className="min-w-0">
-                            <p className="truncate font-semibold text-white">{member.email || member.userId}</p>
-                            <p className="mt-1 text-[11px] text-slate-500">ID: {member.userId}</p>
-                          </div>
-                          <div>
-                            <span className="inline-flex rounded-full border border-indigo-500/30 bg-indigo-500/10 px-2 py-0.5 text-[11px] uppercase tracking-[0.12em] text-indigo-200">
-                              {member.role}
-                            </span>
-                          </div>
-                          <div>
-                            <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] uppercase tracking-[0.12em] ${
-                              member.status === 'active'
-                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-                                : member.status === 'pending'
-                                  ? 'border-blue-500/30 bg-blue-500/10 text-blue-200'
-                                  : member.status === 'suspended'
-                                    ? 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-                                    : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
-                            }`}>
-                              {member.status}
-                            </span>
-                          </div>
-                          <p className="tabular-nums text-slate-300">{member.groupCount}</p>
-                          <p className="tabular-nums text-slate-300">{member.activeGrantCount}</p>
-                          <p className="whitespace-nowrap text-[12px] tabular-nums text-slate-400">{formatDateTime(member.lastActiveAt || null)}</p>
-                        </div>
-                      ))}
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-gradient-to-br from-slate-950/80 to-slate-900/55 p-4 space-y-3 shadow-[0_10px_24px_rgba(2,6,23,0.22)]">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="inline-flex items-center gap-2 text-sm font-semibold text-white">
-                  <Clock3 className="h-4 w-4 text-amber-200" />
-                  Member Lifecycle Controls
-                </p>
-                <span className={`inline-flex rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] ${
-                  canManageRoleAssignments
-                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-                    : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-                }`}>
-                  {canManageRoleAssignments ? 'write access' : 'read only'}
-                </span>
-              </div>
-              <p className="text-xs text-slate-400">
-                Suspend member to immediately block organization access. Reactivate restores membership status.
-              </p>
-              <div className="grid gap-3 md:grid-cols-[minmax(0,1.6fr)_auto_auto] md:items-end">
-                <div>
-                  <p className="mb-1 text-[11px] uppercase tracking-[0.12em] text-slate-400">Select Member</p>
-                  <select
-                    value={memberStatusTargetId}
-                    onChange={(event) => onMemberStatusTargetChange(event.target.value)}
-                    disabled={!canManageRoleAssignments}
-                    className="h-10 w-full rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
-                  >
-                    <option value="">Select member</option>
-                    {members
-                      .filter((member) => member.status !== 'removed' && member.id !== selectedOrganizationMemberId)
-                      .map((member) => (
-                        <option key={`status-target-${member.id}`} value={member.id}>
-                          {member.email || member.userId} ({roleLabels[member.role]}) [{member.status}]
-                        </option>
-                      ))}
-                  </select>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
-                  onClick={() => onMemberStatusChange('suspended')}
-                  disabled={!canManageRoleAssignments || isMemberStatusBusy || !memberStatusTargetId}
-                >
-                  {isMemberStatusBusy ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-                  Suspend
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="border-emerald-500/35 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
-                  onClick={() => onMemberStatusChange('active')}
-                  disabled={!canManageRoleAssignments || isMemberStatusBusy || !memberStatusTargetId}
-                >
-                  {isMemberStatusBusy ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-                  Reactivate
-                </Button>
-              </div>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-gradient-to-br from-slate-950/80 to-slate-900/60 p-4 shadow-[0_10px_24px_rgba(2,6,23,0.22)]">
-              <p className="text-sm font-semibold text-white">Access Health</p>
-              <div className="mt-3 grid gap-2 text-xs text-slate-300 sm:grid-cols-2 xl:grid-cols-4">
-                <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-                  Owners: <span className="font-semibold text-white">{activeOwnersCount}</span>
-                </div>
-                <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-                  Pending approvals: <span className="font-semibold text-white">{pendingApprovalsCount}</span>
-                </div>
-                <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-                  Stale active members: <span className="font-semibold text-white">{staleMembersCount}</span>
-                </div>
-                <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-                  Removed members: <span className="font-semibold text-white">{memberStats.removed}</span>
-                </div>
-              </div>
-              <div className="mt-2 text-[11px] text-slate-400">
-                Current focus: <span className="font-semibold text-slate-200">{activeFocus || 'all'}</span>
-                {' | '}
-                Search: <span className="font-semibold text-slate-200">{memberSearchQuery.trim() || 'none'}</span>
-              </div>
-            </div>
-          </div>
-        </>
-      )}
-    </>
-  );
+export function OrganizationsMembersPanel(p: OrganizationsMembersPanelProps) {
+  const [sort, setSort] = useState('recent');
+  const [page, setPage] = useState(0);
+  const rows = useMemo(() => [...p.visibleMembers].sort((a, b) => sort === 'name'
+    ? (a.email || a.userId).localeCompare(b.email || b.userId)
+    : (Date.parse(b.lastActiveAt || '') || 0) - (Date.parse(a.lastActiveAt || '') || 0)), [p.visibleMembers, sort]);
+  const lastPage = Math.max(0, Math.ceil(rows.length / 10) - 1);
+  const currentPage = Math.min(page, lastPage);
+  const displayed = rows.slice(currentPage * 10, currentPage * 10 + 10);
+  const statuses = [
+    { label: 'Active', value: p.memberStats.active, color: '#368675' },
+    { label: 'Pending', value: p.memberStats.pending, color: '#6389c9' },
+    { label: 'Suspended', value: p.memberStats.suspended, color: '#c2984d' },
+    { label: 'Removed', value: p.memberStats.removed, color: '#a9b6c5' },
+  ];
+  const statusTotal = statuses.reduce((sum, item) => sum + item.value, 0);
+  const manageable = p.members.filter(member => member.status !== 'removed' && member.id !== p.selectedOrganizationMemberId);
+  const target = manageable.find(member => member.id === p.memberStatusTargetId);
+  const selectFocus = (focus: MembersFocusId) => { setPage(0); p.onSelectFocus(focus); };
+  return <div className="zk-access" data-access-panel="members">
+    <AccessHeading eyebrow="PEOPLE & MEMBERSHIP" title="Members & access" description="Find a member, check their role and manage their organization access." art="members" actions={<><AccessRefresh busy={p.isMembersLoading} onClick={p.onRefreshMembers} /><button className="zk-access-button" data-primary type="button" onClick={p.onOpenInviteTab}><UserRoundPlus size={16} />Invite member</button></>} />
+    <AccessState state={p.membersAccessBlocked ? 'restricted' : p.resourceState} retry={p.onRefreshMembers} title="Member details">
+      <div className="zk-access-member-snapshot">
+        <section className="zk-access-composition" aria-label="Membership status">
+          <header><div><p className="zk-access-eyebrow">MEMBERSHIP AT A GLANCE</p><strong>{p.memberStats.total} <small>members</small></strong></div><AccessArtwork kind="members" /></header>
+          {statusTotal > 0 && <div className="zk-access-statusbar" aria-hidden="true">{statuses.filter(s => s.value > 0).map(s => <span key={s.label} title={s.label + ': ' + s.value} style={{ width: (s.value / statusTotal * 100) + '%', background: s.color }} />)}</div>}
+          <div className="zk-access-legend">{statuses.map(s => <span key={s.label}><i style={{ background: s.color }} aria-hidden="true" />{s.label} <strong>{s.value}</strong></span>)}</div>
+        </section>
+        <section className="zk-access-review-list" aria-label="Membership review"><div><strong>{p.privilegedMembersCount}</strong><p>Privileged members</p><small>Owner, admin and manager roles</small></div><div><strong>{p.staleMembersCount}</strong><p>Inactive 30+ days</p><small>Active memberships to review</small></div><div><strong>{p.activeOwnersCount}</strong><p>Active owners</p></div><div><strong>{p.inactiveMembersCount}</strong><p>Inactive memberships</p></div></section>
+      </div>
+      <section className="zk-access-card" id="access-member-directory" tabIndex={-1} aria-label="Member directory">
+        <header><div><h3>Member directory</h3><p>{rows.length} {rows.length === 1 ? 'member' : 'members'} in this view</p></div><label className="zk-access-field"><span className="sr-only">Sort members</span><select aria-label="Sort members" value={sort} onChange={e => { setSort(e.target.value); setPage(0); }}><option value="recent">Recently active</option><option value="name">Name A–Z</option></select></label></header>
+        <div className="zk-access-toolbar"><label className="zk-access-search"><Search aria-hidden="true" /><input type="search" aria-label="Search members" value={p.memberSearchQuery} onChange={e => { p.onMemberSearchQueryChange(e.target.value); setPage(0); }} placeholder="Find a name, email or role" /></label><div className="zk-access-filters" aria-label="Filter members by status" role="group">{(['all','active','pending','suspended','removed','stale'] as MembersFocusId[]).map(focus => <button key={focus} type="button" aria-pressed={(p.activeFocus || 'all') === focus} onClick={() => selectFocus(focus)}>{focus === 'stale' ? 'Inactive 30+ days' : focus[0].toUpperCase() + focus.slice(1)}</button>)}</div></div>
+        {displayed.length ? <div className="zk-access-table-scroll" role="region" aria-label="Member directory table" tabIndex={0}><table className="zk-access-record-table"><caption className="sr-only">Members, organization roles, status, group and grant counts, last activity</caption><thead><tr><th scope="col">MEMBER</th><th scope="col">ROLE</th><th scope="col">STATUS</th><th scope="col">GROUPS</th><th scope="col">GRANTS</th><th scope="col">LAST ACTIVE</th><th scope="col">ACTION</th></tr></thead><tbody>{displayed.map(member => <tr key={member.id}><th scope="row"><div className="zk-access-person"><span aria-hidden="true">{(member.email || member.userId).slice(0,2).toUpperCase()}</span><div><strong>{member.email || member.userId}</strong><small>{member.id === p.selectedOrganizationMemberId ? 'Your membership' : p.roleLabels[member.role] + ' membership'}</small></div></div></th><td data-label="Role"><AccessBadge>{p.roleLabels[member.role]}</AccessBadge></td><td data-label="Status"><AccessBadge tone={member.status === 'active' ? 'sage' : member.status === 'suspended' ? 'amber' : member.status === 'removed' ? 'slate' : 'blue'}>{member.status}</AccessBadge></td><td data-label="Groups">{member.groupCount}</td><td data-label="Grants">{member.activeGrantCount}</td><td data-label="Last active">{p.formatDateTime(member.lastActiveAt || null)}</td><td data-label="Action">{member.id === p.selectedOrganizationMemberId ? <small>Your membership</small> : member.status === "removed" ? <small>Removed</small> : <button type="button" className="zk-access-button" aria-label={"Manage access for " + (member.email || member.userId)} disabled={!p.canManageRoleAssignments} onClick={() => { p.onMemberStatusTargetChange(member.id); focusAccessSection("access-member-management"); }}>Manage access</button>}</td></tr>)}</tbody></table></div> : <AccessEmpty title="No members in this view" description="Try another search or status filter, or invite someone to your organization." action={<button className="zk-access-button" type="button" onClick={() => { p.onMemberSearchQueryChange(''); selectFocus('all'); }}>Clear filters</button>} />}
+        {rows.length > 0 && <footer className="zk-access-pagination"><span>{currentPage * 10 + 1}–{Math.min((currentPage + 1) * 10, rows.length)} of {rows.length}</span><div><button type="button" className="zk-access-button" aria-label="Previous members" disabled={currentPage === 0} onClick={() => setPage(currentPage - 1)}><ChevronLeft size={16} /></button><button type="button" className="zk-access-button" aria-label="Next members" disabled={currentPage === lastPage} onClick={() => setPage(currentPage + 1)}><ChevronRight size={16} /></button></div></footer>}
+      </section>
+      <div className="zk-access-two"><section className="zk-access-card" id="access-member-management" tabIndex={-1} aria-label="Manage a membership"><header><div><h3>Manage a membership</h3><p>Pause organization access or restore a suspended member.</p></div><AccessBadge tone={p.canManageRoleAssignments ? 'sage' : 'amber'}>{p.canManageRoleAssignments ? 'Manage access' : 'Read only'}</AccessBadge></header><div className="zk-access-body zk-access-form"><label className="zk-access-field">Member<select value={p.memberStatusTargetId} onChange={e => p.onMemberStatusTargetChange(e.target.value)} disabled={!p.canManageRoleAssignments}><option value="">Select a member</option>{manageable.map(member => <option key={member.id} value={member.id}>{member.email || member.userId} · {member.status}</option>)}</select></label>{target && <p className="zk-access-note">Current status: <strong>{target.status}</strong>. Suspending this membership revokes its sessions; reactivation restores organization membership.</p>}{!p.canManageRoleAssignments && <p className="zk-access-note">Your role can view memberships. An owner or administrator must change their status.</p>}<div className="zk-access-actions"><button type="button" className="zk-access-button" data-danger onClick={() => p.onMemberStatusChange('suspended')} disabled={!p.canManageRoleAssignments || p.isMemberStatusBusy || !target || target.status === 'suspended'}>Suspend access</button><button type="button" className="zk-access-button" onClick={() => p.onMemberStatusChange('active')} disabled={!p.canManageRoleAssignments || p.isMemberStatusBusy || !target || target.status !== 'suspended'}>Reactivate member <ArrowRight size={16} /></button></div></div></section><aside className="zk-access-side"><AccessArtwork kind="roles" /><h3>Access follows responsibility.</h3><p>Review privileged roles and inactive memberships regularly. Group and grant counts help you see the scope before making a change.</p><dl className="zk-access-dl"><div><dt>Active owners</dt><dd>{p.activeOwnersCount}</dd></div><div><dt>Removed memberships</dt><dd>{p.memberStats.removed}</dd></div></dl></aside></div>
+    </AccessState>
+  </div>;
 }

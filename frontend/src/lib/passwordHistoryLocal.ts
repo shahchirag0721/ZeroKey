@@ -1,6 +1,7 @@
 import type { ActivityEvent } from '@/lib/activityApi';
 import { appendLocalActivityEvent } from '@/lib/activityLocal';
 import { sanitizeActivityMetadata } from '@/lib/activitySanitizer';
+import { secureRandomId } from '@/lib/cryptoRandom';
 
 const LOCAL_PASSWORD_HISTORY_KEY = 'zerokey_local_password_history_events';
 const MAX_LOCAL_EVENTS = 400;
@@ -12,14 +13,27 @@ type LocalPasswordHistoryInput = {
   targetId?: string | null;
   targetLabel?: string | null;
   metadata?: Record<string, unknown> | null;
-  localPair?: {
-    before?: string | null;
-    after?: string | null;
-  } | null;
 };
 
 function hasStorage() {
   return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
+}
+
+function stripSensitivePasswordMetadata(metadata: unknown): Record<string, unknown> | null {
+  if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return null;
+  const output = { ...(metadata as Record<string, unknown>) };
+  delete output.localPair;
+  delete output.oldPassword;
+  delete output.newPassword;
+
+  if (output.passwordPair && typeof output.passwordPair === 'object' && !Array.isArray(output.passwordPair)) {
+    const pair = { ...(output.passwordPair as Record<string, unknown>) };
+    delete pair.oldPassword;
+    delete pair.newPassword;
+    output.passwordPair = pair;
+  }
+
+  return sanitizeActivityMetadata(output);
 }
 
 function normalizeEvent(raw: unknown): ActivityEvent | null {
@@ -40,11 +54,17 @@ function normalizeEvent(raw: unknown): ActivityEvent | null {
     ipAddress: typeof value.ipAddress === 'string' ? value.ipAddress : null,
     userAgent: typeof value.userAgent === 'string' ? value.userAgent : null,
     deviceId: typeof value.deviceId === 'string' ? value.deviceId : null,
-    metadata: (value.metadata && typeof value.metadata === 'object')
-      ? (value.metadata as Record<string, unknown>)
-      : null,
+    metadata: stripSensitivePasswordMetadata(value.metadata),
     createdAt,
   };
+}
+
+function eventsEqual(left: unknown, right: unknown) {
+  try {
+    return JSON.stringify(left) === JSON.stringify(right);
+  } catch {
+    return false;
+  }
 }
 
 export function readLocalPasswordHistoryEvents(): ActivityEvent[] {
@@ -54,10 +74,20 @@ export function readLocalPasswordHistoryEvents(): ActivityEvent[] {
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
+    const normalized = parsed
       .map((entry) => normalizeEvent(entry))
       .filter((entry): entry is ActivityEvent => Boolean(entry))
       .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+
+    if (!eventsEqual(parsed, normalized)) {
+      try {
+        window.localStorage.setItem(LOCAL_PASSWORD_HISTORY_KEY, JSON.stringify(normalized.slice(0, MAX_LOCAL_EVENTS)));
+      } catch {
+        // Ignore storage migration write errors; normalized in-memory events are still safe to use.
+      }
+    }
+
+    return normalized;
   } catch {
     return [];
   }
@@ -71,13 +101,7 @@ export function appendLocalPasswordHistoryEvent(input: LocalPasswordHistoryInput
   const targetType = input.targetType || 'login';
   const targetId = input.targetId || null;
   const targetLabel = input.targetLabel || 'login item';
-  const metadata = sanitizeActivityMetadata(input.metadata || null);
-  const localPair = input.localPair && typeof input.localPair === 'object'
-    ? {
-      before: typeof input.localPair.before === 'string' ? input.localPair.before : null,
-      after: typeof input.localPair.after === 'string' ? input.localPair.after : null,
-    }
-    : null;
+  const metadata = stripSensitivePasswordMetadata(input.metadata || null);
 
   appendLocalActivityEvent({
     category: 'vault',
@@ -93,7 +117,7 @@ export function appendLocalPasswordHistoryEvent(input: LocalPasswordHistoryInput
   });
 
   const nextEvent: ActivityEvent = {
-    id: `local-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`,
+    id: secureRandomId('local-password-history'),
     category: 'vault',
     action,
     status,
@@ -106,7 +130,6 @@ export function appendLocalPasswordHistoryEvent(input: LocalPasswordHistoryInput
     metadata: {
       source: 'local_runtime',
       ...(metadata || {}),
-      ...(localPair ? { localPair } : {}),
     },
     createdAt: new Date().toISOString(),
   };

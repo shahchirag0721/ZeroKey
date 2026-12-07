@@ -1,4 +1,4 @@
-export type PricingTier = 'free' | 'premium' | 'family';
+export type PricingTier = 'free' | 'premium' | 'family' | 'enterprise';
 export type BillingCycle = 'monthly' | 'yearly';
 
 export type PricingPlan = {
@@ -26,8 +26,8 @@ export const PRICING_PLANS: Record<PricingTier, PricingPlan> = {
       'Unlimited passwords',
       'Secure notes',
       'Password generator',
-      'Browser extension',
-      'Mobile app access',
+      'Web dashboard access',
+      'Device/session controls',
       '2FA authentication',
     ],
     checkoutHighlights: [
@@ -88,11 +88,36 @@ export const PRICING_PLANS: Record<PricingTier, PricingPlan> = {
     ],
     cta: 'Get Family Plan',
   },
+  enterprise: {
+    tier: 'enterprise',
+    name: 'Enterprise Suite',
+    description: 'Custom identity and security controls for enterprise teams',
+    monthlyPrice: 9.99,
+    yearlyPrice: 99.99,
+    tagline: 'Enterprise controls for scaled credential security',
+    features: [
+      'Everything in Premium',
+      'SSO and SAML rollout planning',
+      'Custom RBAC controls',
+      'SIEM audit log streaming',
+      'Dedicated customer success',
+      'SOC 2 and ISO 27001 evidence preparation',
+      'Custom SLA and shared vaults',
+    ],
+    checkoutHighlights: [
+      'Everything in Business Teams',
+      'SSO and SAML rollout planning',
+      'Custom role-based access controls',
+      'SIEM audit log streaming',
+      'Dedicated customer success',
+    ],
+    cta: 'Get Enterprise Suite',
+  },
 };
 
 export function parsePricingTier(raw: string | null | undefined, fallback: PricingTier = 'free'): PricingTier {
   const safe = String(raw || '').trim().toLowerCase();
-  if (safe === 'premium' || safe === 'family' || safe === 'free') return safe;
+  if (safe === 'premium' || safe === 'family' || safe === 'free' || safe === 'enterprise') return safe;
   return fallback;
 }
 

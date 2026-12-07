@@ -9,6 +9,7 @@ process.env.DATA_AT_REST_KEY = process.env.DATA_AT_REST_KEY || 'atresttestkey-01
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
 const adminBillingStore = require('../admin/adminBillingStore');
+const { seedBillingState, assertBillingUnchanged, assertProviderRequired } = require('./billing-state-fixture');
 const { encryptEmail, hashEmailLookup } = require('../lib/security');
 const { hashAuthVerifier, hashRecoveryVerifier } = require('../lib/secretHash');
 const { createCsrfToken, createSessionToken, hashSessionToken } = require('../lib/session');
@@ -216,7 +217,7 @@ async function run() {
         assert.equal(String(managerImport.body?.code || ''), 'ADMIN_FORBIDDEN');
 
         const importedAtIso = new Date().toISOString();
-        const ownerImport = await request(`/api/admin/organizations/${fixture.organizationId}/billing/provider-sync/import`, {
+        const importRequest = {
             method: 'POST',
             headers: ownerActor.writeHeaders,
             body: {
@@ -257,11 +258,22 @@ async function run() {
                 autoSyncSeatLimit: false,
                 autoMarkOverdue: false,
             },
+        };
+        const beforeImport = await adminBillingStore.getAdminBillingStateFromStore(prisma, fixture.organizationId);
+        const deniedImport = await request(`/api/admin/organizations/${fixture.organizationId}/billing/provider-sync/import`, importRequest);
+        assertProviderRequired(deniedImport, 'owner-supplied provider snapshot cannot authorize financial changes');
+        await assertBillingUnchanged(prisma, fixture.organizationId, beforeImport, 'denied snapshot must preserve all stored billing state');
+
+        // These synthetic records represent financial state established by a verified provider.
+        const authorizedState = await seedBillingState(prisma, fixture.organizationId, {
+            subscription: { status: 'past_due', seatLimit: 45 },
+            invoices: importRequest.body.snapshot.invoices.map((invoice) => ({ ...invoice, notes: 'Provider fixture' })),
         });
-        assert.equal(ownerImport.status, 200, 'owner should import provider billing snapshot');
+        const ownerImport = await request(`/api/admin/organizations/${fixture.organizationId}/billing/provider-sync/import`, importRequest);
+        assert.equal(ownerImport.status, 200, 'owner may import matching records and update nonfinancial provider metadata');
         assert.equal(String(ownerImport.body?.importSummary?.provider || ''), 'stripe');
-        assert.equal(Number(ownerImport.body?.importSummary?.syncedCount || 0), 1);
-        assert.equal(Number(ownerImport.body?.importSummary?.createdCount || 0), 1);
+        assert.equal(Number(ownerImport.body?.importSummary?.syncedCount || 0), 2);
+        assert.equal(Number(ownerImport.body?.importSummary?.createdCount || 0), 0);
         assert.equal(Number(ownerImport.body?.subscription?.seatLimit || 0), 45);
         assert.equal(String(ownerImport.body?.subscription?.status || ''), 'past_due');
         assert.ok(String(ownerImport.body?.report?.runId || '').startsWith('recon_'));
@@ -269,11 +281,14 @@ async function run() {
         const invoices = Array.isArray(ownerImport.body?.invoices) ? ownerImport.body.invoices : [];
         const syncedInvoice = invoices.find((row) => String(row?.id || '') === createdInvoice.id);
         assert.ok(syncedInvoice, 'synced invoice should exist in response');
-        assert.equal(String(syncedInvoice.status || ''), 'paid', 'existing invoice status should sync to paid');
+        assert.equal(String(syncedInvoice.status || ''), 'paid', 'matching import preserves provider-set payment status');
+        assert.equal(syncedInvoice.amountPaidCents, createdInvoice.amountDueCents);
+        assert.equal(syncedInvoice.notes, 'Synced from provider', 'allowed nonfinancial invoice metadata is updated');
 
         const createdProviderInvoice = invoices.find((row) => String(row?.id || '') === `provider_ext_${suffix}`);
-        assert.ok(createdProviderInvoice, 'provider snapshot should create missing invoice');
+        assert.ok(createdProviderInvoice, 'previously authorized provider invoice remains present');
         assert.equal(String(createdProviderInvoice.status || ''), 'open');
+        assert.equal(invoices.length, authorizedState.invoices.length, 'tenant import must not create financial records');
 
         assert.equal(String(ownerImport.body?.providerSync?.provider || ''), 'stripe');
         assert.equal(String(ownerImport.body?.providerSync?.lastEventType || ''), 'provider_snapshot_import');

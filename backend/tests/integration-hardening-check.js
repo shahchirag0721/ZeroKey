@@ -9,6 +9,9 @@ process.env.AUTH_FORGET_AFTER_MS = process.env.AUTH_FORGET_AFTER_MS || '5000';
 
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
+const { generateTotpCode, TOTP_STEP_SECONDS } = require('../lib/twoFactor');
+const { hashSessionToken } = require('../lib/session');
+const { storeStepUpGrant } = require('../middleware/stepUp');
 
 const AUTH_PROFILE = {
     memoryKib: 32 * 1024,
@@ -256,7 +259,7 @@ async function run() {
         assert.ok(rootCsp.includes("object-src 'none'"), 'CSP object-src should be none');
         assert.ok(rootCsp.includes("script-src 'self'"), 'CSP script-src should be self only');
         assert.ok(rootCsp.includes("connect-src 'self'"), 'CSP connect-src should be self');
-        assert.ok(rootCsp.includes("trusted-types zerokey default"), 'CSP trusted-types directive should allow zerokey/default');
+        assert.ok(rootCsp.split('; ').includes('trusted-types zerokey default dompurify'), 'CSP must allow the sanitizer and retained frontend policy names');
         assert.ok(rootCsp.includes("require-trusted-types-for 'script'"), 'CSP should enforce trusted types for script sinks');
         assert.equal(String(rootRes.headers['x-frame-options'] || ''), 'DENY', 'X-Frame-Options should be DENY');
 
@@ -352,9 +355,11 @@ async function run() {
         assert.ok(registeredEnvelope, 'user key envelope should be created at registration');
         assert.equal(registeredEnvelope?.migrationState, 'root_key_active', 'key envelope migration state mismatch');
 
-        // Regression guard:
-        // If email lookup hash is stale/corrupt, prelogin must still recover the account
-        // and return the real auth salt (not a random one).
+        const registeredUser = await prisma.user.findUniqueOrThrow({
+            where: { id: String(registerResult.body.userId) },
+            select: { emailLookupHash: true },
+        });
+        // An unindexed historical row must not silently trigger a full account scan.
         await prisma.user.update({
             where: { id: String(registerResult.body.userId) },
             data: {
@@ -366,11 +371,16 @@ async function run() {
             body: { email },
         });
         assert.equal(preloginCompatibility.status, 200, 'prelogin should still return 200 when hash is stale');
-        assert.equal(
+        assert.notEqual(
             preloginCompatibility.body?.authSalt,
             bootstrap.material.kdfSalt,
-            'prelogin should return stored auth salt for stale-hash users'
+            'prelogin must not recover stored salt through an unindexed lookup'
         );
+        // Restore the synthetic row's correct lookup index before exercising its login flow.
+        await prisma.user.update({
+            where: { id: String(registerResult.body.userId) },
+            data: { emailLookupHash: registeredUser.emailLookupHash },
+        });
 
         const loginResult = await request('/api/auth/login', {
             method: 'POST',
@@ -378,7 +388,7 @@ async function run() {
             headers: { 'x-device-id': 'integration-device-1' },
             body: {
                 email,
-                password: deriveAuthSecret(masterPassword, preloginCompatibility.body.authSalt),
+                password: authSecret,
                 ...deviceKeyPair.registration,
             },
         });
@@ -400,7 +410,7 @@ async function run() {
             : [];
         const sidCookie = setCookieHeader.find((entry) => String(entry).startsWith('zk_sid='));
         assert.ok(typeof sidCookie === 'string' && sidCookie.includes('HttpOnly'), 'zk_sid must be HttpOnly');
-        assert.ok(typeof sidCookie === 'string' && sidCookie.includes('SameSite=Lax'), 'zk_sid must set SameSite=Lax');
+        assert.ok(typeof sidCookie === 'string' && sidCookie.includes('SameSite=Strict'), 'zk_sid must default to SameSite=Strict');
 
         const createdFolderEnvelope = buildFolderEnvelope();
         const createdVaultClientItemId = crypto.randomUUID();
@@ -425,13 +435,21 @@ async function run() {
                 itemType: 'login',
                 favorite: false,
                 folder: createdFolderEnvelope,
-                wrappedItemKey: buildVaultCipherField(),
+                wrappedItemKey: buildVaultCipherField(48),
                 itemKeyWrapNonce: buildVaultNonceField(),
                 itemEncVersion: 2,
             },
         });
         assert.equal(createVaultRes.status, 200, 'vault item create should succeed');
         assert.equal(createVaultRes.body?.folder, createdFolderEnvelope, 'created vault item should preserve folder envelope');
+        for (const [itemEncVersion, itemKeyWrapNonce] of [[3, buildVaultNonceField()], [1, buildVaultNonceField()], [2, 'bm9uY2U=']]) {
+            const rejected = await request(`/api/vault/${createVaultRes.body.id}`, {
+                method: 'PUT', cookieJar, headers: { 'x-csrf-token': cookieJar.zk_csrf },
+                body: { itemEncVersion, wrappedItemKey: buildVaultCipherField(48), itemKeyWrapNonce },
+            });
+            assert.equal(rejected.status, 400);
+            assert.match(rejected.body.error, /version|itemKeyWrapNonce/);
+        }
 
         const rotatedFolderEnvelope = buildFolderEnvelope();
         const updateVaultRes = await request(`/api/vault/${createVaultRes.body?.id}`, {
@@ -456,6 +474,59 @@ async function run() {
             : null;
         assert.ok(createdVaultItem, 'created vault item should exist in vault list');
         assert.equal(createdVaultItem.folder, rotatedFolderEnvelope, 'vault list should return stored folder envelope');
+        assert.equal(createdVaultItem.itemEncVersion, 2);
+        assert.equal(createdVaultItem.wrappedItemKey, createVaultRes.body.wrappedItemKey);
+
+        const reservedFolderPrefixRes = await request(`/api/vault/${createVaultRes.body?.id}`, {
+            method: 'PUT',
+            cookieJar,
+            headers: {
+                'x-csrf-token': cookieJar.zk_csrf,
+            },
+            body: {
+                folder: 'enc:v1:not-a-client-folder-label',
+            },
+        });
+        assert.equal(reservedFolderPrefixRes.status, 400, 'vault folder must reject reserved at-rest envelope prefix');
+
+        const legacyPlainFolder = 'Legacy Plain Folder';
+        await prisma.vaultPassword.update({
+            where: { id: createVaultRes.body?.id },
+            data: { folder: legacyPlainFolder },
+        });
+        const legacyFolderListRes = await request('/api/vault', {
+            cookieJar,
+        });
+        assert.equal(legacyFolderListRes.status, 200, 'vault list should read legacy folders without writing');
+        const migratedFolderItem = Array.isArray(legacyFolderListRes.body)
+            ? legacyFolderListRes.body.find((item) => item?.id === createVaultRes.body?.id)
+            : null;
+        assert.ok(migratedFolderItem, 'legacy folder item should remain visible to its owner');
+        assert.equal(migratedFolderItem.folder, legacyPlainFolder);
+        const originalFolderRow = await prisma.vaultPassword.findUnique({
+            where: { id: createVaultRes.body?.id },
+            select: { folder: true },
+        });
+        assert.equal(originalFolderRow?.folder, legacyPlainFolder, 'GET must not rewrite the legacy folder');
+        const maintenanceHeaders = { 'x-csrf-token': cookieJar.zk_csrf };
+        const deniedMaintenance = await request('/api/vault/maintenance', { method: 'POST', cookieJar, headers: maintenanceHeaders });
+        assert.equal(deniedMaintenance.status, 403);
+        const session = await prisma.userSession.findUniqueOrThrow({
+            where: { sessionTokenHash: hashSessionToken(cookieJar.zk_sid) },
+        });
+        assert.equal(await prisma.$transaction(tx => storeStepUpGrant(tx, session.userId, session.id, 'vault_maintenance', 'test_suite')), true);
+        const maintenance = await request('/api/vault/maintenance', { method: 'POST', cookieJar, headers: maintenanceHeaders });
+        assert.equal(maintenance.status, 200);
+        assert.equal(maintenance.body?.migratedPlainFolderCount, 1);
+        const migratedFolderRow = await prisma.vaultPassword.findUnique({
+            where: { id: createVaultRes.body?.id },
+            select: { folder: true },
+        });
+        assert.ok(
+            String(migratedFolderRow?.folder || '').startsWith('enc:v1:'),
+            'legacy plaintext folder must be rewritten as an at-rest envelope'
+        );
+        assert.notEqual(migratedFolderRow?.folder, legacyPlainFolder, 'legacy plaintext folder must not remain in storage');
 
         const kdfProfileStatusRes = await request('/api/auth/kdf/profile/status', {
             cookieJar,
@@ -710,6 +781,73 @@ async function run() {
             headers: { Cookie: `zk_sid=${'x'.repeat(5000)}` },
         });
         assert.equal(badCookieResult.status, 401, 'oversized session cookie should return 401');
+
+        const factorRequest = (route, body, jars = cookieJar) => request('/api/auth/' + route, {
+            method: 'POST', cookieJar: jars,
+            headers: { 'x-csrf-token': jars.zk_csrf || '', 'x-device-id': 'integration-device-1' },
+            body,
+        });
+        const setup = await factorRequest('2fa/setup', {});
+        assert.equal(setup.status, 200);
+        const enabled = await factorRequest('2fa/enable', { code: generateTotpCode(setup.body.secret) });
+        assert.equal(enabled.status, 200);
+        const recentLogin = () => factorRequest('login', { email, password: authSecret, ...deviceKeyPair.registration }, {});
+        const first = await recentLogin();
+        const replacement = await recentLogin();
+        assert.equal(first.body?.requiresTwoFactor, true);
+        assert.equal(replacement.body?.requiresTwoFactor, true);
+        assert.notEqual(replacement.body.challengeId, first.body.challengeId);
+        for (let i = 0; i < 3; i += 1) {
+            const invalid = await factorRequest('login/2fa-verify', { challengeId: first.body.challengeId, code: 'not-a-code' }, {});
+            assert.equal(invalid.status, 400);
+            if (i === 2) assert.ok(invalid.body?.retryAfterSeconds > 0, 'last admitted failure reports the cooldown');
+        }
+        const verifiedJar = {};
+        const validOTP = (code = generateTotpCode(setup.body.secret)) => factorRequest('login/2fa-verify', {
+            challengeId: replacement.body.challengeId, code,
+            ...deviceKeyPair.registration,
+        }, verifiedJar);
+        const otpBlocked = await validOTP();
+        assert.equal(otpBlocked.status, 429, 'a replacement challenge must not reset the account cooldown');
+        // Enrollment consumes its time step. Wait for both the account cooldown and a fresh code.
+        const enrollment = await prisma.userTwoFactor.findUniqueOrThrow({
+            where: { userId: registeredEnvelope.userId },
+            select: { lastUsedStep: true },
+        });
+        assert.ok(Number.isSafeInteger(enrollment.lastUsedStep));
+        const retryAt = Date.now() + Number(otpBlocked.body.retryAfterSeconds) * 1000;
+        const nextStepAt = (enrollment.lastUsedStep + 1) * TOTP_STEP_SECONDS * 1000;
+        await new Promise(resolve => setTimeout(resolve, Math.max(retryAt, nextStepAt) - Date.now() + 50));
+        const loginCode = generateTotpCode(setup.body.secret);
+        assert.equal((await validOTP(loginCode)).status, 200, 'valid TOTP succeeds after the cooldown');
+
+        const regenerate = await factorRequest('step-up/challenge', { action: 'two_factor_regenerate_codes' });
+        assert.equal(regenerate.status, 200);
+        const regenerateId = regenerate.body.challengeId;
+        const otherSession = await factorRequest('step-up/verify', { challengeId: regenerateId, code: loginCode }, verifiedJar);
+        assert.equal(otherSession.status, 400, 'the settings challenge must belong to the current session');
+        const reusedOtp = await factorRequest('step-up/verify', { challengeId: regenerateId, code: loginCode });
+        assert.equal(reusedOtp.status, 400, 'a recent login code cannot also confirm a settings change');
+        assert.equal(reusedOtp.body.code, 'TOTP_ALREADY_USED');
+        const oldBackupCode = enabled.body.recoveryCodes[0];
+        const regenerated = await factorRequest('step-up/verify', { challengeId: regenerateId, recoveryCode: oldBackupCode });
+        assert.equal(regenerated.status, 200);
+        assert.equal(regenerated.body.enabled, true);
+        assert.equal(regenerated.body.recoveryCodes.length, 8);
+        assert.equal((await factorRequest('step-up/verify', { challengeId: regenerateId, recoveryCode: oldBackupCode })).status, 400);
+
+        const disable = await factorRequest('step-up/challenge', { action: 'two_factor_disable' });
+        assert.equal(disable.status, 200);
+        const disableId = disable.body.challengeId;
+        const badBackup = await factorRequest('step-up/verify', { challengeId: disableId, recoveryCode: oldBackupCode });
+        assert.equal(badBackup.status, 400, 'a replaced backup code cannot disable 2FA');
+        const disabled = await factorRequest('step-up/verify', { challengeId: disableId, recoveryCode: regenerated.body.recoveryCodes[0] });
+        assert.equal(disabled.status, 200);
+        assert.equal(disabled.body.enabled, false);
+        assert.equal(disabled.body.recoveryCodesRemaining, 0);
+        assert.equal((await request('/api/auth/session/status', { cookieJar })).status, 204);
+        assert.equal((await request('/api/auth/session/status', { cookieJar: verifiedJar })).status, 401);
+        assert.equal((await factorRequest('step-up/challenge', { action: 'two_factor_disable' })).status, 409);
 
         console.log('PASS: integration hardening checks verified');
     } finally {

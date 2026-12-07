@@ -1,9 +1,11 @@
+const { logFailure } = require('../lib/secretSecurity');
 require('dotenv').config();
 
 const prisma = require('../prisma/client');
 const { encryptAtRest } = require('../lib/security');
 
 const AT_REST_PREFIX = 'enc:v1:';
+const FOLDER_ENVELOPE_PREFIX = 'zkf2:';
 
 function normalizeFolder(value) {
     return typeof value === 'string' ? value.trim() : '';
@@ -12,7 +14,7 @@ function normalizeFolder(value) {
 function shouldEncryptFolder(value) {
     const normalized = normalizeFolder(value);
     if (!normalized) return false;
-    return !normalized.startsWith(AT_REST_PREFIX);
+    return !normalized.startsWith(AT_REST_PREFIX) && !normalized.startsWith(FOLDER_ENVELOPE_PREFIX);
 }
 
 async function main() {
@@ -42,7 +44,7 @@ async function main() {
 
 main()
     .catch((error) => {
-        console.error('[vault-folder-at-rest-migration] failed', error);
+        logFailure('[vault-folder-at-rest-migration] failed');
         process.exitCode = 1;
     })
     .finally(async () => {

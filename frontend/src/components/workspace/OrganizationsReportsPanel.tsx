@@ -1,4 +1,5 @@
-import { RefreshCw } from 'lucide-react';
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
+
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type {
@@ -101,13 +102,13 @@ export function OrganizationsReportsPanel({
 }: OrganizationsReportsPanelProps) {
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-white/10 bg-slate-950/35 p-3">
+      <div className="rounded-xl border border-border bg-card p-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs uppercase tracking-[0.12em] text-slate-300">Filter Shortcuts (This Page)</p>
+          <p className="text-xs uppercase tracking-[0.12em] text-muted-foreground">Filter Shortcuts (This Page)</p>
           <Button
             type="button"
             variant="outline"
-            className="h-8 border-white/10 bg-slate-900/60 px-3 text-xs text-slate-200 hover:bg-slate-900"
+            className="h-8 border-border bg-card px-3 text-xs text-foreground hover:bg-card"
             onClick={onCopyCurrentViewLink}
           >
             Copy view link
@@ -119,8 +120,8 @@ export function OrganizationsReportsPanel({
             onClick={() => onNavigateToTab('reports', 'admin_activity')}
             className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
               activeFocus === 'admin_activity'
-                ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
-                : 'border-white/10 bg-slate-900/50 text-slate-200 hover:border-white/25 hover:bg-slate-900/70'
+                ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-700'
+                : 'border-border bg-card text-foreground hover:border-border hover:bg-card'
             }`}
           >
             Admin Activity
@@ -130,8 +131,8 @@ export function OrganizationsReportsPanel({
             onClick={() => onNavigateToTab('reports', 'member_access')}
             className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
               activeFocus === 'member_access'
-                ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
-                : 'border-white/10 bg-slate-900/50 text-slate-200 hover:border-white/25 hover:bg-slate-900/70'
+                ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-700'
+                : 'border-border bg-card text-foreground hover:border-border hover:bg-card'
             }`}
           >
             Member Access
@@ -141,8 +142,8 @@ export function OrganizationsReportsPanel({
             onClick={() => onNavigateToTab('reports', 'mfa_compliance')}
             className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
               activeFocus === 'mfa_compliance'
-                ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
-                : 'border-white/10 bg-slate-900/50 text-slate-200 hover:border-white/25 hover:bg-slate-900/70'
+                ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-700'
+                : 'border-border bg-card text-foreground hover:border-border hover:bg-card'
             }`}
           >
             MFA Compliance
@@ -152,40 +153,40 @@ export function OrganizationsReportsPanel({
             onClick={() => onNavigateToTab('reports', 'audit_events')}
             className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
               activeFocus === 'audit_events'
-                ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
-                : 'border-white/10 bg-slate-900/50 text-slate-200 hover:border-white/25 hover:bg-slate-900/70'
+                ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-700'
+                : 'border-border bg-card text-foreground hover:border-border hover:bg-card'
             }`}
           >
             Audit Events
           </button>
         </div>
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <p className="text-[11px] uppercase tracking-[0.12em] text-slate-400">Open Panels</p>
+          <p className="text-[11px] uppercase tracking-[0.12em] text-muted-foreground">Open Panels</p>
           <button
             type="button"
             onClick={() => onNavigateToTab('security-center')}
-            className="rounded-full border border-white/10 bg-slate-900/50 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-slate-900/70"
+            className="rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold text-foreground transition hover:border-border hover:bg-card"
           >
             Open Security Center
           </button>
           <button
             type="button"
             onClick={() => onNavigateToTab('audit-logs', 'recent')}
-            className="rounded-full border border-white/10 bg-slate-900/50 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-slate-900/70"
+            className="rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold text-foreground transition hover:border-border hover:bg-card"
           >
             Open Audit Logs
           </button>
           <button
             type="button"
             onClick={() => onNavigateToTab('policies')}
-            className="rounded-full border border-white/10 bg-slate-900/50 px-3 py-1 text-xs font-semibold text-slate-200 transition hover:border-white/25 hover:bg-slate-900/70"
+            className="rounded-full border border-border bg-card px-3 py-1 text-xs font-semibold text-foreground transition hover:border-border hover:bg-card"
           >
             Open Policies
           </button>
         </div>
       </div>
       {activeFocus ? (
-        <div className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100">
+        <div className="inline-flex items-center gap-2 rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-700">
           Filter: {activeFocus}
           <button type="button" className="underline underline-offset-2" onClick={() => onNavigateToTab('reports')}>
             Clear
@@ -196,7 +197,7 @@ export function OrganizationsReportsPanel({
         <select
           value={reportType}
           onChange={(event) => onReportTypeChange(event.target.value as OrganizationReportTypeExtended)}
-          className="h-10 rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
+          className="h-10 rounded-md border border-border bg-card px-3 text-sm text-foreground"
         >
           {reportTypeOptions.map((option) => (
             <option key={option.value} value={option.value}>{option.label}</option>
@@ -205,7 +206,7 @@ export function OrganizationsReportsPanel({
         <select
           value={reportRangeDays}
           onChange={(event) => onReportRangeDaysChange(event.target.value as '7' | '30' | '90')}
-          className="h-10 rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
+          className="h-10 rounded-md border border-border bg-card px-3 text-sm text-foreground"
         >
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>
@@ -214,7 +215,7 @@ export function OrganizationsReportsPanel({
         <select
           value={reportRoleFilter}
           onChange={(event) => onReportRoleFilterChange(event.target.value as 'all' | OrganizationRole)}
-          className="h-10 rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
+          className="h-10 rounded-md border border-border bg-card px-3 text-sm text-foreground"
         >
           <option value="all">All roles</option>
           {roleOptions.map((role) => (
@@ -225,18 +226,18 @@ export function OrganizationsReportsPanel({
           value={reportActionFilter}
           onChange={(event) => onReportActionFilterChange(event.target.value)}
           placeholder="Filter action/member/vault..."
-          className="bg-slate-950/70 border-white/10"
+          className="bg-card border-border"
         />
         <Input
           value={reportTargetTypeFilter}
           onChange={(event) => onReportTargetTypeFilterChange(event.target.value)}
           placeholder="Target type filter (vault/member/policy...)"
-          className="bg-slate-950/70 border-white/10"
+          className="bg-card border-border"
         />
         <select
           value={selectedReportTemplateId}
           onChange={(event) => onSelectedReportTemplateIdChange(event.target.value)}
-          className="h-10 rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
+          className="h-10 rounded-md border border-border bg-card px-3 text-sm text-foreground"
         >
           <option value="">Select template</option>
           {reportTemplates.map((template) => (
@@ -249,7 +250,7 @@ export function OrganizationsReportsPanel({
           <Button
             type="button"
             variant="outline"
-            className="flex-1 border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
+            className="flex-1 border-border bg-card text-foreground hover:bg-card"
             onClick={onRefreshData}
           >
             Refresh
@@ -260,27 +261,27 @@ export function OrganizationsReportsPanel({
             onClick={onGenerateReport}
             disabled={isGeneratingServerReport || !selectedOrganizationId}
           >
-            {isGeneratingServerReport ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
+            {isGeneratingServerReport ? <ZeroKeyMark  className="mr-2 h-4 w-4" /> : null}
             Generate
           </Button>
           <Button
             type="button"
             variant="outline"
-            className="flex-1 border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
+            className="flex-1 border-border bg-card text-foreground hover:bg-card"
             onClick={onSaveTemplate}
             disabled={isReportTemplateBusy || !selectedOrganizationId || !canManageReportTemplates}
           >
-            {isReportTemplateBusy ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
+            {isReportTemplateBusy ? <ZeroKeyMark  className="mr-2 h-4 w-4" /> : null}
             Save Template
           </Button>
           <Button
             type="button"
             variant="outline"
-            className="flex-1 border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
+            className="flex-1 border-border bg-card text-foreground hover:bg-card"
             onClick={onCreateWeeklySchedule}
             disabled={isReportScheduleBusy || !selectedOrganizationId || !canCreateReportSchedules}
           >
-            {isReportScheduleBusy ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : null}
+            {isReportScheduleBusy ? <ZeroKeyMark  className="mr-2 h-4 w-4" /> : null}
             Weekly Schedule
           </Button>
           <Button type="button" className="flex-1 bg-cyan-500 text-black hover:bg-cyan-400" onClick={onExportCsv}>
@@ -290,14 +291,14 @@ export function OrganizationsReportsPanel({
       </div>
 
       <div className="grid gap-3 xl:grid-cols-2">
-        <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
+        <div className="rounded-xl border border-border bg-card p-3">
           <div className="flex items-center justify-between gap-2">
-            <p className="text-xs uppercase tracking-[0.14em] text-slate-400">Saved Templates</p>
+            <p className="text-xs uppercase tracking-[0.14em] text-muted-foreground">Saved Templates</p>
             <Button
               type="button"
               size="sm"
               variant="outline"
-              className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
+              className="border-border bg-card text-foreground hover:bg-card"
               onClick={onApplySelectedTemplate}
               disabled={!selectedReportTemplate}
             >
@@ -305,15 +306,15 @@ export function OrganizationsReportsPanel({
             </Button>
           </div>
           {isReportTemplatesLoading ? (
-            <p className="mt-2 text-xs text-slate-400">Loading templates...</p>
+            <p className="mt-2 text-xs text-muted-foreground">Loading templates...</p>
           ) : reportTemplates.length === 0 ? (
-            <p className="mt-2 text-xs text-slate-400">No saved templates yet.</p>
+            <p className="mt-2 text-xs text-muted-foreground">No saved templates yet.</p>
           ) : (
             <div className="mt-2 space-y-2">
               {reportTemplates.slice(0, 4).map((template) => (
-                <div key={template.id} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-                  <p className="text-xs font-semibold text-white">{template.name}</p>
-                  <p className="mt-1 text-[11px] text-slate-400">
+                <div key={template.id} className="rounded-lg border border-border zk-org-inset px-3 py-2">
+                  <p className="text-xs font-semibold text-foreground">{template.name}</p>
+                  <p className="mt-1 text-[11px] text-muted-foreground">
                     {template.type.replace(/_/g, ' ')} | {template.rangeDays}d | role:{template.roleFilter}
                   </p>
                 </div>
@@ -321,20 +322,20 @@ export function OrganizationsReportsPanel({
             </div>
           )}
         </div>
-        <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
-          <p className="text-xs uppercase tracking-[0.14em] text-slate-400">Schedules</p>
+        <div className="rounded-xl border border-border bg-card p-3">
+          <p className="text-xs uppercase tracking-[0.14em] text-muted-foreground">Schedules</p>
           {isReportSchedulesLoading ? (
-            <p className="mt-2 text-xs text-slate-400">Loading schedules...</p>
+            <p className="mt-2 text-xs text-muted-foreground">Loading schedules...</p>
           ) : reportSchedules.length === 0 ? (
-            <p className="mt-2 text-xs text-slate-400">No report schedules yet.</p>
+            <p className="mt-2 text-xs text-muted-foreground">No report schedules yet.</p>
           ) : (
             <div className="mt-2 space-y-2">
               {reportSchedules.slice(0, 4).map((schedule) => (
-                <div key={schedule.id} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
+                <div key={schedule.id} className="rounded-lg border border-border zk-org-inset px-3 py-2">
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <p className="text-xs font-semibold text-white">{schedule.name}</p>
-                      <p className="mt-1 text-[11px] text-slate-400">
+                      <p className="text-xs font-semibold text-foreground">{schedule.name}</p>
+                      <p className="mt-1 text-[11px] text-muted-foreground">
                         {schedule.frequency} | {schedule.timeOfDayUtc} UTC | last: {formatDateTime(schedule.lastRunAt || null)}
                       </p>
                     </div>
@@ -342,11 +343,11 @@ export function OrganizationsReportsPanel({
                       type="button"
                       size="sm"
                       variant="outline"
-                      className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
+                      className="border-border bg-card text-foreground hover:bg-card"
                       onClick={() => onRunScheduleNow(schedule.id)}
                       disabled={runningReportScheduleId === schedule.id || !selectedOrganizationId || !canRunReportSchedules}
                     >
-                      {runningReportScheduleId === schedule.id ? <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
+                      {runningReportScheduleId === schedule.id ? <ZeroKeyMark  className="mr-1 h-3.5 w-3.5" /> : null}
                       Run now
                     </Button>
                   </div>
@@ -358,30 +359,30 @@ export function OrganizationsReportsPanel({
       </div>
 
       <div className="grid gap-3 md:grid-cols-3">
-        <div className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-3 py-3 text-xs text-cyan-100">
-          Rows: <span className="font-semibold text-white">{reportRows.length}</span>
+        <div className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-3 py-3 text-xs text-cyan-700">
+          Rows: <span className="font-semibold text-foreground">{reportRows.length}</span>
         </div>
-        <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/10 px-3 py-3 text-xs text-indigo-100">
-          Columns: <span className="font-semibold text-white">{reportColumns.length}</span>
+        <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/10 px-3 py-3 text-xs text-indigo-700">
+          Columns: <span className="font-semibold text-foreground">{reportColumns.length}</span>
         </div>
-        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 text-xs text-emerald-100">
-          Range: <span className="font-semibold text-white">Last {reportRangeLimitDays} day(s)</span>
+        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 text-xs text-emerald-700">
+          Range: <span className="font-semibold text-foreground">Last {reportRangeLimitDays} day(s)</span>
         </div>
-        <div className="rounded-lg border border-violet-500/25 bg-violet-500/10 px-3 py-3 text-xs text-violet-100">
-          Source: <span className="font-semibold text-white">{hasServerGeneratedReport ? 'server snapshot' : 'local fallback'}</span>
+        <div className="rounded-lg border border-violet-500/25 bg-violet-500/10 px-3 py-3 text-xs text-violet-700">
+          Source: <span className="font-semibold text-foreground">{hasServerGeneratedReport ? 'server snapshot' : 'local fallback'}</span>
         </div>
       </div>
 
-      <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
+      <div className="rounded-xl border border-border bg-card p-3">
         {reportRows.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-white/15 bg-black/20 p-4">
-            <p className="text-sm font-semibold text-white">No report rows for selected filters.</p>
-            <p className="mt-1 text-xs text-slate-400">Try broader date range, clear action filter, or switch report type.</p>
+          <div className="rounded-xl border border-dashed border-border zk-org-inset p-4">
+            <p className="text-sm font-semibold text-foreground">No report rows for selected filters.</p>
+            <p className="mt-1 text-xs text-muted-foreground">Try broader date range, clear action filter, or switch report type.</p>
             <div className="mt-3 flex flex-wrap gap-2">
-              <Button type="button" variant="outline" className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900" onClick={() => onReportRangeDaysChange('30')}>
+              <Button type="button" variant="outline" className="border-border bg-card text-foreground hover:bg-card" onClick={() => onReportRangeDaysChange('30')}>
                 Use Last 30 Days
               </Button>
-              <Button type="button" variant="outline" className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900" onClick={() => onReportActionFilterChange('')}>
+              <Button type="button" variant="outline" className="border-border bg-card text-foreground hover:bg-card" onClick={() => onReportActionFilterChange('')}>
                 Clear Action Filter
               </Button>
             </div>
@@ -392,7 +393,7 @@ export function OrganizationsReportsPanel({
               <thead>
                 <tr>
                   {reportColumns.map((column) => (
-                    <th key={column} className="border-b border-white/10 px-3 py-2 text-[11px] uppercase tracking-[0.14em] text-slate-400">
+                    <th key={column} className="border-b border-border px-3 py-2 text-[11px] uppercase tracking-[0.14em] text-muted-foreground">
                       {column.replace(/_/g, ' ')}
                     </th>
                   ))}
@@ -400,9 +401,9 @@ export function OrganizationsReportsPanel({
               </thead>
               <tbody>
                 {reportRows.slice(0, 20).map((row, index) => (
-                  <tr key={`report-row-${index}`} className="border-b border-white/5">
+                  <tr key={`report-row-${index}`} className="border-b border-border">
                     {reportColumns.map((column) => (
-                      <td key={`${index}:${column}`} className="px-3 py-2 text-xs text-slate-200">
+                      <td key={`${index}:${column}`} className="px-3 py-2 text-xs text-foreground">
                         {String(row[column] ?? '')}
                       </td>
                     ))}
@@ -411,7 +412,7 @@ export function OrganizationsReportsPanel({
               </tbody>
             </table>
             {reportRows.length > 20 ? (
-              <p className="mt-3 text-xs text-slate-500">Showing first 20 rows. Export CSV for full dataset.</p>
+              <p className="mt-3 text-xs text-muted-foreground">Showing first 20 rows. Export CSV for full dataset.</p>
             ) : null}
           </div>
         )}

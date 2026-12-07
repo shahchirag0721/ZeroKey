@@ -1,7 +1,12 @@
 const assert = require('node:assert/strict');
+const { once } = require('node:events');
 const crypto = require('node:crypto');
 const http = require('node:http');
 const { argon2id } = require('@noble/hashes/argon2.js');
+require('../lib/disposableTestDatabase').assertDisposableSqliteTarget();
+const { buildEmailIdentity } = require('../lib/security');
+const { generateSecret } = require('../lib/secretSecurity');
+const { createCsrfToken, createSessionToken, hashSessionToken, SESSION_COOKIE_NAME, CSRF_COOKIE_NAME } = require('../lib/session');
 
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
@@ -132,6 +137,7 @@ function request(path, options = {}) {
                 path: `${url.pathname}${url.search}`,
                 method,
                 headers,
+                signal: AbortSignal.timeout(10_000),
             },
             (res) => {
                 const chunks = [];
@@ -181,7 +187,7 @@ async function registerUser(email, masterPassword, recoveryKey) {
     return userId;
 }
 
-async function createShareLink(userId, token, label) {
+async function createShareLink(userId, token, label, overrides = {}) {
     return prisma.secretShareLink.create({
         data: {
             userId,
@@ -196,21 +202,28 @@ async function createShareLink(userId, token, label) {
             sealedShareKeyNonce: toBase64(crypto.randomBytes(12)),
             recipientPublicKey: toBase64Url(crypto.randomBytes(65)),
             senderEphemeralPublicKey: toBase64Url(crypto.randomBytes(65)),
-            maxViews: 10,
-            viewCount: 0,
+            maxViews: overrides.maxViews || 10,
+            viewCount: overrides.viewCount || 0,
             expiresAt: new Date(Date.now() + 60 * 60 * 1000),
         },
     });
 }
 
+async function sessionHeaders(userId, label) {
+    const device = await prisma.userDevice.create({ data: { userId, deviceId: label, deviceNumber: 99, label } });
+    const session = createSessionToken();
+    const csrf = createCsrfToken();
+    await prisma.userSession.create({ data: {
+        userId, deviceId: device.id, sessionTokenHash: hashSessionToken(session), csrfTokenHash: hashSessionToken(csrf),
+        expiresAt: new Date(Date.now() + 300_000),
+    } });
+    return { cookie: `${SESSION_COOKIE_NAME}=${session}; ${CSRF_COOKIE_NAME}=${csrf}`, 'x-csrf-token': csrf, 'x-device-id': label };
+}
+
 async function run() {
-    const app = createApp();
-    const server = await new Promise((resolve) => {
-        const instance = app.listen(0, () => resolve(instance));
-    });
-    const address = server.address();
-    const actualPort = typeof address === 'object' && address ? address.port : 0;
-    baseUrl = `http://127.0.0.1:${actualPort}`;
+    const server = createApp().listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
 
     try {
         const email = `share-replay-${Date.now()}@example.com`;
@@ -222,8 +235,15 @@ async function run() {
 
         const tokenA = buildToken();
         const tokenB = buildToken();
+        const tokenC = buildToken();
         await createShareLink(userId, tokenA, 'Replay Test A');
-        await createShareLink(userId, tokenB, 'Replay Test B');
+        const shareB = await createShareLink(userId, tokenB, 'Replay Test B');
+        await createShareLink(userId, tokenC, 'Max Views Race Test', { maxViews: 1 });
+        const meta = await request(`/api/share/public/${tokenA}/meta`);
+        assert.equal(meta.status, 200);
+        assert.deepEqual(Object.keys(meta.body.share).sort(), ['expiresAt', 'itemLabel', 'itemType', 'maxViews', 'remainingViews',
+            'requiresAccessCode', 'shareCryptoVersion', 'shareMode', 'status', 'token', 'viewCount']);
+        assert.equal(meta.body.share.viewCount, 0);
 
         const challengeA = await request(`/api/share/public/${tokenA}/open/challenge`, {
             method: 'POST',
@@ -311,16 +331,95 @@ async function run() {
         });
         assert.equal(expiredOpen.status, 400, 'expired challenge should fail');
 
-        const [finalA, finalB] = await Promise.all([
+        const [maxViewChallengeA, maxViewChallengeB] = await Promise.all([
+            request(`/api/share/public/${tokenC}/open/challenge`, {
+                method: 'POST',
+                headers: {
+                    'user-agent': 'share-replay-suite/1.0',
+                },
+            }),
+            request(`/api/share/public/${tokenC}/open/challenge`, {
+                method: 'POST',
+                headers: {
+                    'user-agent': 'share-replay-suite/1.0',
+                },
+            }),
+        ]);
+        assert.equal(maxViewChallengeA.status, 200, 'first max-view challenge should be issued');
+        assert.equal(maxViewChallengeB.status, 200, 'second max-view challenge should be issued');
+
+        const maxViewOpenResults = await Promise.all([
+            request(`/api/share/public/${tokenC}/open`, {
+                method: 'POST',
+                headers: {
+                    'user-agent': 'share-replay-suite/1.0',
+                },
+                body: {
+                    openChallengeId: String(maxViewChallengeA.body?.challengeId || '').trim(),
+                },
+            }),
+            request(`/api/share/public/${tokenC}/open`, {
+                method: 'POST',
+                headers: {
+                    'user-agent': 'share-replay-suite/1.0',
+                },
+                body: {
+                    openChallengeId: String(maxViewChallengeB.body?.challengeId || '').trim(),
+                },
+            }),
+        ]);
+        assert.deepEqual(
+            maxViewOpenResults.map((entry) => entry.status).sort((left, right) => left - right),
+            [200, 410],
+            'concurrent opens must allow exactly one maxViews=1 reveal'
+        );
+
+        const [finalA, finalB, finalC] = await Promise.all([
             prisma.secretShareLink.findUnique({ where: { token: tokenA } }),
             prisma.secretShareLink.findUnique({ where: { token: tokenB } }),
+            prisma.secretShareLink.findUnique({ where: { token: tokenC } }),
         ]);
         assert.equal(Number(finalA?.viewCount || 0), 1, 'token A should increment exactly once');
         assert.equal(Number(finalB?.viewCount || 0), 0, 'token B should not increment on mismatched challenge');
+        assert.equal(Number(finalC?.viewCount || 0), 1, 'maxViews=1 token should increment exactly once');
+
+        const peer = await prisma.user.create({ data: {
+            ...buildEmailIdentity('share-scope-peer@example.test'), passwordHash: generateSecret(), recoveryHash: generateSecret(),
+        }, select: { id: true } });
+        const peerLink = await createShareLink(peer.id, buildToken(), 'Peer share');
+        const ownerHeaders = await sessionHeaders(userId, 'owner-shares');
+        const peerHeaders = await sessionHeaders(peer.id, 'peer-shares');
+        const owned = await request('/api/share', { headers: ownerHeaders });
+        assert.equal(owned.status, 200);
+        assert.deepEqual(new Set(owned.body.links.map(link => link.token)), new Set([tokenA, tokenB, tokenC]));
+        assert.ok(owned.body.links.every(link => !Object.hasOwn(link, 'sealedShareKey') && !Object.hasOwn(link, 'encryptedPayload')));
+        const peerList = await request('/api/share', { headers: peerHeaders });
+        assert.equal(peerList.status, 200);
+        assert.deepEqual(peerList.body.links.map(link => link.id), [peerLink.id]);
+        const revoke = headers => request(`/api/share/${shareB.id}/revoke`, { method: 'POST', headers, body: {} });
+        assert.equal((await revoke(peerHeaders)).status, 404);
+        assert.deepEqual(await prisma.secretShareLink.findUniqueOrThrow({ where: { id: shareB.id } }), finalB);
+        const ownerRevoke = await revoke(ownerHeaders);
+        assert.equal(ownerRevoke.status, 200);
+        assert.equal(ownerRevoke.body.link.status, 'revoked');
+        assert.ok((await prisma.secretShareLink.findUniqueOrThrow({ where: { id: shareB.id } })).revokedAt);
+        const revokedMeta = await request(`/api/share/public/${tokenB}/meta`);
+        assert.equal(revokedMeta.status, 410);
+        assert.equal(revokedMeta.body.share.status, 'revoked');
+        assert.deepEqual(await prisma.secretShareLink.findUniqueOrThrow({ where: { id: peerLink.id } }), peerLink);
 
         console.log('PASS: share replay defense checks verified');
+        const evidence = {
+            'GET /api/share/public/:token/meta': 'A valid share returned only the documented public metadata. A revoked link returned gone.',
+            'POST /api/share/public/:token/open/challenge': 'Issued scoped challenges for valid synthetic shares.',
+            'POST /api/share/public/:token/open': 'Fresh challenge allowed the owner-prepared encrypted payload. Consumed, expired and mismatched challenges were rejected. One allowed view won under concurrency.',
+            'GET /api/share': 'Authenticated list was account-scoped and excluded ciphertext and sealed key fields.',
+            'POST /api/share/:id/revoke': 'Foreign revocation was rejected with the entire target row intact. The owner revoked the link and public metadata reflected the state.',
+        };
+        console.log(JSON.stringify({ scope: 'disposable-sqlite', scenarios: Object.keys(evidence).length, evidence }));
     } finally {
         await new Promise((resolve) => server.close(resolve));
+        await prisma.$disconnect();
     }
 }
 

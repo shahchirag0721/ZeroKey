@@ -5,6 +5,7 @@ const { argon2id } = require('@noble/hashes/argon2.js');
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
 const { hashSessionToken } = require('../lib/session');
+const { storeStepUpGrant } = require('../middleware/stepUp');
 
 const TEST_PORT = Number(process.env.TEST_PORT || 0);
 let baseUrl = `http://127.0.0.1:${TEST_PORT}`;
@@ -233,6 +234,8 @@ function buildVaultRootRotationPayloadForTest({
             vaultItemId: entry.vaultItemId,
             wrappedItemKey: rewrapped.ciphertext,
             itemKeyWrapNonce: rewrapped.nonce,
+            expectedWrappedItemKey: entry.wrappedItemKey,
+            expectedItemKeyWrapNonce: entry.itemKeyWrapNonce,
             itemEncVersion: Number.isInteger(entry.itemEncVersion) && entry.itemEncVersion > 0
                 ? entry.itemEncVersion
                 : 1,
@@ -375,15 +378,14 @@ async function run() {
             /authenticate|Unsupported state|bad decrypt/i,
             'wrong master password must not decrypt vault root key'
         );
-        await prisma.userSession.updateMany({
-            where: {
-                sessionTokenHash: hashSessionToken(cookieJar.zk_sid),
-            },
-            data: {
-                stepUpAt: new Date(),
-                stepUpMethod: 'test_suite',
-            },
+        const fixtureSession = await prisma.userSession.findUniqueOrThrow({
+            where: { sessionTokenHash: hashSessionToken(cookieJar.zk_sid) },
         });
+        const authorizeFixtureAction = async (action) => {
+            const created = await prisma.$transaction(tx =>
+                storeStepUpGrant(tx, fixtureSession.userId, fixtureSession.id, action, 'test_suite'));
+            assert.equal(created, true, 'fixture must persist its action grant');
+        };
 
         const unlockedVaultKey = unlockVaultKeyFromMaster(masterPassword, loginResult.body.kdfMaterial);
         const itemEnvelope = createVaultItemEnvelope(unlockedVaultKey);
@@ -513,6 +515,7 @@ async function run() {
         });
         assert.equal(archivedCreateResult.response.status, 200, 'archive candidate create should return 200');
 
+        await authorizeFixtureAction('vault_item_delete');
         const archivedDeleteResult = await request(`/api/vault/${archivedItemId}`, {
             method: 'DELETE',
             cookieJar,
@@ -637,6 +640,7 @@ async function run() {
         );
         const rotatedMasterWrap = encryptWithKeyBytes(unlockedVaultKey, newMasterWrapKey);
 
+        await authorizeFixtureAction('rotate_master_key');
         const masterRotateResult = await request('/api/auth/master-key/rotate', {
             method: 'POST',
             cookieJar,
@@ -649,6 +653,8 @@ async function run() {
                 newPassword: rotatedAuthSecret,
                 newVaultKeyWrappedByMaster: rotatedMasterWrap.ciphertext,
                 newMasterWrapNonce: rotatedMasterWrap.nonce,
+                expectedKeyVersion: loginResult.body.kdfMaterial.keyVersion,
+                expectedRootGeneration: loginResult.body.kdfMaterial.rootGeneration,
             }),
         });
         assert.equal(masterRotateResult.response.status, 200, 'master-key rotation should return 200');
@@ -721,6 +727,7 @@ async function run() {
             material: masterRotateResult.body.kdfMaterial,
             itemEnvelopes: preRootRotateEnvelopes,
         });
+        await authorizeFixtureAction('rotate_vault_root_key');
         const rootRotateResult = await request('/api/auth/vault-root-key/rotate', {
             method: 'POST',
             cookieJar,
@@ -735,6 +742,8 @@ async function run() {
                 newVaultKeyWrappedByRecovery: rootRotationPayload.newVaultKeyWrappedByRecovery,
                 newRecoveryWrapNonce: rootRotationPayload.newRecoveryWrapNonce,
                 vaultItemEnvelopeUpdates: rootRotationPayload.vaultItemEnvelopeUpdates,
+                expectedKeyVersion: masterRotateResult.body.kdfMaterial.keyVersion,
+                expectedRootGeneration: masterRotateResult.body.kdfMaterial.rootGeneration,
             }),
         });
         assert.equal(rootRotateResult.response.status, 200, 'vault root key rotation should return 200');

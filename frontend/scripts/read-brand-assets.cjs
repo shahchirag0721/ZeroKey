@@ -1,0 +1,10 @@
+// Read public product-site icon assets for local bundling. Never run in the app.
+const sites={nordpass:'https://nordpass.com',keepass2:'https://keepass.info',keepassx:'https://www.keepassx.org',psono:'https://psono.com',roboform:'https://www.roboform.com',safeincloud:'https://www.safe-in-cloud.com',sticky_password:'https://www.stickypassword.com',msecure:'https://www.msecure.com',passpack:'https://www.passpack.com',password_depot_17:'https://www.password-depot.de',password_safe:'https://pwsafe.org',logmeonce:'https://www.logmeonce.com',password_boss:'https://www.passwordboss.com',yoti:'https://www.yoti.com',securesafe:'https://www.securesafe.com',saferpass:'https://saferpass.com',clipperz:'https://clipperz.is',splashid:'https://splashid.com',true_key:'https://www.truekey.com'};
+async function read(url){const r=await fetch(url,{signal:AbortSignal.timeout(6500)});if(!r.ok)throw Error('Unavailable');return r;}
+async function icon(id,base){
+  const urls=[base+'/favicon.ico'];
+  try{const r=await read(base);const page=await r.text();for(const tag of page.match(/<link\b[^>]*>/gi)||[]){if(!/rel\s*=\s*["'][^"']*icon/i.test(tag))continue;const href=tag.match(/href\s*=\s*["']([^"']+)/i)?.[1];if(href){const url=new URL(href,r.url);if(url.protocol==='https:'&&!/^(localhost|127\.|10\.|192\.168\.)/.test(url.hostname))urls.unshift(url.href);}}}catch{}
+  for(const url of [...new Set(urls)].slice(0,4))try{const r=await read(url),b=Buffer.from(await r.arrayBuffer());if(b.length>90000)continue;const head=b.subarray(0,4).toString('hex');let mime=head==='00000100'?'image/x-icon':head==='89504e47'?'image/png':null;let svg=b.toString('utf8');if(!mime&&svg.includes('<svg')&&!/<script|<foreignObject|\bon\w+\s*=|(?:href|src)=["']https?:/i.test(svg))mime='image/svg+xml';if(mime)return{id,ok:true,url:r.url,data:'data:'+mime+';base64,'+b.toString('base64')};}catch{}
+  return{id,ok:false};
+}
+Promise.all(Object.entries(sites).map(([id,base])=>icon(id,base))).then(result=>console.log(JSON.stringify(result)));

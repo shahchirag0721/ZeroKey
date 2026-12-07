@@ -1,11 +1,12 @@
 const assert = require('node:assert/strict');
+require('../lib/disposableTestDatabase').assertDisposableSqliteTarget();
 const crypto = require('node:crypto');
+const { once } = require('node:events');
 const http = require('node:http');
 const { argon2id } = require('@noble/hashes/argon2.js');
 
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
-const { hashSessionToken } = require('../lib/session');
 
 const AUTH_PROFILE = {
     memoryKib: 32 * 1024,
@@ -166,6 +167,7 @@ function request(path, options = {}) {
                 path: `${url.pathname}${url.search}`,
                 method,
                 headers,
+                signal: AbortSignal.timeout(10_000),
             },
             (res) => {
                 const chunks = [];
@@ -235,20 +237,21 @@ async function registerAndLogin({ email, masterPassword, recoveryKey, deviceId }
     return {
         userId: String(registerRes.body.userId || ''),
         cookieJar,
+        authSecret,
     };
 }
 
-async function markSessionStepUp(cookieJar) {
-    const sessionToken = String(cookieJar?.zk_sid || '').trim();
-    assert.ok(sessionToken, 'session token is required');
-
-    await prisma.userSession.update({
-        where: { sessionTokenHash: hashSessionToken(sessionToken) },
-        data: {
-            stepUpAt: new Date(),
-            stepUpMethod: 'test_suite',
-        },
+async function performEmergencyStepUp({ cookieJar, authSecret }) {
+    const headers = { 'x-csrf-token': cookieJar.zk_csrf };
+    const challenge = await request('/api/auth/step-up/challenge', {
+        method: 'POST', cookieJar, headers, body: { action: 'emergency_approve' },
     });
+    assert.equal(challenge.status, 200, 'emergency step-up challenge should be issued');
+    const verification = await request('/api/auth/step-up/verify', {
+        method: 'POST', cookieJar, headers, body: { challengeId: challenge.body.challengeId, authSecret },
+    });
+    assert.equal(verification.status, 200, 'emergency step-up should verify the derived credential');
+    assert.equal(verification.body.action, 'emergency_approve');
 }
 
 function buildPackagePayload() {
@@ -262,13 +265,9 @@ function buildPackagePayload() {
 }
 
 async function run() {
-    const app = createApp();
-    const server = await new Promise((resolve) => {
-        const instance = app.listen(0, () => resolve(instance));
-    });
-    const address = server.address();
-    const actualPort = typeof address === 'object' && address ? address.port : 0;
-    baseUrl = `http://127.0.0.1:${actualPort}`;
+    const server = createApp().listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    baseUrl = `http://127.0.0.1:${server.address().port}`;
 
     try {
         const ownerEmail = `ea-owner-${Date.now()}@example.com`;
@@ -304,12 +303,22 @@ async function run() {
         assert.ok(requestId, 'emergency request id missing');
         assert.equal(Boolean(createRes.body?.request?.hasEmergencyPackage), true, 'package should be attached at create');
 
+        await prisma.emergencyAccessRequest.update({ where: { id: requestId }, data: { granteeUserId: null } });
         const incomingSnapshot = await request('/api/emergency-access', {
             cookieJar: grantee.cookieJar,
         });
         assert.equal(incomingSnapshot.status, 200, 'grantee snapshot load failed');
         const incoming = Array.isArray(incomingSnapshot.body?.incoming) ? incomingSnapshot.body.incoming : [];
         assert.ok(incoming.some((entry) => String(entry?.id || '') === requestId), 'incoming request not found for grantee');
+        assert.equal((await prisma.emergencyAccessRequest.findUnique({ where: { id: requestId } })).granteeUserId, null,
+            'reading incoming emergency requests must not bind ownership');
+        const requestBeforeDecline = await prisma.emergencyAccessRequest.findUniqueOrThrow({ where: { id: requestId } });
+        const declineAsOwner = await request(`/api/emergency-access/${requestId}/decline`, {
+            method: 'POST', cookieJar: owner.cookieJar,
+            headers: { 'x-csrf-token': owner.cookieJar.zk_csrf }, body: {},
+        });
+        assert.equal(declineAsOwner.status, 404, 'a request owner must not act as the grantee');
+        assert.deepEqual(await prisma.emergencyAccessRequest.findUniqueOrThrow({ where: { id: requestId } }), requestBeforeDecline);
 
         const preStepUpFetch = await request(`/api/emergency-access/${requestId}/package`, {
             cookieJar: grantee.cookieJar,
@@ -317,7 +326,7 @@ async function run() {
         assert.equal(preStepUpFetch.status, 403, 'package fetch should require step-up first');
         assert.equal(Boolean(preStepUpFetch.body?.stepUpRequired), true, 'step-up gate payload missing');
 
-        await markSessionStepUp(grantee.cookieJar);
+        await performEmergencyStepUp(grantee);
         const lockedBeforeApproval = await request(`/api/emergency-access/${requestId}/package`, {
             cookieJar: grantee.cookieJar,
         });
@@ -333,6 +342,8 @@ async function run() {
         });
         assert.equal(approveRes.status, 200, 'approve failed');
         assert.equal(String(approveRes.body?.request?.status || ''), 'approved', 'request status should be approved');
+        assert.equal((await prisma.emergencyAccessRequest.findUnique({ where: { id: requestId } })).granteeUserId, grantee.userId,
+            'approval must bind the verified recipient');
 
         const lockedDuringWaitWindow = await request(`/api/emergency-access/${requestId}/package`, {
             cookieJar: grantee.cookieJar,
@@ -374,7 +385,7 @@ async function run() {
         });
         assert.equal(ownerPackageUpdateWithoutStepUp.status, 403, 'owner package update should require step-up');
 
-        await markSessionStepUp(owner.cookieJar);
+        await performEmergencyStepUp(owner);
         const ownerPackageUpdateWithStepUp = await request(`/api/emergency-access/${requestId}/package`, {
             method: 'POST',
             cookieJar: owner.cookieJar,
@@ -385,7 +396,40 @@ async function run() {
         });
         assert.equal(ownerPackageUpdateWithStepUp.status, 200, 'owner package update with step-up should succeed');
 
+        const revoke = (actor) => request(`/api/emergency-access/${requestId}/revoke`, {
+            method: 'POST', cookieJar: actor.cookieJar, headers: { 'x-csrf-token': actor.cookieJar.zk_csrf }, body: {},
+        });
+        const loadRequest = () => prisma.emergencyAccessRequest.findUniqueOrThrow({ where: { id: requestId } });
+        const beforeRevoke = await loadRequest();
+        assert.equal((await revoke(grantee)).status, 404, 'the grantee cannot revoke on the owner’s behalf');
+        assert.deepEqual(await loadRequest(), beforeRevoke);
+
+        const ownerRevokes = await Promise.all([revoke(owner), revoke(owner)]);
+        assert.deepEqual(ownerRevokes.map(result => result.status).sort(), [200, 409]);
+        const revokedRequest = await loadRequest();
+        assert.equal(revokedRequest.status, 'revoked');
+        assert.ok(revokedRequest.revokedAt instanceof Date);
+        assert.equal(await prisma.activityEvent.count({ where: {
+            userId: owner.userId, action: 'emergency_access_revoked', targetId: requestId,
+        } }), 1);
+
+        await performEmergencyStepUp(grantee);
+        const revokedFetch = await request(`/api/emergency-access/${requestId}/package`, { cookieJar: grantee.cookieJar });
+        assert.equal(revokedFetch.status, 409);
+        assert.equal(Object.hasOwn(revokedFetch.body, 'package'), false);
+        assert.deepEqual(await loadRequest(), revokedRequest);
+
         console.log('PASS: emergency package flow verified (step-up + wait-window + ciphertext-only release).');
+        const evidence = {
+            'POST /api/emergency-access/request': 'Owner created an emergency request with the encrypted package through the HTTP handler.',
+            'GET /api/emergency-access': 'The named grantee loaded the invitation without binding or mutating the pending request.',
+            'POST /api/emergency-access/:id/decline': 'An owner acting as grantee was denied. The full request record stayed unchanged.',
+            'POST /api/emergency-access/:id/approve': 'An authorized grantee approved with action-specific step-up and became the bound recipient.',
+            'GET /api/emergency-access/:id/package': 'Recipient retrieval required step-up, approval and wait-window completion. Successful release served ciphertext and persisted its release timestamp. Revocation blocked subsequent retrieval even after fresh step-up.',
+            'POST /api/emergency-access/:id/package': 'Owner replacement was denied without step-up and succeeded with the authorized grant.',
+            'POST /api/emergency-access/:id/revoke': 'Recipient revocation was denied with unchanged state. Concurrent owner revocations produced one transition, one audit event and one conflict.',
+        };
+        console.log(JSON.stringify({ scope: 'disposable-sqlite', scenarios: Object.keys(evidence).length, evidence }));
     } finally {
         await new Promise((resolve) => server.close(resolve));
     }

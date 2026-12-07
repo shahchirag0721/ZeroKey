@@ -1,60 +1,61 @@
-import { useEffect } from 'react';
-import { gsap } from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-import HeroSection from '@/sections/HeroSection';
-import FeaturesSection from '@/sections/FeaturesSection';
-import ZeroKnowledgeInfoSection from '@/sections/ZeroKnowledgeInfoSection';
-import PasswordGeneratorSection from '@/sections/PasswordGeneratorSection';
-import HowItWorksSection from '@/sections/HowItWorksSection';
-import SecuritySection from '@/sections/SecuritySection';
-import TestimonialsSection from '@/sections/TestimonialsSection';
+import { useEffect, useRef } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
+import {
+  EverydaySection, MarketingCTA, MarketingFAQ, MarketingFooter, MarketingHero,
+  MarketingSecurity, ProductSection, type LandingMode,
+} from '@/components/marketing/MarketingSections';
 import PricingSection from '@/sections/PricingSection';
-import FAQSection from '@/sections/FAQSection';
-import CTASection from '@/sections/CTASection';
-import Footer from '@/sections/Footer';
-
-gsap.registerPlugin(ScrollTrigger);
+import '@/styles/marketing.css';
 
 export default function LandingPage() {
-  useEffect(() => {
-    // Initialize scroll animations
-    const ctx = gsap.context(() => {
-      // Animate sections on scroll
-      gsap.utils.toArray<HTMLElement>('.animate-on-scroll').forEach((section) => {
-        gsap.fromTo(
-          section,
-          { opacity: 0, y: 50 },
-          {
-            opacity: 1,
-            y: 0,
-            duration: 0.8,
-            ease: 'power3.out',
-            scrollTrigger: {
-              trigger: section,
-              start: 'top 80%',
-              toggleActions: 'play none none none',
-            },
-          }
-        );
-      });
-    });
+  const location = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const mainRef = useRef<HTMLElement>(null);
+  const mode: LandingMode = searchParams.get('mode') === 'personal' ? 'personal' : 'business';
 
-    return () => ctx.revert();
+  const changeMode = (nextMode: LandingMode) => {
+    const nextParams = new URLSearchParams(searchParams);
+    nextParams.set('mode', nextMode);
+    setSearchParams(nextParams, { preventScrollReset: true });
+  };
+
+  useEffect(() => {
+    let targetId = location.pathname === '/pricing' ? 'pricing' : '';
+    if (location.hash) {
+      try { targetId = decodeURIComponent(location.hash.slice(1)); }
+      catch { return; }
+    }
+    if (!targetId) return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById(targetId)?.scrollIntoView({ behavior: 'instant', block: 'start' });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [location.hash, location.pathname, mode]);
+
+  useEffect(() => {
+    if (!('IntersectionObserver' in window) || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        if (entry.isIntersecting) {
+          entry.target.classList.add('zk-in-view');
+          observer.unobserve(entry.target);
+        }
+      });
+    }, { threshold: 0, rootMargin: '0px 0px -30px 0px' });
+    mainRef.current?.querySelectorAll('[data-motion]').forEach(element => observer.observe(element));
+    return () => observer.disconnect();
   }, []);
 
   return (
-    <main className="relative">
-      <HeroSection />
-      <FeaturesSection />
-      <ZeroKnowledgeInfoSection />
-      <PasswordGeneratorSection />
-      <HowItWorksSection />
-      <SecuritySection />
-      <TestimonialsSection />
-      <PricingSection />
-      <FAQSection />
-      <CTASection />
-      <Footer />
+    <main className="zk-marketing" ref={mainRef} id="main-content">
+      <MarketingHero mode={mode} onModeChange={changeMode} />
+      <ProductSection mode={mode} />
+      <EverydaySection mode={mode} />
+      <MarketingSecurity />
+      <PricingSection mode={mode} />
+      <MarketingFAQ />
+      <MarketingCTA mode={mode} />
+      <MarketingFooter mode={mode} />
     </main>
   );
 }

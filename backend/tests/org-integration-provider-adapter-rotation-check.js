@@ -7,6 +7,8 @@ process.env.EMAIL_LOOKUP_PEPPER = process.env.EMAIL_LOOKUP_PEPPER || 'emaillooku
 process.env.EMAIL_ENCRYPTION_KEY = process.env.EMAIL_ENCRYPTION_KEY || 'emailencryptiontestkey-0123456789abcdef';
 process.env.DATA_AT_REST_KEY = process.env.DATA_AT_REST_KEY || 'atresttestkey-0123456789abcdef';
 
+const { installProviderFixture, providerEndpoints, seedProviderRetry } = require('./organization-provider-fixture');
+const transport = installProviderFixture();
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
 const { encryptEmail, hashEmailLookup } = require('../lib/security');
@@ -146,30 +148,12 @@ async function run() {
         organizationIds: [],
         userIds: [],
     };
-    const webhookDeliveries = [];
-
-    const webhookServer = http.createServer((req, res) => {
-        const chunks = [];
-        req.on('data', (chunk) => chunks.push(chunk));
-        req.on('end', () => {
-            webhookDeliveries.push({
-                method: req.method || '',
-                url: req.url || '',
-                headers: req.headers,
-                body: Buffer.concat(chunks).toString('utf8'),
-            });
-            res.statusCode = 202;
-            res.end('ok');
-        });
-    });
-    await new Promise((resolve) => webhookServer.listen(0, '127.0.0.1', resolve));
-    const webhookAddress = webhookServer.address();
-    const webhookPort = typeof webhookAddress === 'object' && webhookAddress ? webhookAddress.port : 0;
-    const webhookUrl = `http://127.0.0.1:${webhookPort}/ingest`;
+    const webhookDeliveries = transport.requests;
+    const webhookUrl = providerEndpoints.webhook;
 
     const app = createApp();
     const server = await new Promise((resolve) => {
-        const instance = app.listen(0, () => resolve(instance));
+        const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
     });
     const address = server.address();
     const actualPort = typeof address === 'object' && address ? address.port : 0;
@@ -228,16 +212,7 @@ async function run() {
             'provider should mark signing as configured'
         );
 
-        const failedTest = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/test`, {
-            method: 'POST',
-            headers: owner.headers,
-            body: {
-                provider: 'customWebhook',
-                endpoint: webhookUrl,
-                status: 'failed',
-            },
-        });
-        assert.equal(failedTest.status, 200, 'failed test delivery should enqueue queue row');
+        await seedProviderRetry(prisma, { organizationId: organization.id });
 
         const processedLive = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/process-queue`, {
             method: 'POST',
@@ -256,8 +231,9 @@ async function run() {
         assert.equal(String(processedEntry?.authScheme || ''), 'bearer', 'processed entry should report bearer auth');
         assert.equal(Boolean(processedEntry?.signatureApplied), true, 'processed entry should apply signature');
 
-        assert.equal(webhookDeliveries.length, 1, 'webhook server should receive exactly one request');
+        assert.equal(webhookDeliveries.length, 1, 'provider mock should receive exactly one request');
         const firstRequest = webhookDeliveries[0];
+        assert.equal(firstRequest.url, webhookUrl, 'delivery should use the configured endpoint');
         assert.equal(
             String(firstRequest.headers.authorization || ''),
             `Bearer ${authSecret}`,
@@ -307,16 +283,7 @@ async function run() {
             'cleared auth secret should mark provider as not configured'
         );
 
-        const failedTestWithoutAuth = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/test`, {
-            method: 'POST',
-            headers: owner.headers,
-            body: {
-                provider: 'customWebhook',
-                endpoint: webhookUrl,
-                status: 'failed',
-            },
-        });
-        assert.equal(failedTestWithoutAuth.status, 200, 'failed test delivery should enqueue queue row without auth');
+        await seedProviderRetry(prisma, { organizationId: organization.id });
 
         const processedWithoutAuth = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/process-queue`, {
             method: 'POST',
@@ -369,16 +336,10 @@ async function run() {
                 else resolve();
             });
         });
-        await new Promise((resolve, reject) => {
-            webhookServer.close((error) => {
-                if (error) reject(error);
-                else resolve();
-            });
-        });
     }
 }
 
-run().catch((error) => {
+run().finally(() => transport.restore()).catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

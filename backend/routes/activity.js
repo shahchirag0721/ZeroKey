@@ -1,11 +1,20 @@
+const { logFailure } = require('../lib/secretSecurity');
 const express = require('express');
 const prisma = require('../prisma/client');
+const { usesPostgresql } = require('../prisma/storeSql');
 const auth = require('../middleware/auth');
 const { logActivityEvent } = require('../lib/activityLogger');
 
 const router = express.Router();
 const DEFAULT_LIMIT = 120;
 const MAX_LIMIT = 500;
+const SERVER_ONLY_ACTIVITY_ACTIONS = new Set([
+    'device_marked_trusted', 'device_marked_untrusted', 'emergency_package_released',
+    'breach_scan_completed', 'breach_monitor_added',
+    'login_success', 'login_2fa_challenge_issued', 'login_2fa_verified', 'login_2fa_failed',
+    'two_factor_setup_started', 'two_factor_setup_regenerated', 'two_factor_secret_regenerated',
+    'two_factor_enabled', 'two_factor_disabled', 'two_factor_recovery_codes_regenerated',
+]);
 const SENSITIVE_METADATA_KEYS = [
     'password',
     'secret',
@@ -176,7 +185,7 @@ router.get('/', auth, async (req, res) => {
             count: events.length,
         });
     } catch (error) {
-        console.error(`[activity] list failed: ${error.message}`);
+        logFailure('[activity] list failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -187,77 +196,81 @@ router.post('/', auth, async (req, res) => {
         const payload = req.body || {};
 
         const category = sanitizeOptionalString(payload.category, 48);
-        const action = sanitizeOptionalString(payload.action, 96);
+        const action = sanitizeOptionalString(payload.action, 96)?.toLowerCase();
         if (!category || !action) {
             return res.status(400).json({ error: 'category and action are required' });
+        }
+        if (SERVER_ONLY_ACTIVITY_ACTIONS.has(action)) {
+            return res.status(400).json({ error: 'This activity is recorded by the corresponding server workflow.' });
         }
 
         await logActivityEvent({
             userId,
             category: category.toLowerCase(),
-            action: action.toLowerCase(),
+            action,
             status: sanitizeStatus(payload.status),
             targetType: sanitizeOptionalString(payload.targetType, 64),
             targetId: sanitizeOptionalString(payload.targetId, 128),
             targetLabel: sanitizeOptionalString(payload.targetLabel, 256),
             metadata: sanitizeMetadataInput(payload.metadata),
             req,
+            emitAlert: false,
         });
 
         return res.json({ ok: true });
     } catch (error) {
-        console.error(`[activity] create failed: ${error.message}`);
+        logFailure('[activity] create failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
+
+async function getActivityCounts(userId, since) {
+    if (usesPostgresql()) {
+        // These predicates can use the existing per-category, action and status indexes.
+        const window = { userId, createdAt: { gte: since } };
+        const [totalEvents, accessLogs, vaultActions, alertFlags, passwordChanges] = await Promise.all([
+            prisma.activityEvent.count({ where: window }),
+            prisma.activityEvent.count({ where: { ...window, category: 'auth' } }),
+            prisma.activityEvent.count({ where: { ...window, category: 'vault' } }),
+            prisma.activityEvent.count({ where: { ...window, status: { in: ['failed', 'warning'] } } }),
+            prisma.activityEvent.count({ where: { ...window, action: 'vault_password_changed' } }),
+        ]);
+        return { totalEvents, accessLogs, vaultActions, alertFlags, passwordChanges };
+    }
+
+    const [counts] = await prisma.$queryRaw`
+        SELECT
+            (SELECT COUNT(*) FROM "ActivityEvent"
+             WHERE "userId" = ${userId} AND "createdAt" >= ${since}) AS "totalEvents",
+            (SELECT COUNT(*) FROM "ActivityEvent"
+             WHERE "userId" = ${userId} AND "createdAt" >= ${since}
+             AND "category" = 'auth') AS "accessLogs",
+            (SELECT COUNT(*) FROM "ActivityEvent"
+             WHERE "userId" = ${userId} AND "createdAt" >= ${since}
+             AND "category" = 'vault') AS "vaultActions",
+            (SELECT COUNT(*) FROM "ActivityEvent"
+             WHERE "userId" = ${userId} AND "createdAt" >= ${since}
+             AND "status" IN ('failed', 'warning')) AS "alertFlags",
+            (SELECT COUNT(*) FROM "ActivityEvent"
+             WHERE "userId" = ${userId} AND "createdAt" >= ${since}
+             AND "action" = 'vault_password_changed') AS "passwordChanges"
+    `;
+    return {
+        totalEvents: Number(counts.totalEvents),
+        accessLogs: Number(counts.accessLogs),
+        vaultActions: Number(counts.vaultActions),
+        alertFlags: Number(counts.alertFlags),
+        passwordChanges: Number(counts.passwordChanges),
+    };
+}
 
 router.get('/summary', auth, async (req, res) => {
     try {
         const userId = req.user.user.id;
         const thirtyDaysAgo = new Date(Date.now() - (30 * 24 * 60 * 60 * 1000));
 
-        const [
-            totalEvents,
-            accessLogs,
-            vaultActions,
-            alertFlags,
-            passwordChanges,
-            latestAlert,
-        ] = await Promise.all([
-            prisma.activityEvent.count({
-                where: {
-                    userId,
-                    createdAt: { gte: thirtyDaysAgo },
-                },
-            }),
-            prisma.activityEvent.count({
-                where: {
-                    userId,
-                    category: 'auth',
-                    createdAt: { gte: thirtyDaysAgo },
-                },
-            }),
-            prisma.activityEvent.count({
-                where: {
-                    userId,
-                    category: 'vault',
-                    createdAt: { gte: thirtyDaysAgo },
-                },
-            }),
-            prisma.activityEvent.count({
-                where: {
-                    userId,
-                    status: { in: ['failed', 'warning'] },
-                    createdAt: { gte: thirtyDaysAgo },
-                },
-            }),
-            prisma.activityEvent.count({
-                where: {
-                    userId,
-                    action: 'vault_password_changed',
-                    createdAt: { gte: thirtyDaysAgo },
-                },
-            }),
+        const [stats, latestAlert] = await Promise.all([
+            getActivityCounts(userId, thirtyDaysAgo),
             prisma.activityEvent.findFirst({
                 where: {
                     userId,
@@ -268,18 +281,12 @@ router.get('/summary', auth, async (req, res) => {
         ]);
 
         return res.json({
-            stats: {
-                totalEvents,
-                accessLogs,
-                vaultActions,
-                alertFlags,
-                passwordChanges,
-            },
+            stats,
             latestAlert: latestAlert ? serializeEvent(latestAlert) : null,
             windowDays: 30,
         });
     } catch (error) {
-        console.error(`[activity] summary failed: ${error.message}`);
+        logFailure('[activity] summary failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });
@@ -347,7 +354,7 @@ router.post('/security-scan', auth, async (req, res) => {
 
         return res.json({ ok: true });
     } catch (error) {
-        console.error(`[activity] security scan log failed: ${error.message}`);
+        logFailure('[activity] security scan log failed');
         return res.status(500).json({ error: 'Server error' });
     }
 });

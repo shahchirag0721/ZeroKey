@@ -1,30 +1,11 @@
 const prisma = require('../prisma/client');
+const { logFailure } = require('../lib/secretSecurity');
+const { requiresSessionCsrf } = require('../lib/apiRoutePolicy');
 const {
     getCsrfTokenFromRequest,
     getSessionTokenFromRequest,
     hashSessionToken,
 } = require('../lib/session');
-
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-const CSRF_EXEMPT_PREFIXES = [
-    '/api/auth/prelogin',
-    '/api/auth/argon2/calibrate',
-    '/api/auth/login',
-    '/api/auth/register',
-    '/api/auth/passkeys/login/options',
-    '/api/auth/passkeys/login/verify',
-    '/api/auth/recovery/unlock',
-    '/api/auth/recovery/reset',
-    '/api/auth/account-deletion/cancel',
-    '/api/pwned/public-check',
-    '/api/share/public/',
-    '/api/billing/webhooks/provider',
-];
-
-function isCsrfExempt(pathname) {
-    const path = String(pathname || '');
-    return CSRF_EXEMPT_PREFIXES.some((prefix) => path.startsWith(prefix));
-}
 
 async function validateBoundSessionCsrf(req, csrfToken) {
     const sessionToken = getSessionTokenFromRequest(req);
@@ -48,12 +29,8 @@ async function validateBoundSessionCsrf(req, csrfToken) {
 
 async function csrfProtection(req, res, next) {
     const method = String(req.method || 'GET').toUpperCase();
-    if (SAFE_METHODS.has(method)) {
-        return next();
-    }
-
-    const path = String(req.path || req.originalUrl || '');
-    if (isCsrfExempt(path)) {
+    const path = String(req.path || req.originalUrl || '').split('?')[0];
+    if (!requiresSessionCsrf(method, path)) {
         return next();
     }
 
@@ -71,7 +48,7 @@ async function csrfProtection(req, res, next) {
         }
         return next();
     } catch (error) {
-        console.error(`[csrf] validation failed: ${error.message}`);
+        logFailure('CSRF validation');
         return res.status(403).json({ error: 'CSRF token missing or invalid.' });
     }
 }

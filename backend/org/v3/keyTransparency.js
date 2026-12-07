@@ -5,6 +5,7 @@ const ORG_KEY_TRANSPARENCY_SCHEMA_VERSION = 1;
 const ORG_KEY_TRANSPARENCY_MAX_LOG_ENTRIES = 10_000;
 const ORG_KEY_TRANSPARENCY_ROOT_CONTRACT_SCHEMA_VERSION = 1;
 const ORG_KEY_TRANSPARENCY_ROOT_CONTRACT_MAX_ANCHORS = 5_000;
+const CURRENT_HASH_VERSION = 2;
 const ORG_KEY_PURPOSES = new Set(['encryption', 'signing', 'device']);
 
 function toObjectOrEmpty(value) {
@@ -50,8 +51,29 @@ function sanitizeFingerprint(value) {
     return safe;
 }
 
+function transparencyIntegrityError() {
+    return Object.assign(new Error('Stored key transparency evidence failed integrity verification.'), {
+        code: 'ORG_INTEGRITY_ERROR',
+        statusCode: 409,
+        expose: true,
+    });
+}
+
+function resolveHashVersion(value, minimumVersion) {
+    const version = value === undefined ? 1 : value;
+    if ((version !== 1 && version !== CURRENT_HASH_VERSION) || version < minimumVersion) {
+        throw transparencyIntegrityError();
+    }
+    return version;
+}
+
+function hashRecord(domain, version, fields) {
+    // Keep existing links byte-compatible and separate the fields in new links.
+    return sha256Base64Url(version === 1 ? fields.join('|') : JSON.stringify([domain, version, ...fields]));
+}
+
 function buildEntryHash(entry) {
-    const canonical = [
+    const fields = [
         `index:${clampInt(entry.index, 1, 2_000_000_000, 1)}`,
         `event:${sanitizeText(entry.event, 32) || 'register'}`,
         `memberId:${sanitizeText(entry.memberId, 120)}`,
@@ -63,12 +85,12 @@ function buildEntryHash(entry) {
         `previousHash:${sanitizeText(entry.previousHash, 256)}`,
         `createdAt:${sanitizeText(entry.createdAt, 64)}`,
         `signature:${sanitizeText(entry.signature, 4096)}`,
-    ].join('|');
-    return sha256Base64Url(canonical);
+    ];
+    return hashRecord('zerokey-org-key-transparency-entry', entry.hashVersion ?? 1, fields);
 }
 
 function buildRootContractAnchorHash(anchor) {
-    const canonical = [
+    const fields = [
         `index:${clampInt(anchor.index, 1, 2_000_000_000, 1)}`,
         `rootHash:${sanitizeText(anchor.rootHash, 256)}`,
         `previousRootHash:${sanitizeText(anchor.previousRootHash, 256)}`,
@@ -80,8 +102,8 @@ function buildRootContractAnchorHash(anchor) {
         `reason:${sanitizeText(anchor.reason, 180)}`,
         `logLength:${clampInt(anchor.logLength, 0, ORG_KEY_TRANSPARENCY_MAX_LOG_ENTRIES, 0)}`,
         `createdAt:${sanitizeText(anchor.createdAt, 64)}`,
-    ].join('|');
-    return sha256Base64Url(canonical);
+    ];
+    return hashRecord('zerokey-org-key-transparency-anchor', anchor.hashVersion ?? 1, fields);
 }
 
 function normalizeRootContractAnchor(raw, fallback = {}) {
@@ -142,21 +164,27 @@ function resolveOrganizationKeyTransparencyFromMetadata(metadata, options = {}) 
     const source = toObjectOrEmpty(toObjectOrEmpty(metadata).keyTransparency);
     const nowIso = normalizeIsoDate(options.nowIso, new Date().toISOString()) || new Date().toISOString();
     const rawLog = Array.isArray(source.log) ? source.log : [];
+    if ((source.log !== undefined && !Array.isArray(source.log)) || rawLog.length > ORG_KEY_TRANSPARENCY_MAX_LOG_ENTRIES) {
+        throw transparencyIntegrityError();
+    }
     const normalizedLog = [];
     let previousHash = ORG_KEY_TRANSPARENCY_EMPTY_ROOT_HASH;
+    let hashVersion = 1;
 
     for (const rawEntry of rawLog) {
         const candidate = toObjectOrEmpty(rawEntry);
         const memberId = sanitizeText(candidate.memberId, 120);
         const publicKey = sanitizeText(candidate.publicKey, 32_768);
-        if (!memberId || !publicKey || !isBase64(publicKey)) {
-            continue;
-        }
+        if (!memberId || !publicKey || !isBase64(publicKey)) throw transparencyIntegrityError();
         const keyPurpose = sanitizePurpose(candidate.keyPurpose, 'encryption');
         const fingerprint = sanitizeFingerprint(candidate.fingerprint) || sha256Base64Url(publicKey);
         const index = normalizedLog.length + 1;
-        const createdAt = normalizeIsoDate(candidate.createdAt, nowIso);
+        const createdAt = normalizeIsoDate(candidate.createdAt);
         const event = normalizeLogEvent(candidate.event);
+        hashVersion = resolveHashVersion(candidate.hashVersion, hashVersion);
+        if (!createdAt || candidate.index !== index || candidate.previousHash !== previousHash) {
+            throw transparencyIntegrityError();
+        }
         const entry = {
             index,
             event,
@@ -169,40 +197,20 @@ function resolveOrganizationKeyTransparencyFromMetadata(metadata, options = {}) 
             signature: sanitizeText(candidate.signature, 4096),
             previousHash,
             createdAt,
+            ...(hashVersion > 1 ? { hashVersion } : {}),
         };
         const entryHash = buildEntryHash(entry);
+        if (candidate.entryHash !== entryHash) throw transparencyIntegrityError();
         normalizedLog.push({
             ...entry,
             entryHash,
         });
         previousHash = entryHash;
-        if (normalizedLog.length >= ORG_KEY_TRANSPARENCY_MAX_LOG_ENTRIES) {
-            break;
-        }
     }
+    if (source.rootHash !== undefined && source.rootHash !== previousHash) throw transparencyIntegrityError();
 
-    const members = {};
-    const sourceMembers = toObjectOrEmpty(source.members);
-    for (const [memberIdRaw, byPurposeRaw] of Object.entries(sourceMembers)) {
-        const memberId = sanitizeText(memberIdRaw, 120);
-        if (!memberId) continue;
-        const byPurpose = toObjectOrEmpty(byPurposeRaw);
-        const normalizedByPurpose = {};
-        for (const [purposeRaw, entryRaw] of Object.entries(byPurpose)) {
-            const keyPurpose = sanitizePurpose(purposeRaw, '');
-            if (!keyPurpose) continue;
-            const normalizedEntry = normalizeDirectoryMemberEntry(entryRaw, memberId, keyPurpose, nowIso);
-            if (!normalizedEntry.publicKey || !isBase64(normalizedEntry.publicKey) || !normalizedEntry.fingerprint) {
-                continue;
-            }
-            normalizedByPurpose[keyPurpose] = normalizedEntry;
-        }
-        if (Object.keys(normalizedByPurpose).length > 0) {
-            members[memberId] = normalizedByPurpose;
-        }
-    }
-
-    // Reconcile latest key material from append-only log as canonical state.
+    // A directory snapshot is a cache. Only verified log records can populate it.
+    const members = Object.create(null);
     for (const entry of normalizedLog) {
         members[entry.memberId] = members[entry.memberId] || {};
         if (entry.event === 'revoke') {
@@ -251,33 +259,40 @@ function resolveKeyTransparencyRootContractFromMetadata(metadata, options = {}) 
     const normalizedTransparency = resolveOrganizationKeyTransparencyFromMetadata(metadata, { nowIso });
     const source = toObjectOrEmpty(toObjectOrEmpty(metadata).keyTransparencyRootContract);
     const rawAnchors = Array.isArray(source.anchors) ? source.anchors : [];
+    if ((source.anchors !== undefined && !Array.isArray(source.anchors))
+        || rawAnchors.length > ORG_KEY_TRANSPARENCY_ROOT_CONTRACT_MAX_ANCHORS) {
+        throw transparencyIntegrityError();
+    }
     const anchors = [];
     let previousAnchorHash = ORG_KEY_TRANSPARENCY_EMPTY_ANCHOR_HASH;
     let previousRootHash = ORG_KEY_TRANSPARENCY_EMPTY_ROOT_HASH;
+    let hashVersion = 1;
 
     for (const raw of rawAnchors) {
-        if (anchors.length >= ORG_KEY_TRANSPARENCY_ROOT_CONTRACT_MAX_ANCHORS) break;
-        const normalized = normalizeRootContractAnchor(raw, {
-            index: anchors.length + 1,
-            previousAnchorHash,
-            previousRootHash,
-            createdAt: nowIso,
-            keyPurpose: 'encryption',
-        });
-        if (!normalized) continue;
+        const candidate = toObjectOrEmpty(raw);
+        const normalized = normalizeRootContractAnchor(candidate);
+        hashVersion = resolveHashVersion(candidate.hashVersion, hashVersion);
+        if (!normalized || candidate.index !== anchors.length + 1
+            || candidate.previousAnchorHash !== previousAnchorHash || candidate.previousRootHash !== previousRootHash) {
+            throw transparencyIntegrityError();
+        }
         const anchor = {
             ...normalized,
-            index: anchors.length + 1,
-            previousAnchorHash,
-            previousRootHash,
+            ...(hashVersion > 1 ? { hashVersion } : {}),
         };
         const anchorHash = buildRootContractAnchorHash(anchor);
+        if (candidate.anchorHash !== anchorHash) throw transparencyIntegrityError();
         anchors.push({
             ...anchor,
             anchorHash,
         });
         previousAnchorHash = anchorHash;
         previousRootHash = anchor.rootHash;
+    }
+    if ((source.anchorCount !== undefined && source.anchorCount !== anchors.length)
+        || (source.latestAnchorHash !== undefined && source.latestAnchorHash !== previousAnchorHash)
+        || (anchors.length > 0 && source.latestRootHash !== undefined && source.latestRootHash !== previousRootHash)) {
+        throw transparencyIntegrityError();
     }
 
     const fallbackRootHash = sanitizeText(
@@ -359,7 +374,8 @@ function appendKeyTransparencyRootAnchor(contractState, input = {}) {
     }
     const persistedAnchor = {
         ...anchor,
-        anchorHash: buildRootContractAnchorHash(anchor),
+        hashVersion: CURRENT_HASH_VERSION,
+        anchorHash: buildRootContractAnchorHash({ ...anchor, hashVersion: CURRENT_HASH_VERSION }),
     };
     const nextContract = {
         ...normalized,
@@ -399,12 +415,12 @@ function verifyMemberPublicKeyProofAgainstTransparencyRootContract(proofInput, c
     const latestRootHash = sanitizeText(contract.latestRootHash, 256);
     const isLatestRoot = Boolean(latestRootHash && proofRootHash === latestRootHash);
     return {
-        ok: Boolean(match || isLatestRoot),
+        ok: Boolean(match),
         anchored: Boolean(match),
         isLatestRoot,
         latestRootHash,
         anchor: match,
-        reason: match || isLatestRoot ? '' : 'proof_root_not_anchored',
+        reason: match ? '' : 'proof_root_not_anchored',
         contract: {
             schemaVersion: contract.schemaVersion,
             updatedAt: contract.updatedAt,
@@ -510,6 +526,7 @@ function registerMemberPublicKeyInTransparency(state, input = {}) {
         : ORG_KEY_TRANSPARENCY_EMPTY_ROOT_HASH;
     const entry = {
         index: normalized.log.length + 1,
+        hashVersion: CURRENT_HASH_VERSION,
         event: existing ? 'rotate' : 'register',
         memberId,
         keyPurpose,
@@ -607,6 +624,7 @@ function revokeMemberPublicKeyInTransparency(state, input = {}) {
         if (!existing) continue;
         const entry = {
             index: nextLog.length + 1,
+            hashVersion: CURRENT_HASH_VERSION,
             event: 'revoke',
             memberId,
             keyPurpose,

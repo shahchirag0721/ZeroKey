@@ -1,11 +1,11 @@
-﻿const crypto = require('node:crypto');
-const { argon2id } = require('@noble/hashes/argon2.js');
+const { deriveKeyFromSecret, legacyKeyRing, readLegacySecretValues, requireSecret } = require('./secretSecurity');
+const crypto = require('node:crypto');
+const { openEnvelope, sealEnvelope } = require('./serverEnvelope');
+const { deriveArgon2id } = require('./argon2Provider');
 
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const TOTP_STEP_SECONDS = 30;
 const TOTP_DIGITS = 6;
-// Allow +/- 2 time-steps (about 60s skew) to reduce false negatives on slightly drifted devices.
-const TOTP_WINDOW_STEPS = 2;
 
 function toPositiveInt(value, fallback) {
     const parsed = Number.parseInt(String(value ?? ''), 10);
@@ -24,64 +24,13 @@ const RECOVERY_CODE_ARGON2_PREFIX = 'a2id2fa';
 const RECOVERY_CODE_ARGON2_VERSION = 19;
 const RECOVERY_CODE_SALT_BYTES = 16;
 const RECOVERY_CODE_HASH_BYTES = 32;
-const warnedFallbacks = new Set();
-
-function warnFallback(keyName, fallbackName) {
-    const mapKey = `${keyName}:${fallbackName}`;
-    if (warnedFallbacks.has(mapKey)) return;
-    warnedFallbacks.add(mapKey);
-    console.warn(`[2fa] ${keyName} is not set. Falling back to ${fallbackName}. Configure a dedicated secret.`);
-}
-
-function requireSecret(keyName, fallbackKeyName, minLength = 16) {
-    const direct = String(process.env[keyName] || '').trim();
-    if (direct.length >= minLength) return direct;
-
-    if (fallbackKeyName) {
-        const fallback = String(process.env[fallbackKeyName] || '').trim();
-        if (fallback.length >= minLength) {
-            warnFallback(keyName, fallbackKeyName);
-            return fallback;
-        }
-    }
-
-    throw new Error(`[2fa] Missing required secret: ${keyName}${fallbackKeyName ? ` (or ${fallbackKeyName})` : ''}`);
-}
-
-function getLegacySecretValues(keyName) {
-    const aliases = [
-        `${keyName}_LEGACY_VALUES`,
-        `${keyName}_LEGACY_KEYS`,
-    ];
-    if (keyName.endsWith('_KEY')) {
-        aliases.push(`${keyName.slice(0, -4)}_LEGACY_KEYS`);
-    }
-    if (keyName.endsWith('_PEPPER')) {
-        aliases.push(`${keyName}_LEGACY_PEPPERS`);
-    }
-    return Array.from(new Set(aliases.flatMap((alias) => (
-        String(process.env[alias] || '')
-            .split(',')
-            .map((item) => item.trim())
-            .filter((item) => item.length >= 16)
-    ))));
-}
-
-function deriveKeyFromSecret(source) {
-    return crypto.createHash('sha256').update(String(source || '')).digest();
-}
-
 function deriveTwoFactorEncryptionKey() {
     const source = requireSecret('TWO_FACTOR_ENCRYPTION_KEY', 'JWT_SECRET', 16);
     return deriveKeyFromSecret(source);
 }
 
 function getTwoFactorEncryptionKeys() {
-    const primary = requireSecret('TWO_FACTOR_ENCRYPTION_KEY', 'JWT_SECRET', 16);
-    return Array.from(new Set([
-        primary,
-        ...getLegacySecretValues('TWO_FACTOR_ENCRYPTION_KEY'),
-    ])).map(deriveKeyFromSecret);
+    return legacyKeyRing('TWO_FACTOR_ENCRYPTION_KEY', 'JWT_SECRET');
 }
 
 function getRecoveryCodePepper() {
@@ -91,7 +40,7 @@ function getRecoveryCodePepper() {
 function getRecoveryCodePeppers() {
     return Array.from(new Set([
         getRecoveryCodePepper(),
-        ...getLegacySecretValues('TWO_FACTOR_RECOVERY_PEPPER'),
+        ...readLegacySecretValues('TWO_FACTOR_RECOVERY_PEPPER'),
     ]));
 }
 
@@ -202,24 +151,24 @@ function generateTotpCode(secretBase32, timestampMs = Date.now()) {
 function verifyTotpCode(secretBase32, code, options = {}) {
     const normalizedCode = normalizeOtpCode(code);
     if (!/^\d{6}$/.test(normalizedCode)) {
-        return { valid: false, delta: null };
+        return { valid: false, delta: null, step: null };
     }
 
     const secretBuffer = base32Decode(secretBase32);
-    const timestampMs = Number(options.timestampMs) || Date.now();
-    const windowSteps = Number.isInteger(options.windowSteps)
-        ? options.windowSteps
-        : TOTP_WINDOW_STEPS;
+    const timestampMs = options.timestampMs ?? Date.now();
     const currentCounter = getCurrentCounter(timestampMs);
+    const submitted = Buffer.from(normalizedCode);
 
-    for (let delta = -windowSteps; delta <= windowSteps; delta += 1) {
-        const candidate = getHotpCode(secretBuffer, currentCounter + delta, TOTP_DIGITS);
-        if (candidate === normalizedCode) {
-            return { valid: true, delta };
+    for (const delta of [0, -1, 1]) {
+        const step = currentCounter + delta;
+        if (step < 0) continue;
+        const candidate = Buffer.from(getHotpCode(secretBuffer, step, TOTP_DIGITS));
+        if (crypto.timingSafeEqual(candidate, submitted)) {
+            return { valid: true, delta, step };
         }
     }
 
-    return { valid: false, delta: null };
+    return { valid: false, delta: null, step: null };
 }
 
 function createOtpAuthUri({ issuer, accountName, secret }) {
@@ -237,33 +186,13 @@ function createOtpAuthUri({ issuer, accountName, secret }) {
 }
 
 function encryptTwoFactorSecret(secret) {
-    const key = deriveTwoFactorEncryptionKey();
-    const iv = crypto.randomBytes(12);
-    const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
-    const ciphertext = Buffer.concat([cipher.update(String(secret || ''), 'utf8'), cipher.final()]);
-    const authTag = cipher.getAuthTag();
-    return Buffer.concat([iv, authTag, ciphertext]).toString('base64');
+    return sealEnvelope(Buffer.from(String(secret || '')), deriveTwoFactorEncryptionKey());
 }
 
 function decryptTwoFactorSecret(encoded) {
-    const payload = Buffer.from(String(encoded || ''), 'base64');
-    if (payload.length < 12 + 16 + 1) {
-        throw new Error('Invalid encrypted 2FA payload.');
-    }
-    const iv = payload.subarray(0, 12);
-    const authTag = payload.subarray(12, 28);
-    const ciphertext = payload.subarray(28);
-    for (const key of getTwoFactorEncryptionKeys()) {
-        try {
-            const decipher = crypto.createDecipheriv('aes-256-gcm', key, iv);
-            decipher.setAuthTag(authTag);
-            const plain = Buffer.concat([decipher.update(ciphertext), decipher.final()]);
-            return plain.toString('utf8');
-        } catch {
-            // Try the next legacy key.
-        }
-    }
-    throw new Error('Invalid encrypted 2FA payload.');
+    const plaintext = openEnvelope(encoded, getTwoFactorEncryptionKeys());
+    if (!plaintext) throw new Error('Invalid encrypted 2FA payload.');
+    return plaintext.toString('utf8');
 }
 
 function formatRecoveryCode(raw) {
@@ -295,7 +224,7 @@ function hashRecoveryCode(code) {
     const profile = readRecoveryCodeArgonProfile();
     const salt = crypto.randomBytes(RECOVERY_CODE_SALT_BYTES);
     const input = `${normalized}\u241f${getRecoveryCodePepper()}`;
-    const hashBytes = Buffer.from(argon2id(input, salt, {
+    const hashBytes = Buffer.from(deriveArgon2id(input, salt, {
         t: profile.iterations,
         m: profile.memoryKib,
         p: profile.parallelism,
@@ -363,6 +292,16 @@ function parseArgon2RecoveryHash(value) {
     }
 }
 
+function safeEqualHex(left, right) {
+    const leftHex = String(left || '').trim();
+    const rightHex = String(right || '').trim();
+    if (!/^[a-f0-9]{64}$/i.test(leftHex) || !/^[a-f0-9]{64}$/i.test(rightHex)) {
+        return false;
+    }
+    const leftBuffer = Buffer.from(leftHex, 'hex');
+    const rightBuffer = Buffer.from(rightHex, 'hex');
+    return leftBuffer.length === rightBuffer.length && crypto.timingSafeEqual(leftBuffer, rightBuffer);
+}
 function verifyRecoveryCodeMatch(code, storedHash) {
     const normalized = normalizeRecoveryCode(code);
     const entry = String(storedHash || '').trim();
@@ -373,7 +312,7 @@ function verifyRecoveryCodeMatch(code, storedHash) {
         if (!parsed) return false;
         for (const pepper of getRecoveryCodePeppers()) {
             const input = `${normalized}\u241f${pepper}`;
-            const candidate = Buffer.from(argon2id(input, parsed.salt, {
+            const candidate = Buffer.from(deriveArgon2id(input, parsed.salt, {
                 t: parsed.profile.iterations,
                 m: parsed.profile.memoryKib,
                 p: parsed.profile.parallelism,
@@ -393,7 +332,7 @@ function verifyRecoveryCodeMatch(code, storedHash) {
             .createHmac('sha256', pepper)
             .update(normalized)
             .digest('hex');
-        return entry === legacyHash;
+        return safeEqualHex(entry, legacyHash);
     });
 }
 
@@ -434,6 +373,3 @@ module.exports = {
     parseRecoveryHashes,
     consumeRecoveryCode,
 };
-
-
-

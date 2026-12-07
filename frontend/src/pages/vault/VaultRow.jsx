@@ -1,80 +1,38 @@
 ﻿import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import '@/styles/vault-workspace.css';
+import VaultItemIcon from '@/components/vault/VaultItemIcon';
+import VaultWebsiteIcon from '@/components/vault/VaultWebsiteIcon';
+import { primaryVaultWebsite } from '@/lib/vaultWebsites';
 import {
   Copy,
   CopyPlus,
-  CreditCard,
   Edit2,
   ExternalLink,
-  FileText,
-  Globe,
-  Key,
   MoreVertical,
   Paperclip,
   RotateCcw,
   Star,
   Trash2,
-  User,
 } from 'lucide-react';
 
-const extractDomain = (rawUrl = '') => {
-  try {
-    const normalized = rawUrl.match(/^https?:\/\//i) ? rawUrl : `https://${rawUrl}`;
-    return new URL(normalized).hostname.toLowerCase().replace(/^www\./, '');
-  } catch {
-    return '';
-  }
-};
-
-const SECURITY_STATUS_STYLE = {
-  strong: {
-    container: 'bg-emerald-500/10 border border-emerald-500/20',
-    dot: 'bg-emerald-400 shadow-[0_0_10px_rgba(52,211,153,0.6)]',
-    text: 'text-emerald-300',
-    label: 'STRONG',
-  },
-  medium: {
-    container: 'bg-amber-500/10 border border-amber-500/20',
-    dot: 'bg-amber-400 shadow-[0_0_10px_rgba(251,191,36,0.6)]',
-    text: 'text-amber-300',
-    label: 'MEDIUM',
-  },
-  weak: {
-    container: 'bg-rose-500/10 border border-rose-500/20',
-    dot: 'bg-rose-400 shadow-[0_0_10px_rgba(244,63,94,0.6)] animate-pulse',
-    text: 'text-rose-300',
-    label: 'WEAK',
-  },
-  reused: {
-    container: 'bg-orange-500/10 border border-orange-500/20',
-    dot: 'bg-orange-400 shadow-[0_0_10px_rgba(251,146,60,0.6)]',
-    text: 'text-orange-300',
-    label: 'REUSED',
-  },
-  na: {
-    container: 'bg-slate-500/10 border border-slate-500/20',
-    dot: 'bg-slate-400',
-    text: 'text-slate-300',
-    label: 'N/A',
-  },
-};
+const SECURITY_LABELS = { strong: 'Strong', medium: 'Moderate', weak: 'Weak', reused: 'Reused' };
+const ITEM_TYPES = { login: 'Login', card: 'Card', identity: 'Identity', note: 'Note', sshkey: 'SSH key' };
 
 function VaultRow({
     item,
+    allowRemoteIcons,
     securityStatus,
     isSelected,
     onToggleSelection,
-    isLast,
-    showPassword,
-    onTogglePassword,
     onCopyUsername,
     onCopyPassword,
     onCopyValue,
-    copiedUser,
-    copiedPass,
     onEdit,
+    onView,
     onDelete,
     onToggleFavorite,
+    favoritePending,
     onShowAttachments,
     onClone,
     onRotateItemKey,
@@ -87,8 +45,6 @@ function VaultRow({
     const [menuAnchor, setMenuAnchor] = useState(null);
     const btnRef = useRef(null);
     const dropdownRef = useRef(null);
-    const [faviconBroken, setFaviconBroken] = useState(false);
-    const [favoritePulse, setFavoritePulse] = useState(false);
 
     useEffect(() => {
         if (!menuOpen) return;
@@ -126,33 +82,24 @@ function VaultRow({
         setMenuOpen(!menuOpen);
     }, [menuOpen]);
 
-    const faviconDomain = extractDomain(item.url);
-    const cardLast4 = (item.cardNumber || item.password || '').replace(/\s+/g, '').slice(-4);
+    const itemType = item.itemType || 'login';
+    const cardNumberValue = itemType === 'card' ? (item.cardNumber || item.password || '') : '';
+    const cardLast4 = cardNumberValue.replace(/\s+/g, '').slice(-4);
     const identityFullName = [item.identityFirstName, item.identityMiddleName, item.identityLastName].filter(Boolean).join(' ').trim();
     const isFavoriteItem = Boolean(item.favorite) || (item.itemType === 'sshkey' && Boolean(item.sshFavorite));
     const subtitle = item.itemType === 'card'
-        ? `${item.cardBrand || 'Card'} **** ${cardLast4 || '0000'}`
+        ? `${item.cardBrand || 'Card'}${cardLast4 ? ' •••• ' + cardLast4 : ''}`
         : item.itemType === 'identity'
-            ? (identityFullName || item.identityEmail || item.username || 'Identity profile')
+            ? (identityFullName || 'Identity profile')
             : item.itemType === 'note'
-                ? ((item.notes || '').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Secure note')
+                ? 'Secure note'
                 : item.itemType === 'sshkey'
                     ? (item.sshFingerprint || 'SSH key pair')
-                    : (item.username || 'No username');
+                    : (item.username || (item.url ? 'Website login' : 'No username'));
 
-    useEffect(() => {
-        setFaviconBroken(false);
-    }, [faviconDomain]);
-
-    const itemType = item.itemType || 'login';
     const hasValue = (value) => Boolean(value && String(value).trim() && value !== 'Unable to decrypt');
-    const normalizeLaunchUrl = (rawUrl) => {
-        const trimmed = (rawUrl || '').trim();
-        if (!trimmed) return '';
-        if (/^[a-z][a-z0-9+.-]*:\/\//i.test(trimmed)) return trimmed;
-        return `https://${trimmed}`;
-    };
-    const launchUrl = normalizeLaunchUrl(item.url);
+    const websites = item.websites?.length ? item.websites : [item.url || ''];
+    const launchUrl = itemType === 'login' ? primaryVaultWebsite(websites) : '';
     const canLaunch = itemType === 'login' && Boolean(launchUrl);
 
     const addressValue = [
@@ -164,7 +111,6 @@ function VaultRow({
         item.identityPostalCode,
         item.identityCountry,
     ].filter(Boolean).join(', ').trim();
-    const cardNumberValue = item.cardNumber || item.password || '';
 
     const copyItems = [];
     if (itemType === 'login') {
@@ -173,7 +119,7 @@ function VaultRow({
                 label: 'Copy username',
                 icon: Copy,
                 action: () => { onCopyUsername?.(); setMenuOpen(false); },
-                color: 'text-gray-300',
+                color: 'text-slate-700',
             });
         }
         if (hasValue(item.password)) {
@@ -181,7 +127,7 @@ function VaultRow({
                 label: 'Copy password',
                 icon: Copy,
                 action: () => { onCopyPassword?.(); setMenuOpen(false); },
-                color: 'text-gray-300',
+                color: 'text-slate-700',
             });
         }
         if (hasValue(item.authenticatorKey)) {
@@ -189,7 +135,7 @@ function VaultRow({
                 label: 'Copy authenticator key',
                 icon: Copy,
                 action: () => { onCopyValue?.(item.authenticatorKey, `authenticator_${item.id}`); setMenuOpen(false); },
-                color: 'text-gray-300',
+                color: 'text-slate-700',
             });
         }
     } else if (itemType === 'card') {
@@ -198,7 +144,7 @@ function VaultRow({
                 label: 'Copy number',
                 icon: Copy,
                 action: () => { onCopyValue?.(cardNumberValue, `card_number_${item.id}`); setMenuOpen(false); },
-                color: 'text-gray-300',
+                color: 'text-slate-700',
             });
         }
         if (hasValue(item.cardCvv)) {
@@ -206,7 +152,7 @@ function VaultRow({
                 label: 'Copy security code',
                 icon: Copy,
                 action: () => { onCopyValue?.(item.cardCvv, `card_cvv_${item.id}`); setMenuOpen(false); },
-                color: 'text-gray-300',
+                color: 'text-slate-700',
             });
         }
     } else if (itemType === 'identity') {
@@ -215,7 +161,7 @@ function VaultRow({
                 label: 'Copy username',
                 icon: Copy,
                 action: () => { onCopyValue?.(item.identityUsername, `identity_username_${item.id}`); setMenuOpen(false); },
-                color: 'text-gray-300',
+                color: 'text-slate-700',
             });
         }
         if (hasValue(item.identityEmail)) {
@@ -223,7 +169,7 @@ function VaultRow({
                 label: 'Copy email',
                 icon: Copy,
                 action: () => { onCopyValue?.(item.identityEmail, `identity_email_${item.id}`); setMenuOpen(false); },
-                color: 'text-gray-300',
+                color: 'text-slate-700',
             });
         }
         if (hasValue(item.identityPhone)) {
@@ -231,7 +177,7 @@ function VaultRow({
                 label: 'Copy phone',
                 icon: Copy,
                 action: () => { onCopyValue?.(item.identityPhone, `identity_phone_${item.id}`); setMenuOpen(false); },
-                color: 'text-gray-300',
+                color: 'text-slate-700',
             });
         }
         if (hasValue(addressValue)) {
@@ -239,7 +185,7 @@ function VaultRow({
                 label: 'Copy address',
                 icon: Copy,
                 action: () => { onCopyValue?.(addressValue, `identity_address_${item.id}`); setMenuOpen(false); },
-                color: 'text-gray-300',
+                color: 'text-slate-700',
             });
         }
     } else if (itemType === 'note') {
@@ -248,7 +194,7 @@ function VaultRow({
                 label: 'Copy note',
                 icon: Copy,
                 action: () => { onCopyValue?.(item.notes, `note_${item.id}`); setMenuOpen(false); },
-                color: 'text-gray-300',
+                color: 'text-slate-700',
             });
         }
     }
@@ -256,19 +202,14 @@ function VaultRow({
     const topMenuItems = [
         ...copyItems,
         ...(canLaunch
-            ? [{ label: 'Launch', icon: ExternalLink, action: () => { window.open(launchUrl, '_blank', 'noopener,noreferrer'); setMenuOpen(false); }, color: 'text-gray-300' }]
+            ? [{ label: 'Launch', icon: ExternalLink, action: () => { window.open(launchUrl, '_blank', 'noopener,noreferrer'); setMenuOpen(false); }, color: 'text-slate-700' }]
             : []),
     ];
 
-    const favoriteIconClassName = [
-        isFavoriteItem ? 'fill-amber-300' : '',
-        favoritePulse ? 'animate-pulse' : '',
-    ].filter(Boolean).join(' ');
-
     const menuItems = isTrashView
         ? [
-            { label: 'Restore', icon: RotateCcw, action: () => { onRestore?.(); setMenuOpen(false); }, color: 'text-emerald-300' },
-            { label: 'Permanently delete', icon: Trash2, action: () => { onPermanentDelete?.(); setMenuOpen(false); }, color: 'text-rose-400' },
+            { label: 'Restore', icon: RotateCcw, action: () => { onRestore?.(); setMenuOpen(false); }, color: 'text-emerald-700' },
+            { label: 'Permanently delete', icon: Trash2, action: () => { onPermanentDelete?.(); setMenuOpen(false); }, color: 'text-rose-700' },
         ]
         : [
             ...topMenuItems,
@@ -276,20 +217,17 @@ function VaultRow({
             {
                 label: isFavoriteItem ? 'Unfavorite' : 'Favorite',
                 icon: Star,
-                iconClassName: favoriteIconClassName,
-                action: () => {
-                    setFavoritePulse(true);
-                    window.setTimeout(() => setFavoritePulse(false), 600);
-                    onToggleFavorite?.();
-                },
-                color: isFavoriteItem ? 'text-amber-300' : 'text-gray-300'
+                iconClassName: isFavoriteItem ? 'fill-amber-300' : '',
+                disabled: favoritePending,
+                action: () => { onToggleFavorite?.(); setMenuOpen(false); },
+                color: isFavoriteItem ? 'text-amber-700' : 'text-slate-700'
             },
-            { label: 'Edit', icon: Edit2, action: () => { onEdit(); setMenuOpen(false); }, color: 'text-gray-300' },
-            { label: 'Attachments', icon: Paperclip, action: () => { onShowAttachments?.(); setMenuOpen(false); }, color: 'text-gray-300' },
-            { label: 'Clone', icon: CopyPlus, action: () => { onClone?.(); setMenuOpen(false); }, color: 'text-gray-300' },
-            { label: 'Rotate item key', icon: RotateCcw, action: () => { onRotateItemKey?.(); setMenuOpen(false); }, color: 'text-cyan-300' },
+            { label: 'Edit', icon: Edit2, action: () => { onEdit(); setMenuOpen(false); }, color: 'text-slate-700' },
+            { label: 'Attachments', icon: Paperclip, action: () => { onShowAttachments?.(); setMenuOpen(false); }, color: 'text-slate-700' },
+            { label: 'Clone', icon: CopyPlus, action: () => { onClone?.(); setMenuOpen(false); }, color: 'text-slate-700' },
+            { label: 'Rotate item key', icon: RotateCcw, action: () => { onRotateItemKey?.(); setMenuOpen(false); }, color: 'text-cyan-700' },
             { separator: true },
-            { label: 'Delete', icon: Trash2, action: () => { onDelete(); setMenuOpen(false); }, color: 'text-rose-400' },
+            { label: 'Delete', icon: Trash2, action: () => { onDelete(); setMenuOpen(false); }, color: 'text-rose-700' },
         ];
 
     useLayoutEffect(() => {
@@ -312,17 +250,19 @@ function VaultRow({
         ? createPortal(
             <div
                 ref={dropdownRef}
-                className="fixed w-[200px] bg-background/90 backdrop-blur-3xl border border-white/10 rounded-2xl shadow-glass py-2"
+                className="zk-vault-row-menu fixed w-[200px] py-2"
                 style={{ top: menuPos.top, left: menuPos.left, zIndex: 9999 }}
             >
                 {menuItems.map((mi, i) =>
                     mi.separator ? (
-                        <div key={`sep-${i}`} className="h-px bg-gray-700/40 my-2 mx-3" />
+                        <div key={`sep-${i}`} className="h-px bg-border my-2 mx-3" />
                     ) : (
                         <button
                             key={mi.label}
+                            type="button"
+                            disabled={mi.disabled}
                             onClick={(e) => { e.stopPropagation(); mi.action(); }}
-                            className={`w-full flex items-center gap-3 px-4 py-2.5 text-[13px] ${mi.color} hover:bg-white/10 hover:shadow-glass transition-all`}
+                            className={`w-full flex items-center gap-3 px-4 py-2.5 text-[13px] ${mi.color} hover:bg-muted transition-colors`}
                         >
                             <mi.icon className={`w-[16px] h-[16px] ${mi.iconClassName || ''}`} />
                             {mi.label}
@@ -334,84 +274,46 @@ function VaultRow({
         )
         : null;
 
-    const securityUi = SECURITY_STATUS_STYLE[securityStatus] || SECURITY_STATUS_STYLE.weak;
+    const securityLabel = SECURITY_LABELS[securityStatus];
+    const favoriteLabel = isFavoriteItem ? 'Remove from Favorites' : 'Add to Favorites';
 
     return (
-        <div className="group flex items-center px-5 py-3.5 rounded-2xl border border-transparent hover:border-slate-700/50 hover:bg-slate-800/45 transition-all duration-300 cursor-pointer mx-2 my-1">
-            {/* Checkbox */}
-            <div className="w-12 shrink-0 flex items-center justify-center">
-                <input
-                    type="checkbox"
-                    className="appearance-none w-4 h-4 rounded-md cursor-pointer border border-white/30 bg-transparent checked:bg-cyan-500/20 checked:border-cyan-400 transition-all flex items-center justify-center after:content-['âœ“'] after:text-white after:text-[10px] after:hidden checked:after:block"
-                    checked={isSelected}
-                    onChange={onToggleSelection}
-                    onClick={(e) => e.stopPropagation()}
-                />
+        <div className="zk-vault-row group" role="row" data-selected={isSelected || undefined}>
+            <div className="zk-vault-select-cell" role="cell">
+                <input type="checkbox" className="zk-vault-select" aria-label={`Select ${item.title || 'vault item'}`}
+                    checked={isSelected} onChange={onToggleSelection} />
             </div>
 
-            {/* Icon & Info group */}
-            <div className="flex-1 flex items-center min-w-0 pl-1">
-                <div className="w-10 h-10 rounded-full flex items-center justify-center bg-slate-900/55 mr-5 transition-all duration-300">
-                    {item.itemType === 'card' ? (
-                        <CreditCard className="w-5 h-5 shrink-0 text-pink-300 opacity-90 group-hover:opacity-100 transition-opacity" />
-                    ) : item.itemType === 'identity' ? (
-                        <User className="w-5 h-5 shrink-0 text-violet-300 opacity-90 group-hover:opacity-100 transition-opacity" />
-                    ) : item.itemType === 'note' ? (
-                        <FileText className="w-5 h-5 shrink-0 text-amber-300 opacity-90 group-hover:opacity-100 transition-opacity" />
-                    ) : item.itemType === 'sshkey' ? (
-                        <Key className="w-5 h-5 shrink-0 text-emerald-300 opacity-90 group-hover:opacity-100 transition-opacity" />
-                    ) : faviconDomain && !faviconBroken ? (
-                        <img
-                            src={`https://www.google.com/s2/favicons?domain=${faviconDomain}&sz=64`}
-                            alt=""
-                            className="w-8 h-8 shrink-0 rounded-full object-cover opacity-95 group-hover:opacity-100 transition-opacity"
-                            onError={() => setFaviconBroken(true)}
-                        />
-                    ) : (
-                        <Globe className="w-5 h-5 shrink-0 text-blue-400 opacity-90 group-hover:opacity-100 transition-opacity" />
-                    )}
-                </div>
-                <div className="truncate">
-                    <div className="flex items-center gap-2">
-                        <p className="text-[15px] font-semibold text-slate-100 truncate leading-snug group-hover:text-violet-300 transition-all duration-300">
-                            {item.title}
-                        </p>
-                    </div>
-                    <p className="text-[13px] text-slate-400 truncate mt-1 leading-snug font-medium">
-                        {subtitle}
-                    </p>
-                </div>
-            </div>
-
-            {/* Security Column */}
-            <div className="flex-1 hidden md:flex items-center justify-center">
-                <div className={`flex items-center gap-2 px-3 py-1.5 rounded-full ${securityUi.container} shadow-sm`}>
-                    <div className={`w-1.5 h-1.5 rounded-full ${securityUi.dot}`} />
-                    <span className={`text-[10px] font-semibold ${securityUi.text} tracking-[0.1em] uppercase`}>
-                        {securityUi.label}
+            <div className="zk-vault-item-cell" role="cell">
+                <button type="button" className="zk-vault-row-open" onClick={onView} aria-haspopup="dialog">
+                    {launchUrl ? <VaultWebsiteIcon website={launchUrl} allowRemote={allowRemoteIcons} /> : <VaultItemIcon itemType={itemType} />}
+                    <span className="zk-vault-item-text">
+                        <span className="zk-vault-row-title">{item.title || 'Untitled item'}</span>
+                        <span className="zk-vault-row-subtitle">{subtitle}</span>
+                        <span className="zk-vault-item-mobile-meta">{ITEM_TYPES[itemType] || 'Vault item'}{securityLabel && ` · ${securityLabel}`}</span>
                     </span>
-                </div>
-            </div>
-
-            {/* Owner Column (Me) */}
-            <div className="flex-1 hidden md:flex items-center justify-center">
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary/10 border border-primary/20 shadow-sm">
-                    <div className="w-1.5 h-1.5 rounded-full bg-primary shadow-neon" />
-                    <span className="text-[10px] font-semibold text-primary/90 tracking-[0.1em] uppercase">ME</span>
-                </div>
-            </div>
-
-            {/* 3-dot Menu */}
-            <div className="w-14 shrink-0 flex items-center justify-end">
-                <button
-                    ref={btnRef}
-                    onClick={toggleMenu}
-                    className="p-2 rounded-xl text-slate-500 hover:text-white hover:bg-white/5 transition-all duration-300 group-hover:scale-110"
-                >
-                    <MoreVertical className="w-5 h-5" />
                 </button>
             </div>
 
+            <div className="zk-vault-type-cell" role="cell">
+                <span className="zk-vault-type-label" data-kind={itemType}>{ITEM_TYPES[itemType] || 'Vault item'}</span>
+            </div>
+
+            <div className="zk-vault-security-cell" role="cell">
+                {securityLabel ? <span className="zk-vault-status" data-security={securityStatus}>{securityLabel}</span>
+                    : <span className="zk-vault-status-empty" aria-label="Not assessed">—</span>}
+            </div>
+
+            <div className="zk-vault-action-cell" role="cell">
+                {!isTrashView && <button type="button" className="zk-vault-row-actions zk-vault-row-favorite" aria-label={favoriteLabel}
+                    disabled={favoritePending} aria-pressed={isFavoriteItem} title={favoriteLabel} onClick={() => onToggleFavorite?.()}>
+                    <Star size={17} aria-hidden="true" />
+                </button>}
+                <button type="button" ref={btnRef} onClick={toggleMenu} className="zk-vault-row-actions"
+                    aria-label={`Actions for ${item.title || 'vault item'}`} aria-expanded={menuOpen}>
+                    <MoreVertical size={18} aria-hidden="true" />
+                </button>
+            </div>
             {dropdownMenu}
         </div>
     );

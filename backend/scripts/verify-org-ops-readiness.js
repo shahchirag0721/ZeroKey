@@ -1,16 +1,10 @@
 const fs = require('node:fs');
 const path = require('node:path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env') });
+const { parseBooleanEnv, REQUIRED_PRODUCTION_BOOLEAN_FLAGS } = require('../lib/productionSecurityConfig');
 
 function sanitizeText(value, maxLength = 2048) {
     return String(value || '').trim().slice(0, maxLength);
-}
-
-function parseBoolean(value, fallback = false) {
-    const safe = sanitizeText(value, 32).toLowerCase();
-    if (safe === '1' || safe === 'true' || safe === 'yes' || safe === 'on') return true;
-    if (safe === '0' || safe === 'false' || safe === 'no' || safe === 'off') return false;
-    return fallback;
 }
 
 function parsePositiveInt(value, fallback, min, max) {
@@ -160,11 +154,15 @@ async function run() {
         checkFileExists('rollout_tracker_doc', path.join(repoRoot, 'docs', 'security', 'ORG_V3_PRODUCTION_ROLLOUT_TRACKER_2026-05-21.md')),
     ];
 
-    const requiredProductionEnv = [
+    const requiredTrue = new Set([
+        ...REQUIRED_PRODUCTION_BOOLEAN_FLAGS,
         'ORG_REQUIRE_ROOT_CONTRACT_BINDING_FOR_V3_GRANTS',
         'ORG_ROTATION_WORKER_ENABLED',
-        'ORG_ROTATION_WORKER_MODE',
         'ORG_ROTATION_WORKER_HEALTH_ENABLED',
+    ]);
+    const requiredProductionEnv = [
+        ...requiredTrue,
+        'ORG_ROTATION_WORKER_MODE',
         'ORG_ROTATION_WORKER_HEALTH_PORT',
         'ORG_ROTATION_WORKER_HEARTBEAT_FILE',
         'ORG_KEY_TRANSPARENCY_ROOT_CONTRACT_STORE_DIR',
@@ -174,12 +172,13 @@ async function run() {
     ];
     const envChecks = requiredProductionEnv.map((name) => {
         const value = sanitizeText(process.env[name], 2048);
-        const ok = !productionMode || Boolean(value);
+        const configured = requiredTrue.has(name) ? parseBooleanEnv(value) : Boolean(value);
+        const ok = !productionMode || configured;
         return {
             name,
             ok,
-            configured: Boolean(value),
-            message: ok ? 'configured_or_not_required' : 'missing_in_production_mode',
+            configured,
+            message: ok ? 'configured_or_not_required' : 'missing_or_disabled_in_production_mode',
         };
     });
 
@@ -192,7 +191,7 @@ async function run() {
         failures.push(`missing required artifacts: ${fileFailures.map((item) => item.label).join(', ')}`);
     }
     if (envFailures.length > 0) {
-        failures.push(`missing production env vars: ${envFailures.map((item) => item.name).join(', ')}`);
+        failures.push(`missing or disabled production env vars: ${envFailures.map((item) => item.name).join(', ')}`);
     }
     if (healthProbe.attempted && !healthProbe.ok) {
         failures.push(`health probe failed: ${healthProbe.detail}`);

@@ -60,7 +60,7 @@ function hasFreshStepUp(authSession, nowMs = Date.now()) {
     if (!stepUpAtValue) return false;
     const stepUpAtMs = new Date(stepUpAtValue).getTime();
     if (!Number.isFinite(stepUpAtMs)) return false;
-    return (nowMs - stepUpAtMs) <= STEP_UP_WINDOW_MS;
+    return stepUpAtMs <= nowMs && (nowMs - stepUpAtMs) <= STEP_UP_WINDOW_MS;
 }
 
 function normalizeOrganizationPolicy(policyRow) {
@@ -78,7 +78,6 @@ function normalizeOrganizationPolicy(policyRow) {
 
 function evaluatePolicyViolations({
     policy,
-    role,
     action,
     authSession,
     sessionDeviceId,
@@ -88,7 +87,6 @@ function evaluatePolicyViolations({
     const stepUpFresh = hasFreshStepUp(authSession, nowMs);
     const stepUpMethod = normalizeStepUpMethod(authSession?.stepUpMethod);
     const isSensitiveAction = ADMIN_POLICY_ACTION_IDS.has(action);
-    const roleRequiresPasskey = role === 'owner' || role === 'admin';
     const violations = [];
 
     if (isSensitiveAction && policy.requireMfa) {
@@ -101,7 +99,7 @@ function evaluatePolicyViolations({
         }
     }
 
-    if (isSensitiveAction && policy.requireAdminPasskey && roleRequiresPasskey) {
+    if (isSensitiveAction && policy.requireAdminPasskey) {
         if (!stepUpFresh || !PASSKEY_STEP_UP_METHODS.has(stepUpMethod)) {
             violations.push({
                 key: 'require_admin_passkey',
@@ -206,7 +204,6 @@ async function evaluateAdminEndpointPolicy({
     });
     const evaluated = evaluatePolicyViolations({
         policy,
-        role,
         action: resolvedAction,
         authSession,
         sessionDeviceId,
@@ -238,7 +235,7 @@ function requireAdminEndpointPolicy(actionOrKey, options = {}) {
     const resolvedAction = resolveAdminPolicyAction(actionOrKey);
     const orgIdParam = sanitizeText(options.orgIdParam, 80) || 'orgId';
 
-    return async (req, res, next) => {
+    return describeApiGuard(async (req, res, next) => {
         try {
             const organizationId = sanitizeText(req.params?.[orgIdParam], 120);
             const userId = sanitizeText(req.user?.user?.id, 120);
@@ -249,7 +246,9 @@ function requireAdminEndpointPolicy(actionOrKey, options = {}) {
                 organizationId,
                 userId,
                 action: resolvedAction,
-                authSession: req.authSession,
+                authSession: req.adminStepUp?.satisfied && req.stepUp?.at
+                    ? { ...req.authSession, stepUpAt: req.stepUp.at, stepUpMethod: req.stepUp.method }
+                    : req.authSession,
                 sessionDeviceId: req.user?.sessionDeviceId,
             });
             req.adminPolicyDecision = decision;
@@ -279,7 +278,7 @@ function requireAdminEndpointPolicy(actionOrKey, options = {}) {
             }
             return next();
         }
-    };
+    }, 'requireAdminEndpointPolicy', actionOrKey);
 }
 
 module.exports = {
@@ -291,3 +290,4 @@ module.exports = {
     evaluateAdminEndpointPolicy,
     requireAdminEndpointPolicy,
 };
+const { describeApiGuard } = require('../lib/apiGuardMetadata');

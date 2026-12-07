@@ -1,22 +1,29 @@
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter as Router, Routes, Route, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
 import { Toaster } from '@/components/ui/sonner';
 import { toast } from 'sonner';
 import Navigation from '@/components/Navigation';
+import LoadingState from '@/components/LoadingState';
 import { useVaultKey } from '@/contexts/VaultKeyContext';
 import { clearStoredUserProfile, onUserProfileUpdated, readStoredUserProfile } from '@/lib/userProfile';
-import { clearAuthToken, getAuthToken, storeAuthToken } from '@/lib/authToken';
+import { clearAuthToken, getAuthSessionGeneration, getAuthToken, invalidateAuthSessionChecks } from '@/lib/authToken';
+import { clearSessionAccountKeys } from '@/lib/accountKey';
+import { clearStoredVaultKdfMaterial } from '@/lib/vaultCrypto';
+import { isDocsPreviewEnabled } from '@/lib/docsPreview';
 import { apiUrl } from '@/lib/apiBase';
 import { CLIPBOARD_WARNING_EVENT } from '@/lib/clipboardSecurity';
 
 const LandingPage = lazy(() => import('@/pages/LandingPage'));
-const LoginPage = lazy(() => import('@/pages/LoginPage'));
-const LoginTwoFactorPage = lazy(() => import('@/pages/LoginTwoFactorPage'));
+const loadSignInPages = () => import('@/pages/SignInPages');
+const LoginPage = lazy(() => loadSignInPages().then(({ LoginPage }) => ({ default: LoginPage })));
+const LoginTwoFactorPage = lazy(() => loadSignInPages().then(({ LoginTwoFactorPage }) => ({ default: LoginTwoFactorPage })));
 const SignupPage = lazy(() => import('@/pages/SignupPage'));
 const PricingAccessPage = lazy(() => import('@/pages/PricingAccessPage'));
 const PricingCheckoutPage = lazy(() => import('@/pages/PricingCheckoutPage'));
+const ContactSalesPage = lazy(() => import('@/pages/ContactSalesPage'));
 const PublicFeaturePage = lazy(() => import('@/pages/PublicFeaturePage'));
+const AutofillFeaturePage = lazy(() => import('@/pages/features/AutofillFeaturePage'));
 const DocsPage = lazy(() => import('@/pages/DocsPage'));
 const LegalPage = lazy(() => import('@/pages/LegalPage'));
 const Vault = lazy(() => import('@/pages/Vault'));
@@ -41,89 +48,44 @@ const EmergencyAccess = lazy(() => import('@/pages/dashboard/EmergencyAccess'));
 
 const hasActiveSession = () => Boolean(getAuthToken());
 
-const AUTH_EXEMPT_ENDPOINTS = [
-  '/api/auth/prelogin',
-  '/api/auth/login',
-  '/api/auth/login/2fa-verify',
-  '/api/auth/register',
-  '/api/auth/passkeys/login/options',
-  '/api/auth/passkeys/login/verify',
-  '/api/auth/account-deletion/cancel',
-  '/api/auth/recovery/unlock',
-  '/api/auth/recovery/reset',
-];
-
-function isDocsPreviewEnabled() {
-  if (typeof window === 'undefined') return false;
-  const params = new URLSearchParams(window.location.search);
-  return params.get('docsPreview') === '1';
-}
-
-function isAuthExemptRequest(url: unknown) {
-  const value = String(url || '');
-  if (!value) return false;
-  return AUTH_EXEMPT_ENDPOINTS.some((endpoint) => value.includes(endpoint));
-}
-
 function isAuthScreenPath(pathname: string) {
-  const safePath = String(pathname || '').toLowerCase();
-  return safePath.startsWith('/login') || safePath.startsWith('/signup') || safePath.startsWith('/register');
+  return /^\/(login|signup|register)(\/|$)/i.test(pathname);
 }
 
-async function warmPersonalDashboardRouteChunks() {
-  await Promise.allSettled([
-    import('@/pages/dashboard/OrganizationsPage'),
-    import('@/pages/dashboard/AdminConsolePage'),
-    import('@/pages/Vault'),
-    import('@/pages/dashboard/PasswordGenerator'),
-    import('@/pages/dashboard/PasskeysPage'),
-    import('@/pages/dashboard/SecurityReport'),
-    import('@/pages/dashboard/BreachMonitor'),
-    import('@/pages/dashboard/AISecurityAdvisor'),
-    import('@/pages/dashboard/PasswordHistory'),
-    import('@/pages/dashboard/TravelMode'),
-    import('@/pages/dashboard/SecretSharing'),
-    import('@/pages/dashboard/EmergencyAccess'),
-    import('@/pages/dashboard/ImportExport'),
-    import('@/pages/dashboard/SettingsPage'),
-    import('@/pages/dashboard/DevicesPage'),
-    import('@/pages/dashboard/ActivityPage'),
-  ]);
+function isWorkspacePath() {
+  return /^\/dashboard(\/|$)/.test(window.location.pathname);
 }
 
 function RouteLoader({ nested = false }: { nested?: boolean }) {
   return (
-    <div
-      className={nested
-        ? 'flex min-h-[38vh] items-center justify-center p-8'
-        : 'flex min-h-screen items-center justify-center bg-[#040914] px-4'}
-    >
-      <div className="flex items-center gap-3 rounded-2xl border border-white/10 bg-[#070e1d]/90 px-5 py-4 text-sm font-medium text-slate-200 shadow-[0_20px_50px_-30px_rgba(8,145,178,0.45)]">
-        <div className="h-4 w-4 animate-spin rounded-full border-2 border-cyan-400/30 border-t-cyan-300" />
-        Loading secure workspace...
-      </div>
-    </div>
+    <LoadingState fullScreen={!nested} workspace={nested}
+      title={nested ? 'Opening your workspace' : 'Opening ZeroKey'}
+      description="Getting your page ready." />
   );
 }
 
 function PageSuspense({ children, nested = false }: { children: ReactNode; nested?: boolean }) {
+  const { pathname } = useLocation();
   return (
-    <Suspense fallback={<RouteLoader nested={nested} />}>
+    <Suspense key={pathname} fallback={<RouteLoader nested={nested} />}>
       {children}
     </Suspense>
   );
 }
 
-function App() {
-  const docsPreviewMode = isDocsPreviewEnabled();
+function AppRoutes() {
+  const navigate = useNavigate();
+  const [docsPreviewMode] = useState(isDocsPreviewEnabled);
   const { lock, isUnlocked } = useVaultKey();
-  const [isAuthenticated, setIsAuthenticated] = useState(() => docsPreviewMode || hasActiveSession());
-  const sessionExpiredInProgressRef = useRef(false);
+  const [isAuthenticated, setIsAuthenticated] = useState(() => docsPreviewMode || (!isAuthScreenPath(window.location.pathname) && hasActiveSession()));
+  const sessionActive = useRef(isAuthenticated);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+  const sessionCheckRef = useRef<{ generation: number; task: Promise<void> } | null>(null);
   const activeProfileEmailRef = useRef(readStoredUserProfile().email);
-  const personalRouteWarmupStartedRef = useRef(false);
 
   const handleLogin = (_rememberSession = true) => {
     void _rememberSession;
+    sessionActive.current = true;
     setIsAuthenticated(true);
   };
 
@@ -132,21 +94,30 @@ function App() {
       setIsAuthenticated(true);
       return;
     }
-    if (!options?.skipServer) {
-      void axios.post(apiUrl('/api/auth/logout'), {}).catch(() => {
-        // Ignore logout network failures and continue local cleanup.
-      });
-    }
-    setIsAuthenticated(false);
+    if (!sessionActive.current) return;
+    sessionActive.current = false;
     clearAuthToken();
+    setIsAuthenticated(false);
+    navigate('/login', { replace: true });
+    clearSessionAccountKeys();
+    clearStoredVaultKdfMaterial();
+    for (const key of ['zerokey_security_report_cache_v1', 'zerokey_local_activity_events', 'zerokey_local_password_history_events']) {
+      try { window.localStorage.removeItem(key); } catch { /* Storage may be unavailable. */ }
+    }
     clearStoredUserProfile();
     lock({ clearQuickUnlock: true });
-  }, [docsPreviewMode, lock]);
-
-  useEffect(() => {
-    if (!docsPreviewMode) return;
-    storeAuthToken();
-  }, [docsPreviewMode]);
+    if (!options?.skipServer) {
+      setIsSigningOut(true);
+      void axios.post(apiUrl('/api/auth/logout'), {}, {
+        timeout: 10000,
+        validateStatus: status => status === 200 || status === 401,
+      }).catch(() => {
+        toast.warning('Vault closed on this tab. Server sign-out could not be confirmed.');
+      }).finally(() => {
+        setIsSigningOut(false);
+      });
+    }
+  }, [docsPreviewMode, lock, navigate]);
 
   useEffect(() => onUserProfileUpdated(() => {
     activeProfileEmailRef.current = readStoredUserProfile().email;
@@ -166,95 +137,80 @@ function App() {
     };
   }, []);
 
+  const confirmWorkspaceSession = useCallback((expectedGeneration = getAuthSessionGeneration()) => {
+    if (docsPreviewMode || !sessionActive.current || !isWorkspacePath() || expectedGeneration !== getAuthSessionGeneration()) return;
+    if (sessionCheckRef.current?.generation === expectedGeneration) return;
+
+    const task: Promise<void> = axios.get(apiUrl('/api/auth/session/status'), {
+      timeout: 10000,
+      validateStatus: (status) => status === 204 || status === 401,
+    }).then(({ status }) => {
+      if (!sessionActive.current || expectedGeneration !== getAuthSessionGeneration() || !isWorkspacePath()) return;
+      if (status === 401) {
+        handleLogout({ skipServer: true });
+        toast.error('Your account session ended. Please sign in again.');
+      }
+    }).catch(() => {
+      // A failed network or server check does not establish session expiry.
+    }).finally(() => {
+      if (sessionCheckRef.current?.task === task) sessionCheckRef.current = null;
+    });
+    sessionCheckRef.current = { generation: expectedGeneration, task };
+  }, [docsPreviewMode, handleLogout]);
+
   useEffect(() => {
     if (docsPreviewMode) return undefined;
 
-    const syncAuthState = () => {
-      setIsAuthenticated(hasActiveSession());
-    };
-
-    const onFocus = () => {
-      syncAuthState();
-    };
-    const onVisibility = () => {
-      if (document.visibilityState === 'visible') {
-        syncAuthState();
-      }
+    const onForeground = () => {
+      if (document.visibilityState === 'visible' && isAuthenticated) confirmWorkspaceSession();
     };
     const onStorage = (event: StorageEvent) => {
       if (!event.key || !event.key.startsWith('zerokey_')) return;
       const nextEmail = readStoredUserProfile().email;
       const changedAccount = nextEmail !== activeProfileEmailRef.current;
       activeProfileEmailRef.current = nextEmail;
-      if (changedAccount) {
-        lock({ clearQuickUnlock: true });
+      if (!changedAccount) return;
+      invalidateAuthSessionChecks();
+      lock({ clearQuickUnlock: true });
+      if (isWorkspacePath()) {
         toast.info('Account session changed in another tab. Vault locked for safety.');
+        confirmWorkspaceSession();
       }
-      syncAuthState();
     };
 
-    window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('focus', onForeground);
+    document.addEventListener('visibilitychange', onForeground);
     window.addEventListener('storage', onStorage);
-
     return () => {
-      window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('focus', onForeground);
+      document.removeEventListener('visibilitychange', onForeground);
       window.removeEventListener('storage', onStorage);
     };
-  }, [docsPreviewMode, lock]);
+  }, [confirmWorkspaceSession, docsPreviewMode, isAuthenticated, lock]);
 
   useEffect(() => {
-    const interceptorId = axios.interceptors.response.use(
-      (response) => response,
+    const requests = new WeakMap<object, { generation: number; workspace: boolean }>();
+    const requestId = axios.interceptors.request.use((config) => {
+      requests.set(config, { generation: getAuthSessionGeneration(), workspace: isWorkspacePath() });
+      return config;
+    });
+    const responseId = axios.interceptors.response.use(
+      undefined,
       (error) => {
-        const status = Number(error?.response?.status) || 0;
-        const requestUrl = error?.config?.url;
-        const responseErrorMessage = String(error?.response?.data?.error || '').toLowerCase();
-        const isHeartbeatRequest =
-          typeof requestUrl === 'string'
-          && requestUrl.includes('/api/activity/summary');
-        const isDeviceManagementRequest =
-          typeof requestUrl === 'string'
-          && requestUrl.includes('/api/devices/');
-        const isDeviceAssertionFailure = isDeviceManagementRequest && (
-          responseErrorMessage.includes('device assertion')
-          || responseErrorMessage.includes('device key binding')
-          || responseErrorMessage.includes('device binding')
-          || responseErrorMessage.includes('challenge')
-        );
-
-        // If vault is locally locked, do not force logout from heartbeat 401.
-        // This keeps auto-lock behavior as "lock only", not immediate account termination.
-        if (status === 401 && isHeartbeatRequest && !isUnlocked) {
-          return Promise.reject(error);
+        const request = error?.config && requests.get(error.config);
+        // A request started by an old workspace or sign-in attempt cannot clear a new session.
+        if (error?.response?.status === 401 && request?.workspace && isAuthenticated) {
+          confirmWorkspaceSession(request.generation);
         }
-
-        if (
-          status === 401
-          && !isDeviceAssertionFailure
-          && !isAuthExemptRequest(requestUrl)
-          && !docsPreviewMode
-          && !sessionExpiredInProgressRef.current
-        ) {
-          sessionExpiredInProgressRef.current = true;
-          handleLogout({ skipServer: true });
-          if (!isAuthScreenPath(typeof window !== 'undefined' ? window.location.pathname : '')) {
-            toast.error('Session expired. Please login again.');
-          }
-          window.setTimeout(() => {
-            sessionExpiredInProgressRef.current = false;
-          }, 1500);
-        }
-
         return Promise.reject(error);
       },
     );
 
     return () => {
-      axios.interceptors.response.eject(interceptorId);
+      axios.interceptors.request.eject(requestId);
+      axios.interceptors.response.eject(responseId);
     };
-  }, [docsPreviewMode, handleLogout, isUnlocked]);
+  }, [confirmWorkspaceSession, isAuthenticated]);
 
   useEffect(() => {
     if (!isAuthenticated || !isUnlocked || docsPreviewMode) return undefined;
@@ -273,30 +229,14 @@ function App() {
     };
   }, [docsPreviewMode, isAuthenticated, isUnlocked]);
 
-  useEffect(() => {
-    if (!(isAuthenticated || docsPreviewMode)) return undefined;
-    if (personalRouteWarmupStartedRef.current) return undefined;
-
-    const timerId = window.setTimeout(() => {
-      if (personalRouteWarmupStartedRef.current) return;
-      personalRouteWarmupStartedRef.current = true;
-      void warmPersonalDashboardRouteChunks();
-    }, 350);
-
-    return () => {
-      window.clearTimeout(timerId);
-    };
-  }, [docsPreviewMode, isAuthenticated]);
-
   const renderPublicPage = useCallback((page: ReactNode) => (
     <>
       <Navigation isAuthenticated={isAuthenticated} onLogout={handleLogout} />
-      <PageSuspense>{page}</PageSuspense>
+      <div id="public-page-content" tabIndex={-1}><PageSuspense>{page}</PageSuspense></div>
     </>
   ), [handleLogout, isAuthenticated]);
 
   return (
-    <Router>
       <div className="min-h-screen bg-background">
         <Routes>
           {/* Public Routes */}
@@ -308,9 +248,15 @@ function App() {
             )
           } />
           <Route path="/login" element={
-            <PageSuspense>
-              <LoginPage onLogin={handleLogin} />
-            </PageSuspense>
+            isSigningOut ? (
+              <LoadingState fullScreen title="Signing out" description="Closing your account session." />
+            ) : isAuthenticated ? (
+              <Navigate to="/dashboard" replace />
+            ) : (
+              <PageSuspense>
+                <LoginPage onLogin={handleLogin} />
+              </PageSuspense>
+            )
           } />
           <Route path="/login/2fa" element={
             <PageSuspense>
@@ -319,11 +265,18 @@ function App() {
           } />
           <Route path="/register" element={<Navigate to="/signup" replace />} />
           <Route path="/signup" element={
-            <PageSuspense>
-              <SignupPage onLogin={handleLogin} />
-            </PageSuspense>
+            isAuthenticated ? (
+              <Navigate to="/dashboard" replace />
+            ) : (
+              <PageSuspense>
+                <SignupPage onLogin={handleLogin} />
+              </PageSuspense>
+            )
           } />
           <Route path="/pricing/auth" element={<PageSuspense><PricingAccessPage /></PageSuspense>} />
+          <Route path="/pricing" element={renderPublicPage(<LandingPage />)} />
+          <Route path="/sales" element={renderPublicPage(<ContactSalesPage variant="sales" />)} />
+          <Route path="/contact" element={renderPublicPage(<ContactSalesPage variant="contact" />)} />
           <Route path="/pricing/checkout" element={<PageSuspense><PricingCheckoutPage /></PageSuspense>} />
           <Route path="/docs" element={
             renderPublicPage(<DocsPage />)
@@ -337,6 +290,9 @@ function App() {
           <Route path="/privacy" element={
             renderPublicPage(<LegalPage variant="privacy" />)
           } />
+          <Route path="/features/autofill" element={
+            renderPublicPage(<AutofillFeaturePage />)
+          } />
           <Route path="/features/:slug" element={
             renderPublicPage(<PublicFeaturePage />)
           } />
@@ -346,11 +302,11 @@ function App() {
           <Route path="/dashboard" element={
             (isAuthenticated || docsPreviewMode)
               ? (
-                <PageSuspense>
+                <Suspense fallback={<RouteLoader />}>
                   <DashboardLayout onLogout={handleLogout} />
-                </PageSuspense>
+                </Suspense>
               )
-              : <Navigate to="/login" />
+              : <Navigate to="/login" replace />
           }>
             <Route index element={<PageSuspense nested><DashboardOverview /></PageSuspense>} />
             <Route path="organization" element={<PageSuspense nested><OrganizationsPage /></PageSuspense>} />
@@ -374,8 +330,11 @@ function App() {
         </Routes>
         <Toaster position="top-right" />
       </div>
-    </Router>
   );
+}
+
+function App() {
+  return <Router><AppRoutes /></Router>;
 }
 
 export default App;

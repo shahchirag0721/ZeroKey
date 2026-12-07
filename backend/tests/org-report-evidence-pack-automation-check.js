@@ -1,4 +1,7 @@
 const assert = require('node:assert/strict');
+const { grantFixtureActions } = require('./fixtures/scopedStepUp');
+const { installProviderFixture, seedProviderRetry, providerEndpoints } = require('./organization-provider-fixture');
+const provider = installProviderFixture();
 const crypto = require('node:crypto');
 const http = require('node:http');
 
@@ -158,6 +161,7 @@ async function run() {
     try {
         const owner = await seedUserWithSession(suffix, 'owner');
         const auditor = await seedUserWithSession(suffix, 'auditor');
+        await grantFixtureActions(prisma, owner, 'org_policy_update');
         entities.userIds.push(owner.userId, auditor.userId);
 
         const organization = await seedOrganization(suffix, owner.userId);
@@ -173,26 +177,28 @@ async function run() {
                     providers: {
                         customWebhook: {
                             enabled: true,
-                            endpoint: 'https://example.com/webhook',
+                            endpoint: providerEndpoints.webhook,
                         },
                     },
-                    webhookUrl: 'https://example.com/webhook',
+                    webhookUrl: providerEndpoints.webhook,
                 },
             },
         });
         assert.equal(integrationSeed.status, 200, 'owner should seed integration settings');
 
+        provider.setStatus(503);
         const failedDelivery = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/test`, {
             method: 'POST',
             headers: owner.headers,
             body: {
                 provider: 'customWebhook',
-                endpoint: 'https://example.com/webhook',
-                status: 'failed',
+                endpoint: providerEndpoints.webhook,
             },
         });
-        assert.equal(failedDelivery.status, 200, 'failed delivery should create integration evidence signals');
-        assert.equal(Number(failedDelivery.body?.settings?.failedDeliveries || 0) >= 1, true, 'failed backlog should increment');
+        assert.equal(failedDelivery.status, 200, 'probe should report the provider result');
+        assert.equal(failedDelivery.body?.delivery?.httpStatus, 503);
+        assert.equal(failedDelivery.body?.settings?.deliveryQueue?.length, 0, 'probe should preserve the retry queue');
+        await seedProviderRetry(prisma, { organizationId: organization.id });
 
         const templateUpsert = await request(`/api/orgs/${organization.id}/reports/templates`, {
             method: 'PUT',
@@ -310,6 +316,7 @@ async function run() {
 
         console.log('PASS: organization report evidence-pack automation checks');
     } finally {
+        provider.restore();
         if (entities.organizationIds.length > 0) {
             await prisma.organization.deleteMany({
                 where: {

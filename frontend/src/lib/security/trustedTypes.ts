@@ -1,4 +1,5 @@
-const TRUSTED_TYPES_POLICY_NAME = 'zerokey';
+import DOMPurify from 'dompurify';
+
 const TRUSTED_TYPES_DEFAULT_POLICY = 'default';
 
 type TrustedTypesPolicyFactoryLike = {
@@ -8,24 +9,23 @@ type TrustedTypesPolicyFactoryLike = {
     policy: {
       createHTML?: (input: string) => string;
       createScriptURL?: (input: string) => string;
-      createScript?: (input: string) => string;
     }
   ) => unknown;
 };
 
 function sanitizeHtmlFragment(input: string): string {
-  return String(input || '')
-    .replace(/<script[\s\S]*?<\/script>/gi, '')
-    .replace(/<style[\s\S]*?<\/style>/gi, '')
-    .replace(/\son[a-z]+\s*=\s*(['"]).*?\1/gi, '')
-    .replace(/\s(href|src)\s*=\s*(['"])\s*javascript:[\s\S]*?\2/gi, ' $1="#"');
+  if (!DOMPurify.isSupported) throw new TypeError('HTML sanitization is unavailable.');
+  return DOMPurify.sanitize(input, { USE_PROFILES: { html: true }, RETURN_TRUSTED_TYPE: false });
 }
 
 function sanitizeScriptUrl(input: string): string {
-  const value = String(input || '').trim();
-  if (!value) return '';
-  if (/^(https?:|\/)/i.test(value)) return value;
-  return '';
+  const value = input.trim();
+  if (!value) throw new TypeError('A script URL is required.');
+  const url = new URL(value, window.location.href);
+  if (!['http:', 'https:'].includes(url.protocol) || url.origin !== window.location.origin || url.username || url.password) {
+    throw new TypeError('The script URL must be same-origin.');
+  }
+  return url.href;
 }
 
 function ensurePolicy(factory: TrustedTypesPolicyFactoryLike, name: string) {
@@ -35,7 +35,6 @@ function ensurePolicy(factory: TrustedTypesPolicyFactoryLike, name: string) {
   factory.createPolicy(name, {
     createHTML: (input) => sanitizeHtmlFragment(input),
     createScriptURL: (input) => sanitizeScriptUrl(input),
-    createScript: () => '',
   });
 }
 
@@ -44,11 +43,6 @@ export function initializeTrustedTypesPolicy() {
   const factory = (window as Window & { trustedTypes?: TrustedTypesPolicyFactoryLike }).trustedTypes;
   if (!factory || typeof factory.createPolicy !== 'function') return;
 
-  try {
-    ensurePolicy(factory, TRUSTED_TYPES_POLICY_NAME);
-  } catch {
-    // Ignore duplicate policy errors across HMR reloads.
-  }
   try {
     ensurePolicy(factory, TRUSTED_TYPES_DEFAULT_POLICY);
   } catch {

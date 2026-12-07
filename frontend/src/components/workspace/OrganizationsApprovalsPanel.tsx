@@ -1,16 +1,10 @@
-import type { Dispatch, SetStateAction } from 'react';
-import { RefreshCw } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
+import { useState, type Dispatch, type SetStateAction } from 'react';
+import { ArrowRight, Search } from 'lucide-react';
 import { Switch } from '@/components/ui/switch';
-import type {
-  OrganizationApprovalConfig,
-  OrganizationApprovalConfigMatrixEntry,
-  OrganizationApprovalQueueEntry,
-  OrganizationPendingGrantQueueEntry,
-  OrganizationRole,
-} from '@/lib/organizationApi';
-
+import type { OrganizationApprovalConfig, OrganizationApprovalConfigMatrixEntry, OrganizationApprovalQueueEntry, OrganizationPendingGrantQueueEntry, OrganizationRole } from '@/lib/organizationApi';
+import type { DashboardResourceState } from '@/lib/organizationDashboardInsights';
+import { AccessArtwork } from './AccessArtwork';
+import { AccessBadge, AccessEmpty, AccessHeading, AccessMetric, AccessRefresh, AccessState } from './OrganizationAccessUI';
 type ApprovalQueueStats = {
   pending: number;
   pendingOwner: number;
@@ -20,6 +14,8 @@ type ApprovalQueueStats = {
 };
 
 interface OrganizationsApprovalsPanelProps {
+  resourceState: DashboardResourceState;
+  configState: DashboardResourceState;
   activeFocus: string;
   onClearFocus: () => void;
   selectedOrganizationId: string;
@@ -43,278 +39,96 @@ interface OrganizationsApprovalsPanelProps {
   onOpenInviteFlow: () => void;
 }
 
-export function OrganizationsApprovalsPanel({
-  activeFocus,
-  onClearFocus,
-  selectedOrganizationId,
-  onRefreshApprovalQueue,
-  isApprovalQueueLoading,
-  onOpenOffboarding,
-  approvalQueueStats,
-  onRefreshApprovalConfig,
-  onSaveApprovalConfig,
-  isApprovalConfigSaving,
-  approvalMatrixDraft,
-  onApprovalMatrixDraftChange,
-  approvalConfig,
-  onApprovalConfigChange,
-  formatDateTime,
-  approvalQueue,
-  pendingGrantQueueByKey,
-  issuingGrantQueueKey,
-  onApprovalDecision,
-  onIssueGrantFromQueue,
-  onOpenInviteFlow,
-}: OrganizationsApprovalsPanelProps) {
-  return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-950/35 p-3">
-        <div>
-          <p className="text-xs uppercase tracking-[0.14em] text-slate-400">Approval Queue</p>
-          <p className="mt-1 text-sm font-semibold text-white">Review high-risk grant and policy requests before access is issued.</p>
-          <p className="mt-1 text-xs text-slate-400">Queue -&gt; decision -&gt; issuance -&gt; audit evidence.</p>
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
-            onClick={onRefreshApprovalQueue}
-            disabled={!selectedOrganizationId || isApprovalQueueLoading}
-          >
-            {isApprovalQueueLoading ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-            Refresh Queue
-          </Button>
-          <Button type="button" variant="outline" className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900" onClick={onOpenOffboarding}>
-            Open Offboarding
-          </Button>
-        </div>
-      </div>
-      {activeFocus ? (
-        <div className="inline-flex items-center gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-100">
-          Filter: {activeFocus}
-          <button type="button" className="underline underline-offset-2" onClick={onClearFocus}>
-            Clear
-          </button>
-        </div>
-      ) : null}
-      <div className="grid gap-3 md:grid-cols-4">
-        <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-3 text-xs text-amber-100">Pending: {approvalQueueStats.pending + approvalQueueStats.pendingOwner + approvalQueueStats.escalated}</div>
-        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 text-xs text-emerald-100">
-          Ready: {approvalQueueStats.ready}
-        </div>
-        <div className="rounded-lg border border-rose-500/25 bg-rose-500/10 px-3 py-3 text-xs text-rose-100">
-          Denied: {approvalQueueStats.denied}
-        </div>
-        <div className="rounded-lg border border-indigo-500/25 bg-indigo-500/10 px-3 py-3 text-xs text-indigo-100">Escalated: {approvalQueueStats.escalated}</div>
-      </div>
 
-      <div className="rounded-xl border border-white/10 bg-slate-950/40 p-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs uppercase tracking-[0.14em] text-slate-400">Risk Matrix</p>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
-              onClick={onRefreshApprovalConfig}
-              disabled={!selectedOrganizationId || isApprovalQueueLoading}
-            >
-              Refresh Matrix
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              className="bg-cyan-500 text-black hover:bg-cyan-400"
-              onClick={onSaveApprovalConfig}
-              disabled={!selectedOrganizationId || isApprovalConfigSaving || approvalMatrixDraft.length === 0}
-            >
-              {isApprovalConfigSaving ? <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
-              Save Matrix
-            </Button>
-          </div>
-        </div>
-        <div className="mt-2 grid gap-2">
-          {approvalMatrixDraft.length === 0 ? (
-            <p className="text-xs text-slate-400">No matrix rows loaded yet.</p>
-          ) : approvalMatrixDraft.map((row) => (
-            <div key={row.id || row.riskLevel} className="grid gap-2 rounded-lg border border-white/10 bg-black/20 p-2 md:grid-cols-6">
-              <div className="md:col-span-1">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Risk</p>
-                <p className="mt-1 text-xs font-semibold text-white">{row.riskLevel}</p>
-              </div>
-              <label className="md:col-span-1">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Required</p>
-                <Input
-                  value={String(row.requiredApprovals)}
-                  onChange={(event) => {
-                    const next = Math.max(1, Math.min(5, Number.parseInt(event.target.value || '1', 10) || 1));
-                    onApprovalMatrixDraftChange((current) => current.map((entry) => (
-                      entry.id === row.id ? { ...entry, requiredApprovals: next } : entry
-                    )));
-                  }}
-                  className="mt-1 h-8 border-white/10 bg-slate-950/70 text-xs"
-                />
-              </label>
-              <label className="md:col-span-2">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Allowed Roles (comma)</p>
-                <Input
-                  value={row.allowedRoles.join(', ')}
-                  onChange={(event) => {
-                    const allowed = event.target.value
-                      .split(',')
-                      .map((entry) => entry.trim().toLowerCase())
-                      .filter((entry): entry is OrganizationRole => (
-                        entry === 'owner' || entry === 'admin' || entry === 'manager' || entry === 'member' || entry === 'guest'
-                      ));
-                    onApprovalMatrixDraftChange((current) => current.map((entry) => (
-                      entry.id === row.id ? { ...entry, allowedRoles: Array.from(new Set(allowed)) } : entry
-                    )));
-                  }}
-                  className="mt-1 h-8 border-white/10 bg-slate-950/70 text-xs"
-                />
-              </label>
-              <label className="md:col-span-1">
-                <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Escalate (min)</p>
-                <Input
-                  value={String(row.escalateAfterMinutes)}
-                  onChange={(event) => {
-                    const next = Math.max(5, Math.min(43200, Number.parseInt(event.target.value || '240', 10) || 240));
-                    onApprovalMatrixDraftChange((current) => current.map((entry) => (
-                      entry.id === row.id ? { ...entry, escalateAfterMinutes: next } : entry
-                    )));
-                  }}
-                  className="mt-1 h-8 border-white/10 bg-slate-950/70 text-xs"
-                />
-              </label>
-              <label className="inline-flex items-center justify-between rounded-md border border-white/10 bg-slate-950/70 px-2 py-1 text-xs text-slate-200 md:col-span-1">
-                Require owner
-                <Switch
-                  checked={row.requireOwner}
-                  onCheckedChange={(checked) => {
-                    onApprovalMatrixDraftChange((current) => current.map((entry) => (
-                      entry.id === row.id ? { ...entry, requireOwner: checked } : entry
-                    )));
-                  }}
-                />
-              </label>
-            </div>
-          ))}
-        </div>
-        <div className="mt-3 grid gap-2 md:grid-cols-2">
-          <label className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-            <p className="text-[10px] uppercase tracking-[0.12em] text-slate-400">Auto Deny After Minutes</p>
-            <Input
-              value={String(approvalConfig.autoDenyAfterMinutes || 1440)}
-              onChange={(event) => {
-                const next = Math.max(10, Math.min(43200, Number.parseInt(event.target.value || '1440', 10) || 1440));
-                onApprovalConfigChange((current) => ({ ...current, autoDenyAfterMinutes: next }));
-              }}
-              className="mt-1 h-8 border-white/10 bg-slate-950/70 text-xs"
-            />
-          </label>
-          <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs text-slate-300">
-            <p>Updated: {formatDateTime(approvalConfig.updatedAt || null)}</p>
-            <p className="mt-1">Rows: {approvalMatrixDraft.length}</p>
-          </div>
-        </div>
-      </div>
+export function OrganizationsApprovalsPanel(p: OrganizationsApprovalsPanelProps) {
+  const [filter, setFilter] = useState('all');
+  const [search, setSearch] = useState('');
+  const rows = p.approvalQueue.filter(entry => (filter === 'all' || entry.status === filter || (filter === 'review' && ['pending','pending_owner','escalated'].includes(entry.status))) && (entry.memberEmail + ' ' + entry.vaultName).toLowerCase().includes(search.toLowerCase().trim()));
+  const updateRow = (row: OrganizationApprovalConfigMatrixEntry, change: Partial<OrganizationApprovalConfigMatrixEntry>) => p.onApprovalMatrixDraftChange(current => current.map(entry => entry.id === row.id ? { ...entry, ...change } : entry));
+  return <div className="zk-access" data-access-panel="approvals">
+    <AccessHeading art="approvals" eyebrow="REVIEW & DECIDE" title="Access approvals" description="Review each request’s scope and approval requirements before issuing access." actions={<AccessRefresh busy={p.isApprovalQueueLoading} onClick={p.onRefreshApprovalQueue} label="Refresh queue" />} />
+    {p.activeFocus && <div className="zk-access-note">Current view: {p.activeFocus} <button type="button" className="zk-access-button" onClick={p.onClearFocus}>Clear view filter</button></div>}
+    <AccessState state={p.resourceState} retry={p.onRefreshApprovalQueue} title="Approval requests">
+      <div className="zk-access-stat-row"><AccessMetric art="approvals" label="Awaiting review" value={p.approvalQueueStats.pending + p.approvalQueueStats.pendingOwner + p.approvalQueueStats.escalated} detail={p.approvalQueueStats.escalated + ' escalated requests'} tone="amber" /><AccessMetric art="granted" label="Ready for issuance" value={p.approvalQueueStats.ready} detail="Approval requirements met" tone="sage" /><AccessMetric art="denied" label="Denied" value={p.approvalQueueStats.denied} detail="Requests with a denied decision" tone="rose" /></div>
+      <div className="zk-access-toolbar" id="access-approval-queue" tabIndex={-1} style={{ padding: 0, border: 0 }}><label className="zk-access-search"><Search aria-hidden="true" /><input type="search" aria-label="Search approval requests" placeholder="Find a person or vault…" value={search} onChange={e => setSearch(e.target.value)} /></label><div className="zk-access-filters" role="group" aria-label="Filter approval requests">{[['all','All requests'],['review','Needs review'],['ready','Ready'],['denied','Denied']].map(([value,label]) => <button type="button" key={value} aria-pressed={filter === value} onClick={() => setFilter(value)}>{label}</button>)}</div></div>
+      {rows.length > 0 ? <div className="zk-access-queue">
+        {rows.map(entry => {
+          const key = entry.memberId + ':' + entry.vaultId;
+          const grant = p.pendingGrantQueueByKey.get(key);
+          const canDecide = entry.canActorDecide && entry.status !== 'denied';
+          const canIssue = entry.readyForIssuance && grant;
+          const isIssuing = Boolean(p.issuingGrantQueueKey);
+          const tone = entry.status === 'ready' ? 'sage' : entry.status === 'denied' ? 'rose' : 'amber';
+          const artwork = entry.status === 'ready' ? 'granted' : entry.status === 'denied' ? 'denied' : 'approvals';
+          const reason = entry.reason === 'no_active_grant' ? 'No active vault grant' : entry.reason;
+          const notice = entry.readyForIssuance && !grant
+            ? 'No eligible grant to issue. Refresh the queue to check again.'
+            : entry.status !== 'denied' && !entry.readyForIssuance && !canDecide
+              ? 'You can’t decide this request.'
+              : '';
 
-      {isApprovalQueueLoading ? (
-        <div className="rounded-2xl border border-dashed border-white/15 bg-slate-950/35 p-5">
-          <p className="text-sm text-slate-300">Loading approval queue...</p>
-        </div>
-      ) : approvalQueue.length === 0 ? (
-        <div className="rounded-2xl border border-dashed border-white/15 bg-slate-950/35 p-5">
-          <p className="text-sm font-semibold text-white">No pending approval requests right now.</p>
-          <p className="mt-1 text-xs text-slate-400">Grant queue is clear. New sensitive requests will appear here.</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <Button type="button" variant="outline" className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900" onClick={onOpenInviteFlow}>
-              Open Invite Flow
-            </Button>
-            <Button type="button" variant="outline" className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900" onClick={onRefreshApprovalQueue} disabled={isApprovalQueueLoading}>
-              {isApprovalQueueLoading ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-              Refresh Queue
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="space-y-2">
-          {approvalQueue.map((entry) => {
-            const queueEntry = pendingGrantQueueByKey.get(`${entry.memberId}:${entry.vaultId}`);
-            return (
-              <div key={`${entry.memberId}:${entry.vaultId}:approval`} className="rounded-lg border border-white/10 bg-slate-950/50 p-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p className="text-sm font-semibold text-white">{entry.memberEmail || entry.memberId} {'->'} {entry.vaultName || entry.vaultId}</p>
-                  <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] ${
-                    entry.status === 'ready'
-                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
-                      : entry.status === 'denied'
-                        ? 'border-rose-500/40 bg-rose-500/10 text-rose-200'
-                        : entry.status === 'escalated'
-                          ? 'border-indigo-500/40 bg-indigo-500/10 text-indigo-200'
-                          : entry.status === 'pending_owner'
-                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                            : 'border-cyan-500/40 bg-cyan-500/10 text-cyan-200'
-                  }`}>
-                    {entry.status.replace('_', ' ')}
-                  </span>
-                </div>
-                <p className="mt-1 text-xs text-slate-400">
-                  Risk: {entry.riskLevel} | approvals: {entry.approvedCount}/{entry.requiredApprovals} | denied: {entry.deniedCount}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">
-                  Governance: {entry.vaultGovernance.sensitivity} sensitivity | {entry.vaultGovernance.accessApprovalMode.replace(/_/g, ' ')} | floor {entry.vaultGovernance.effectiveApprovalRisk}
-                </p>
-                <p className="mt-1 text-xs text-slate-500">Escalate at: {formatDateTime(entry.escalateAt || null)} | role: {entry.memberRole}</p>
-                <p className="mt-1 text-xs text-slate-500">Reason: {entry.reason}</p>
-                {entry.approvals.length > 0 ? (
-                  <div className="mt-2 rounded-md border border-white/10 bg-black/20 px-2 py-1 text-[11px] text-slate-300">
-                    Latest decision: {entry.approvals[entry.approvals.length - 1].decision} by {entry.approvals[entry.approvals.length - 1].actorRole}
+          return <article className="zk-access-request" key={key}>
+            <header className="zk-access-request-header">
+              <div className="zk-access-request-identity">
+                <AccessArtwork kind={artwork} />
+                <div>
+                  <h3>{entry.memberEmail || entry.memberId}</h3>
+                  <p>{entry.vaultName || entry.vaultId}</p>
+                  <div className="zk-access-chips">
+                    <AccessBadge tone={tone}>{entry.status.replaceAll('_', ' ')}</AccessBadge>
+                    <AccessBadge tone="slate">{entry.riskLevel} risk</AccessBadge>
                   </div>
-                ) : null}
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    size="sm"
-                    className="bg-cyan-500 text-black hover:bg-cyan-400"
-                    onClick={() => onApprovalDecision(entry, 'approve')}
-                    disabled={!entry.canActorDecide || issuingGrantQueueKey === `approve:${entry.memberId}:${entry.vaultId}` || entry.status === 'denied'}
-                  >
-                    {issuingGrantQueueKey === `approve:${entry.memberId}:${entry.vaultId}` ? <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
-                    Approve
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
-                    onClick={() => onApprovalDecision(entry, 'deny')}
-                    disabled={!entry.canActorDecide || issuingGrantQueueKey === `deny:${entry.memberId}:${entry.vaultId}` || entry.status === 'denied'}
-                  >
-                    {issuingGrantQueueKey === `deny:${entry.memberId}:${entry.vaultId}` ? <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
-                    Deny
-                  </Button>
-                  {entry.readyForIssuance && queueEntry ? (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20"
-                      onClick={() => onIssueGrantFromQueue(queueEntry)}
-                      disabled={issuingGrantQueueKey === `${entry.memberId}:${entry.vaultId}`}
-                    >
-                      {issuingGrantQueueKey === `${entry.memberId}:${entry.vaultId}` ? <RefreshCw className="mr-1 h-3.5 w-3.5 animate-spin" /> : null}
-                      Issue Grant
-                    </Button>
-                  ) : null}
                 </div>
               </div>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
+              <div className="zk-access-request-progress">
+                <div><span>Approvals</span><strong>{entry.approvedCount} / {entry.requiredApprovals}</strong></div>
+                {entry.requiredApprovals > 0 && <meter
+                  min={0} max={entry.requiredApprovals} value={Math.min(entry.approvedCount, entry.requiredApprovals)}
+                  aria-label="Approvals received"
+                />}
+                {entry.deniedCount > 0 && <p>{entry.deniedCount} denied</p>}
+              </div>
+            </header>
+            <dl className="zk-access-request-facts">
+              <div><dt>Member role</dt><dd>{entry.memberRole}</dd></div>
+              <div><dt>Vault sensitivity</dt><dd>{entry.vaultGovernance.sensitivity}</dd></div>
+              <div><dt>Approval policy</dt><dd>{entry.vaultGovernance.accessApprovalMode.replaceAll('_', ' ')}</dd></div>
+              <div><dt>Escalation</dt><dd>{p.formatDateTime(entry.escalateAt || null)}</dd></div>
+            </dl>
+            {(reason || notice || entry.ownerRequirementPending || canDecide || canIssue) && <footer className="zk-access-request-footer">
+              {(reason || notice || entry.ownerRequirementPending) && <div className="zk-access-request-notes">
+                {reason && <p>{reason}</p>}
+                {entry.ownerRequirementPending && <p>An owner’s approval is still required.</p>}
+                {notice && <p>{notice}</p>}
+              </div>}
+              {(canDecide || canIssue) && <div className="zk-access-request-actions" role="group" aria-label="Request actions">
+                {canDecide && <>
+                  <button type="button" className="zk-access-button" data-primary disabled={isIssuing}
+                    onClick={() => p.onApprovalDecision(entry, 'approve')}>Approve request</button>
+                  <button type="button" className="zk-access-button" data-danger disabled={isIssuing}
+                    onClick={() => p.onApprovalDecision(entry, 'deny')}>Deny request</button>
+                </>}
+                {canIssue && <button type="button" className="zk-access-button" disabled={isIssuing}
+                  onClick={() => p.onIssueGrantFromQueue(grant)}>Issue grant <ArrowRight size={16} /></button>}
+              </div>}
+            </footer>}
+            {entry.approvals.length > 0 && <section className="zk-access-decision-history">
+              <h4>Decision history · {entry.approvals.length}</h4>
+              <ol className="zk-access-timeline">{entry.approvals.map((decision, index) =>
+                <li key={decision.decidedAt + ':' + index}>
+                  <strong>{decision.decision === 'approve' ? 'Approved' : 'Denied'}</strong> by {decision.actorRole}
+                  <p>{p.formatDateTime(decision.decidedAt)}</p>
+                  {decision.reason && <p>{decision.reason}</p>}
+                </li>
+              )}</ol>
+            </section>}
+          </article>;
+        })}
+      </div> : <AccessEmpty art="granted" title={p.approvalQueue.length ? 'No matching requests' : 'No requests to review'} description={p.approvalQueue.length ? 'Change the status filter or search.' : 'New sensitive access requests will appear here.'} />}
+    </AccessState>
+    <section className="zk-access-card" id="access-approval-policy" tabIndex={-1} aria-label="Approval policy and risk matrix"><header><div><h3>Approval policy & risk matrix</h3><p>Set reviewer roles, approval counts and escalation times for each risk level.</p></div></header><div className="zk-access-body"><div className="zk-access-actions"><AccessRefresh busy={p.configState === 'loading'} onClick={p.onRefreshApprovalConfig} label="Refresh matrix" /><button className="zk-access-button" data-primary type="button" onClick={p.onSaveApprovalConfig} disabled={p.configState !== 'ready' || p.isApprovalConfigSaving || !p.approvalMatrixDraft.length}>{p.isApprovalConfigSaving ? 'Saving…' : 'Save matrix'}</button></div><AccessState state={p.configState} retry={p.onRefreshApprovalConfig} title="Approval settings">
+      {p.approvalMatrixDraft.map(row => <div key={row.id || row.riskLevel} className="zk-access-matrix-row"><div><AccessBadge tone={row.riskLevel === 'critical' ? 'rose' : 'amber'}>{row.riskLevel}</AccessBadge></div><div className="zk-access-form"><label className="zk-access-field">Required approvals<input type="number" min={1} max={5} value={row.requiredApprovals} onChange={e => updateRow(row,{ requiredApprovals: Math.max(1,Math.min(5,parseInt(e.target.value) || 1)) })} /></label><label className="zk-access-switch">Require owner<Switch checked={row.requireOwner} onCheckedChange={checked => updateRow(row,{ requireOwner:checked })} /></label></div><fieldset style={{ border:0, padding:0, minWidth:0 }}><legend style={{ fontSize:13, fontWeight:500 }}>Allowed reviewer roles</legend><div className="zk-access-checks">{(['owner','admin','manager','member','guest'] as OrganizationRole[]).map(role => <label key={role}><input type="checkbox" checked={row.allowedRoles.includes(role)} onChange={e => updateRow(row,{ allowedRoles:e.target.checked ? [...row.allowedRoles,role] : row.allowedRoles.filter(item => item !== role) })} />{role}</label>)}</div></fieldset><label className="zk-access-field">Escalate after (minutes)<input type="number" min={5} max={43200} value={row.escalateAfterMinutes} onChange={e => updateRow(row,{ escalateAfterMinutes:Math.max(5,Math.min(43200,parseInt(e.target.value) || 5)) })} /></label></div>)}
+      {!p.approvalMatrixDraft.length && <p className="zk-access-note">No approval rules loaded.</p>}<div className="zk-access-fields" style={{ marginTop: 22 }}><label className="zk-access-field">Automatically deny after (minutes)<input type="number" min={10} max={43200} value={p.approvalConfig.autoDenyAfterMinutes} onChange={e => { const next = Math.max(10,Math.min(43200,parseInt(e.target.value) || 10)); p.onApprovalConfigChange(current => ({...current,autoDenyAfterMinutes:next})); }} /></label><p>Last saved: {p.formatDateTime(p.approvalConfig.updatedAt || null)}</p></div>
+    </AccessState></div></section>
+  </div>;
 }

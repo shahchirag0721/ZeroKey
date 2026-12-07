@@ -7,6 +7,8 @@ process.env.EMAIL_LOOKUP_PEPPER = process.env.EMAIL_LOOKUP_PEPPER || 'emaillooku
 process.env.EMAIL_ENCRYPTION_KEY = process.env.EMAIL_ENCRYPTION_KEY || 'emailencryptiontestkey-0123456789abcdef';
 process.env.DATA_AT_REST_KEY = process.env.DATA_AT_REST_KEY || 'atresttestkey-0123456789abcdef';
 
+const { installProviderFixture, providerEndpoints, seedProviderRetry } = require('./organization-provider-fixture');
+const transport = installProviderFixture();
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
 const { encryptEmail, hashEmailLookup } = require('../lib/security');
@@ -140,23 +142,6 @@ async function seedMembership(organizationId, userId, role, status = 'active') {
     });
 }
 
-async function enqueueFailedDelivery({ organizationId, headers, provider, endpoint }) {
-    const failed = await request(`/api/orgs/${organizationId}/settings/integrations/deliveries/test`, {
-        method: 'POST',
-        headers,
-        body: {
-            provider,
-            endpoint,
-            status: 'failed',
-        },
-    });
-    assert.equal(failed.status, 200, `${provider} failed delivery should be queued`);
-    assert.ok(
-        Array.isArray(failed.body?.settings?.deliveryQueue) && failed.body.settings.deliveryQueue.length >= 1,
-        `${provider} queue should include retry row`
-    );
-}
-
 async function processQueueLive({ organizationId, headers }) {
     const response = await request(`/api/orgs/${organizationId}/settings/integrations/deliveries/process-queue`, {
         method: 'POST',
@@ -179,29 +164,11 @@ async function run() {
         organizationIds: [],
         userIds: [],
     };
-    const webhookDeliveries = [];
-
-    const webhookServer = http.createServer((req, res) => {
-        const chunks = [];
-        req.on('data', (chunk) => chunks.push(chunk));
-        req.on('end', () => {
-            webhookDeliveries.push({
-                method: req.method || '',
-                url: req.url || '',
-                headers: req.headers,
-                body: Buffer.concat(chunks).toString('utf8'),
-            });
-            res.statusCode = 202;
-            res.end('ok');
-        });
-    });
-    await new Promise((resolve) => webhookServer.listen(0, '127.0.0.1', resolve));
-    const webhookAddress = webhookServer.address();
-    const webhookPort = typeof webhookAddress === 'object' && webhookAddress ? webhookAddress.port : 0;
+    const webhookDeliveries = transport.requests;
 
     const app = createApp();
     const server = await new Promise((resolve) => {
-        const instance = app.listen(0, () => resolve(instance));
+        const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
     });
     const address = server.address();
     const actualPort = typeof address === 'object' && address ? address.port : 0;
@@ -215,7 +182,7 @@ async function run() {
         entities.organizationIds.push(organization.id);
         await seedMembership(organization.id, owner.userId, 'owner');
 
-        const splunkEndpoint = `http://127.0.0.1:${webhookPort}/services/collector`;
+        const splunkEndpoint = providerEndpoints.splunk;
         const saveSplunk = await request(`/api/orgs/${organization.id}/settings/integrations`, {
             method: 'PUT',
             headers: owner.headers,
@@ -237,9 +204,8 @@ async function run() {
         });
         assert.equal(saveSplunk.status, 200, 'splunk settings should save');
 
-        await enqueueFailedDelivery({
+        await seedProviderRetry(prisma, {
             organizationId: organization.id,
-            headers: owner.headers,
             provider: 'splunk',
             endpoint: splunkEndpoint,
         });
@@ -253,6 +219,7 @@ async function run() {
 
         assert.equal(webhookDeliveries.length, 1, 'splunk delivery should hit webhook once');
         const splunkCapture = webhookDeliveries[0];
+        assert.equal(splunkCapture.url, splunkEndpoint);
         assert.equal(String(splunkCapture.headers['x-zerokey-payload-format'] || ''), 'splunk_hec_event');
         assert.equal(String(splunkCapture.headers['content-type'] || ''), 'application/json');
         const splunkBody = JSON.parse(splunkCapture.body);
@@ -268,7 +235,7 @@ async function run() {
             'custom correlation field set should omit actorType'
         );
 
-        const elasticEndpoint = `http://127.0.0.1:${webhookPort}/_bulk`;
+        const elasticEndpoint = providerEndpoints.elastic;
         const saveElastic = await request(`/api/orgs/${organization.id}/settings/integrations`, {
             method: 'PUT',
             headers: owner.headers,
@@ -289,9 +256,8 @@ async function run() {
         });
         assert.equal(saveElastic.status, 200, 'elastic settings should save');
 
-        await enqueueFailedDelivery({
+        await seedProviderRetry(prisma, {
             organizationId: organization.id,
-            headers: owner.headers,
             provider: 'elastic',
             endpoint: elasticEndpoint,
         });
@@ -305,6 +271,7 @@ async function run() {
 
         assert.equal(webhookDeliveries.length, 2, 'elastic delivery should add second webhook call');
         const elasticCapture = webhookDeliveries[1];
+        assert.equal(elasticCapture.url, elasticEndpoint);
         assert.equal(String(elasticCapture.headers['x-zerokey-payload-format'] || ''), 'elastic_bulk_ndjson');
         assert.equal(String(elasticCapture.headers['content-type'] || ''), 'application/x-ndjson');
         const ndjsonLines = String(elasticCapture.body || '')
@@ -352,16 +319,10 @@ async function run() {
                 else resolve();
             });
         });
-        await new Promise((resolve, reject) => {
-            webhookServer.close((error) => {
-                if (error) reject(error);
-                else resolve();
-            });
-        });
     }
 }
 
-run().catch((error) => {
+run().finally(() => transport.restore()).catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

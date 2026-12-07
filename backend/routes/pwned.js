@@ -1,14 +1,27 @@
+const { logFailure } = require('../lib/secretSecurity');
 const express = require('express');
 const auth = require('../middleware/auth');
 const { getClientIp } = require('../lib/security');
 const { AttemptLimiter, buildAttemptKey, toPositiveInt } = require('../lib/attemptLimiter');
+const { TtlCache } = require('../lib/ttlCache');
+const { createPwnedRangeRedisCache, MAX_BODY_BYTES } = require('../lib/pwnedRangeRedisCache');
+const { readLimitedResponseText, discardResponseBody } = require('../lib/responseBodyLimit');
 
 const router = express.Router();
 
 const PWNED_RANGE_URL = 'https://api.pwnedpasswords.com/range/';
 const CACHE_TTL_MS = 10 * 60 * 1000;
-const REQUEST_TIMEOUT_MS = 10_000;
-const RANGE_CACHE = new Map();
+const REQUEST_TIMEOUT_MS = 14_000;
+const RETRY_WINDOW_MS = 3_000;
+const TRANSIENT_UPSTREAM_STATUSES = new Set([502, 503, 504]);
+const RANGE_CACHE = new TtlCache({ ttlMs: CACHE_TTL_MS, maxEntries: 500 });
+const sharedRangeCache = createPwnedRangeRedisCache({
+    url: process.env.REDIS_URL,
+    caFile: process.env.REDIS_CA_FILE,
+    nodeEnv: process.env.NODE_ENV,
+    ttlMs: CACHE_TTL_MS,
+});
+const pendingRanges = new Map();
 const PUBLIC_CHECK_MAX_ATTEMPTS = toPositiveInt(process.env.PWNED_PUBLIC_MAX_ATTEMPTS, 80);
 const PUBLIC_CHECK_BLOCK_WINDOW_MS = toPositiveInt(process.env.PWNED_PUBLIC_BLOCK_WINDOW_MS, 60 * 1000);
 const PUBLIC_CHECK_FORGET_AFTER_MS = toPositiveInt(
@@ -21,26 +34,29 @@ const publicCheckLimiter = new AttemptLimiter({
     forgetAfterMs: PUBLIC_CHECK_FORGET_AFTER_MS,
 });
 
-function normalizeHash(value) {
-    return String(value || '').trim().toUpperCase();
-}
+const MAX_BATCH_PREFIXES = 12;
+const PREFIX_PATTERN = /^[A-F0-9]{5}$/i;
 
-function isValidSha1Hash(value) {
-    return /^[A-F0-9]{40}$/.test(value);
+function readPrefixes(body, batch) {
+    const field = batch ? 'prefixes' : 'prefix';
+    if (!body || Object.keys(body).length !== 1 || !Object.hasOwn(body, field)) return null;
+    const input = batch ? body.prefixes : [body.prefix];
+    if (!Array.isArray(input) || !input.length || input.length > MAX_BATCH_PREFIXES
+        || input.some(value => typeof value !== 'string' || value.length !== 5 || !PREFIX_PATTERN.test(value))) return null;
+    return Array.from(new Set(input.map(value => value.toUpperCase())));
 }
 
 function parseRangeBody(body) {
     const parsed = new Map();
-    const lines = String(body || '').split('\n');
-    for (const line of lines) {
-        const [suffixRaw, countRaw] = line.trim().split(':');
-        const suffix = String(suffixRaw || '').trim().toUpperCase();
-        const count = Number.parseInt(String(countRaw || '').trim(), 10);
-        if (/^[A-F0-9]{35}$/.test(suffix) && Number.isFinite(count)) {
-            parsed.set(suffix, count);
-        }
+    for (const line of body.split('\n')) {
+        if (!line.trim()) continue;
+        const match = /^([A-F0-9]{35}):(\d+)$/i.exec(line.trim());
+        if (!match || !Number.isSafeInteger(Number(match[2]))) return null;
+        const suffix = match[1].toUpperCase();
+        if (parsed.has(suffix)) return null;
+        parsed.set(suffix, Number(match[2]));
     }
-    return parsed;
+    return parsed.size ? parsed : null;
 }
 
 function buildPublicCheckAttemptKey(req) {
@@ -56,184 +72,112 @@ function sendRateLimited(res, retryAfterMs) {
     });
 }
 
-function getCachedRange(prefix) {
-    const cached = RANGE_CACHE.get(prefix);
-    if (!cached) return null;
-    if (Date.now() - cached.cachedAt > CACHE_TTL_MS) {
-        RANGE_CACHE.delete(prefix);
-        return null;
+async function loadPwnedRange(prefix) {
+    const shared = await sharedRangeCache.get(prefix);
+    if (shared) {
+        const data = parseRangeBody(shared.body);
+        if (data) {
+            RANGE_CACHE.set(prefix, { data, expiresAt: shared.expiresAt });
+            return { data, source: 'cache' };
+        }
     }
-    return cached.data;
-}
 
-async function fetchPwnedRange(prefix) {
-    const cached = getCachedRange(prefix);
-    if (cached) return { data: cached, source: 'cache' };
-
+    const startedAt = performance.now();
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
-        const res = await fetch(`${PWNED_RANGE_URL}${prefix}`, {
+        const request = () => fetch(`${PWNED_RANGE_URL}${prefix}`, {
             headers: {
                 'Add-Padding': 'true',
                 'User-Agent': 'ZeroKey-PwnedPasswords/1.0',
             },
+            redirect: 'error',
             signal: controller.signal,
         });
+        let res;
+        try {
+            res = await request();
+        } catch (error) {
+            // Retry an early transport failure once within the same total deadline.
+            if (!(error instanceof TypeError) || controller.signal.aborted ||
+                performance.now() - startedAt >= RETRY_WINDOW_MS) throw error;
+        }
+        if (!res) {
+            res = await request();
+        } else if (TRANSIENT_UPSTREAM_STATUSES.has(res.status) &&
+            performance.now() - startedAt < RETRY_WINDOW_MS) {
+            await discardResponseBody(res);
+            res = await request();
+        }
 
         if (!res.ok) {
+            await discardResponseBody(res);
             throw new Error(`Range request failed (${res.status})`);
         }
 
-        const text = await res.text();
+        const text = await readLimitedResponseText(res, MAX_BODY_BYTES);
         const parsed = parseRangeBody(text);
-        RANGE_CACHE.set(prefix, { cachedAt: Date.now(), data: parsed });
+        if (!parsed) throw new Error('Password breach provider returned an invalid range.');
+        const expiresAt = Date.now() + CACHE_TTL_MS;
+        RANGE_CACHE.set(prefix, { data: parsed, expiresAt });
+        await sharedRangeCache.set(prefix, { body: text, expiresAt });
         return { data: parsed, source: 'hibp' };
     } finally {
         clearTimeout(timeout);
     }
 }
 
-async function resolveSingleHash(sha1Hash) {
-    const normalizedHash = normalizeHash(sha1Hash);
-    const prefix = normalizedHash.slice(0, 5);
-    const suffix = normalizedHash.slice(5);
-    const { data, source } = await fetchPwnedRange(prefix);
-    const count = data.get(suffix) || 0;
-    return {
-        sha1Hash: normalizedHash,
-        pwned: count > 0,
-        count,
-        source,
-    };
+async function fetchPwnedRange(prefix) {
+    const local = RANGE_CACHE.get(prefix);
+    if (local && local.expiresAt > Date.now()) return { data: local.data, source: 'cache' };
+    const pending = pendingRanges.get(prefix);
+    if (pending) return pending;
+    if (pendingRanges.size >= 128) throw new Error('Password breach lookup capacity reached.');
+    const loading = loadPwnedRange(prefix);
+    pendingRanges.set(prefix, loading);
+    try {
+        return await loading;
+    } finally {
+        pendingRanges.delete(prefix);
+    }
 }
 
-router.post('/check', auth, async (req, res) => {
+async function sendRange(req, res) {
+    const prefixes = readPrefixes(req.body, false);
+    if (!prefixes) return res.status(400).json({ error: 'Provide one five-character hexadecimal prefix.' });
+    res.setHeader('Cache-Control', 'no-store');
     try {
-        const sha1Hash = normalizeHash(req.body?.sha1Hash);
-        if (!isValidSha1Hash(sha1Hash)) {
-            return res.status(400).json({ error: 'sha1Hash must be a valid 40-char SHA-1 hex string.' });
-        }
-
-        try {
-            const result = await resolveSingleHash(sha1Hash);
-            return res.json({
-                ...result,
-                unavailable: false,
-                checkedAt: new Date().toISOString(),
-            });
-        } catch (error) {
-            console.warn(`[pwned] check failed: ${error.message}`);
-            return res.json({
-                sha1Hash,
-                pwned: false,
-                count: 0,
-                source: 'unavailable',
-                unavailable: true,
-                checkedAt: new Date().toISOString(),
-            });
-        }
-    } catch (error) {
-        console.error(`[pwned] unexpected error: ${error.message}`);
-        return res.status(500).json({ error: 'Server error' });
+        const { data, source } = await fetchPwnedRange(prefixes[0]);
+        return res.json({ entries: Array.from(data), unavailable: false, source });
+    } catch {
+        logFailure('[pwned] range lookup failed');
+        return res.json({ unavailable: true, source: 'unavailable' });
     }
-});
+}
 
-router.post('/public-check', async (req, res) => {
-    try {
-        const attemptKey = buildPublicCheckAttemptKey(req);
-        const state = publicCheckLimiter.check(attemptKey);
-        if (state.blocked) {
-            return sendRateLimited(res, state.retryAfterMs);
-        }
+router.post('/check', auth, sendRange);
 
-        const sha1Hash = normalizeHash(req.body?.sha1Hash);
-        if (!isValidSha1Hash(sha1Hash)) {
-            publicCheckLimiter.fail(attemptKey);
-            return res.status(400).json({ error: 'sha1Hash must be a valid 40-char SHA-1 hex string.' });
-        }
-
-        try {
-            const result = await resolveSingleHash(sha1Hash);
-            publicCheckLimiter.success(attemptKey);
-            return res.json({
-                ...result,
-                unavailable: false,
-                checkedAt: new Date().toISOString(),
-            });
-        } catch (error) {
-            console.warn(`[pwned] public-check failed: ${error.message}`);
-            publicCheckLimiter.fail(attemptKey);
-            return res.json({
-                sha1Hash,
-                pwned: false,
-                count: 0,
-                source: 'unavailable',
-                unavailable: true,
-                checkedAt: new Date().toISOString(),
-            });
-        }
-    } catch (error) {
-        console.error(`[pwned] public-check unexpected error: ${error.message}`);
-        return res.status(500).json({ error: 'Server error' });
-    }
+router.post('/public-check', (req, res) => {
+    const attemptKey = buildPublicCheckAttemptKey(req);
+    const state = publicCheckLimiter.check(attemptKey);
+    if (state.blocked) return sendRateLimited(res, state.retryAfterMs);
+    publicCheckLimiter.fail(attemptKey);
+    return sendRange(req, res);
 });
 
 router.post('/batch', auth, async (req, res) => {
-    try {
-        const input = Array.isArray(req.body?.sha1Hashes) ? req.body.sha1Hashes : [];
-        const normalized = Array.from(new Set(input.map(normalizeHash))).filter(Boolean);
-        if (normalized.length === 0) {
-            return res.json({ results: {}, unavailable: false, source: 'hibp' });
-        }
-        if (normalized.length > 200) {
-            return res.status(400).json({ error: 'Maximum 200 hashes per batch request.' });
-        }
-        if (normalized.some((hash) => !isValidSha1Hash(hash))) {
-            return res.status(400).json({ error: 'All entries in sha1Hashes must be valid 40-char SHA-1 hex strings.' });
-        }
-
-        const results = {};
-        let unavailable = false;
-        let source = 'hibp';
-
-        const prefixes = Array.from(new Set(normalized.map((hash) => hash.slice(0, 5))));
-        const rangeMap = new Map();
-        for (const prefix of prefixes) {
-            try {
-                const range = await fetchPwnedRange(prefix);
-                rangeMap.set(prefix, range.data);
-                if (range.source === 'cache' && source !== 'hibp') {
-                    source = 'cache';
-                }
-            } catch (error) {
-                unavailable = true;
-                source = 'unavailable';
-                console.warn(`[pwned] batch range fetch failed for ${prefix}: ${error.message}`);
-                break;
-            }
-        }
-
-        for (const hash of normalized) {
-            if (unavailable) {
-                results[hash] = { pwned: false, count: 0 };
-                continue;
-            }
-            const rangeData = rangeMap.get(hash.slice(0, 5));
-            const count = rangeData?.get(hash.slice(5)) || 0;
-            results[hash] = { pwned: count > 0, count };
-        }
-
-        return res.json({
-            results,
-            unavailable,
-            source,
-            checkedAt: new Date().toISOString(),
-        });
-    } catch (error) {
-        console.error(`[pwned] batch error: ${error.message}`);
-        return res.status(500).json({ error: 'Server error' });
-    }
+    const prefixes = readPrefixes(req.body, true);
+    if (!prefixes) return res.status(400).json({ error: 'Provide 1 to 12 five-character hexadecimal prefixes.' });
+    res.setHeader('Cache-Control', 'no-store');
+    const settled = await Promise.allSettled(prefixes.map(async prefix => {
+        const { data } = await fetchPwnedRange(prefix);
+        return [prefix, Array.from(data)];
+    }));
+    const ranges = Object.fromEntries(settled.filter(result => result.status === 'fulfilled').map(result => result.value));
+    const unavailable = Object.keys(ranges).length !== prefixes.length;
+    if (unavailable) logFailure('[pwned] batch range lookup failed');
+    return res.json({ ranges, unavailable });
 });
 
+router.closeCache = sharedRangeCache.close;
 module.exports = router;

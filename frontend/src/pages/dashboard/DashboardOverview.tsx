@@ -1,7 +1,10 @@
+import SyncIndicator from '@/components/ui/SyncIndicator';
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
+import ProductPictogram from '@/components/workspace/ProductPictogram';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
 import { useNavigate } from 'react-router-dom';
-import { gsap } from 'gsap';
+import LoadingState, { WorkspaceLoadError } from '@/components/LoadingState';
 import {
   Shield,
   Key,
@@ -12,13 +15,17 @@ import {
   FileText,
   User,
   ArrowRight,
-  RefreshCw,
-  Server,
   Activity,
+  Plus,
+  Monitor,
+  ChevronRight,
+  ArrowUpRight,
 } from 'lucide-react';
-import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
-import AboutSection from '@/components/AboutSection';
+import '@/styles/dashboard-overview.css';
+import VaultInsights, { HealthMeter, PasswordHealthBreakdown } from '@/components/workspace/VaultInsights';
+import WorkspaceFeatureCards from '@/components/workspace/WorkspaceFeatureCards';
+import { EMPTY_COMPOSITION, EMPTY_PASSWORD_HEALTH, getPasswordHealth, getVaultAdditionDays, getVaultComposition, type AdditionDay, type VaultComposition } from '@/lib/vaultInsights';
 import { useVaultKey } from '@/contexts/VaultKeyContext';
 import { apiUrl } from '@/lib/apiBase';
 import { getAuthToken } from '@/lib/authToken';
@@ -28,10 +35,8 @@ import { onUserProfileUpdated, readStoredUserProfile } from '@/lib/userProfile';
 import { buildPricingAuthPath, buildPricingCheckoutPath } from '@/lib/pricing';
 import { buildVaultFieldAad, PERSONAL_VAULT_BINDING_ID } from '@/lib/vaultCrypto';
 import {
-  buildSecurityStatusMap,
-  extractDomain,
-  summarizeSecurityStats,
   type VaultSecurityItem,
+  type VaultSecurityStats,
 } from '@/lib/vaultSecurity';
 
 const CARD_META_PREFIX = '__zerokey_card__:';
@@ -73,18 +78,22 @@ type OverviewRecentItem = {
   icon: string;
   color: string;
   secure: boolean;
-  faviconDomain?: string;
 };
 
 type OverviewMetrics = {
   totalItems: number;
   securityScore: number;
+  analyzedPasswords: number;
   weakPasswords: number;
-  breachesFound: number;
-  deviceCount: number;
+  breachesFound: number | null;
+  deviceCount: number | null;
   recentItems: OverviewRecentItem[];
   activitySummary: ActivitySummary | null;
   createdInWindow: number;
+  passwordHealth: VaultSecurityStats;
+  unavailablePasswords: number;
+  composition: VaultComposition;
+  additions: AdditionDay[];
 };
 
 type OverviewTip = {
@@ -97,15 +106,21 @@ type OverviewTip = {
 const EMPTY_METRICS: OverviewMetrics = {
   totalItems: 0,
   securityScore: 0,
+  analyzedPasswords: 0,
   weakPasswords: 0,
-  breachesFound: 0,
-  deviceCount: 0,
+  breachesFound: null,
+  deviceCount: null,
   recentItems: [],
   activitySummary: null,
   createdInWindow: 0,
+  passwordHealth: EMPTY_PASSWORD_HEALTH,
+  unavailablePasswords: 0,
+  composition: EMPTY_COMPOSITION,
+  additions: [],
 };
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
+const availableCount = (value: unknown) => typeof value === 'number' && Number.isFinite(value) && value >= 0 ? Math.floor(value) : null;
 
 function inferVaultItemType(fallbackType = 'login', url = '') {
   const raw = String(url || '');
@@ -125,19 +140,13 @@ function getItemTypeLabel(type = 'login') {
   return 'Login';
 }
 
-function getItemGradient(type = 'login') {
+function getItemColor(type = 'login') {
   const normalized = String(type || 'login').toLowerCase();
-  if (normalized === 'card') return 'from-pink-500 to-rose-600';
-  if (normalized === 'identity') return 'from-violet-500 to-purple-600';
-  if (normalized === 'note') return 'from-amber-500 to-orange-600';
-  if (normalized === 'sshkey') return 'from-emerald-500 to-teal-600';
-  return 'from-blue-500 to-cyan-500';
-}
-
-function getRecentFaviconDomain(itemType = 'login', url = '') {
-  const normalized = String(itemType || 'login').toLowerCase();
-  if (normalized !== 'login') return '';
-  return extractDomain(url);
+  if (normalized === 'card') return 'rose';
+  if (normalized === 'identity') return 'lavender';
+  if (normalized === 'note') return 'sand';
+  if (normalized === 'sshkey') return 'mint';
+  return 'blue';
 }
 
 function toDateMs(value: string | null | undefined) {
@@ -169,16 +178,14 @@ function buildMonogram(name: string, fallback: string) {
   return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
 }
 
-function prioritizeRecentPasswordItems<T extends { itemType?: string; createdAt?: string; updatedAt?: string }>(
+function prioritizeRecentVaultItems<T extends { itemType?: string; createdAt?: string; updatedAt?: string }>(
   items: T[],
   limit: number,
 ) {
   const sorted = [...items].sort(
     (a, b) => toDateMs(b.updatedAt || b.createdAt) - toDateMs(a.updatedAt || a.createdAt),
   );
-  return sorted
-    .filter((item) => String(item.itemType || 'login').toLowerCase() === 'login')
-    .slice(0, limit);
+  return sorted.slice(0, limit);
 }
 
 function normalizeItemEncVersion(value: unknown) {
@@ -202,37 +209,17 @@ function buildItemFieldAad(row: OverviewVaultRow, fieldName: string) {
 export default function DashboardOverview() {
   const navigate = useNavigate();
   const { isUnlocked, decryptItemSecret } = useVaultKey();
-  const cardsRef = useRef<(HTMLDivElement | null)[]>([]);
   const [displayName, setDisplayName] = useState(() => {
     const profile = readStoredUserProfile();
     return (profile.name || 'User').split(' ')[0] || 'User';
   });
   const [metrics, setMetrics] = useState<OverviewMetrics>(EMPTY_METRICS);
   const [isLoading, setIsLoading] = useState(true);
+  const [hasLoadedData, setHasLoadedData] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [brokenFavicons, setBrokenFavicons] = useState<Record<string, boolean>>({});
-
-  // Placeholder tier until billing module is wired.
-  const userPlan: 'free' | 'premium' | 'family' = 'free';
-
-  useEffect(() => {
-    const ctx = gsap.context(() => {
-      const animatedCards = cardsRef.current.slice(0, 2).filter(Boolean);
-      gsap.fromTo(
-        animatedCards,
-        { y: 20, opacity: 0 },
-        {
-          y: 0,
-          opacity: 1,
-          duration: 0.5,
-          stagger: 0.1,
-          ease: 'power3.out',
-        },
-      );
-    });
-
-    return () => ctx.revert();
-  }, []);
+  const [loadError, setLoadError] = useState(false);
+  const [loadFailure, setLoadFailure] = useState<unknown>(null);
+  const loadSequenceRef = useRef(0);
 
   useEffect(() => onUserProfileUpdated(() => {
     const profile = readStoredUserProfile();
@@ -269,28 +256,30 @@ export default function DashboardOverview() {
       return;
     }
     if (action === 'Add Login') {
-      navigate('/dashboard/vault?type=login');
+      navigate('/dashboard/vault?type=login&create=1');
       return;
     }
     if (action === 'Secure Note') {
-      navigate('/dashboard/vault?type=note');
+      navigate('/dashboard/vault?type=note&create=1');
       return;
     }
     if (action === 'Credit Card') {
-      navigate('/dashboard/vault?type=card');
+      navigate('/dashboard/vault?type=card&create=1');
       return;
     }
     if (action === 'Identity') {
-      navigate('/dashboard/vault?type=identity');
+      navigate('/dashboard/vault?type=identity&create=1');
       return;
     }
     toast.info(`${action} is ready from its dashboard section.`);
   }, [navigate]);
 
   const loadOverviewData = useCallback(async (silent = false) => {
+    const sequence = ++loadSequenceRef.current;
     const token = getAuthToken();
     if (!token) {
       setMetrics(EMPTY_METRICS);
+      setHasLoadedData(false);
       setIsLoading(false);
       return false;
     }
@@ -315,10 +304,15 @@ export default function DashboardOverview() {
         ? (vaultRes.data as OverviewVaultRow[])
         : [];
 
-      const cutoffMs = Date.now() - (OVERVIEW_WINDOW_DAYS * 24 * 60 * 60 * 1000);
-      const createdInWindow = rows.filter((row) => toDateMs(row.createdAt) >= cutoffMs).length;
+      if (sequence !== loadSequenceRef.current) return false;
+      const additions = getVaultAdditionDays(rows);
+      const createdInWindow = additions.reduce((sum, day) => sum + day.count, 0);
+      let composition = getVaultComposition(rows);
+      let passwordHealth = EMPTY_PASSWORD_HEALTH;
+      let unavailablePasswords = 0;
 
       let securityScore = 0;
+      let analyzedPasswords = 0;
       let weakPasswords = 0;
       let recentItems: OverviewRecentItem[] = [];
 
@@ -366,18 +360,15 @@ export default function DashboardOverview() {
           }),
         );
 
-        const loginItems = decryptedRows.filter((item) => (item.itemType || 'login') === 'login');
-        const statusMap = buildSecurityStatusMap(loginItems);
-        const securityStats = summarizeSecurityStats(loginItems, statusMap);
-        // "Weak Passwords" card should show only weak count (not reused).
-        weakPasswords = securityStats.weak;
+        const health = getPasswordHealth(decryptedRows);
+        passwordHealth = health.stats;
+        unavailablePasswords = health.unavailable;
+        weakPasswords = health.stats.weak;
+        analyzedPasswords = health.stats.total;
+        securityScore = health.score ?? 0;
+        composition = getVaultComposition(decryptedRows);
 
-        const denominator = securityStats.strong + securityStats.medium + securityStats.weak + securityStats.reused;
-        securityScore = denominator > 0
-          ? Math.round(((securityStats.strong + (securityStats.medium * 0.5)) / denominator) * 100)
-          : 0;
-
-        recentItems = prioritizeRecentPasswordItems(decryptedRows, MAX_RECENT_ITEMS)
+        recentItems = prioritizeRecentVaultItems(decryptedRows, MAX_RECENT_ITEMS)
           .map((item) => {
             const itemType = inferVaultItemType(item.itemType || 'login', item.url || '');
             const typeLabel = getItemTypeLabel(itemType);
@@ -391,13 +382,12 @@ export default function DashboardOverview() {
               subtitle,
               updated: formatRelativeTime(item.updatedAt || item.createdAt),
               icon: buildMonogram(name, typeLabel.slice(0, 2).toUpperCase()),
-              color: getItemGradient(itemType),
+              color: getItemColor(itemType),
               secure: !item.decryptError,
-              faviconDomain: getRecentFaviconDomain(itemType, item.url || ''),
             };
           });
       } else {
-        recentItems = prioritizeRecentPasswordItems(rows, MAX_RECENT_ITEMS)
+        recentItems = prioritizeRecentVaultItems(rows, MAX_RECENT_ITEMS)
           .map((row, index) => {
             const itemType = String(row.itemType || 'login').toLowerCase();
             const typeLabel = getItemTypeLabel(itemType);
@@ -409,28 +399,39 @@ export default function DashboardOverview() {
               subtitle: 'Unlock vault to preview this entry',
               updated: formatRelativeTime(String(row.updatedAt || row.createdAt || '')),
               icon: typeLabel.slice(0, 2).toUpperCase(),
-              color: getItemGradient(itemType),
+              color: getItemColor(itemType),
               secure: false,
-              faviconDomain: '',
             };
           });
       }
 
-      const breachesFound = Number(breachRes?.data?.stats?.activeLeaks) || 0;
-      const deviceCount = Number(devicesRes?.stats?.total) || 0;
+      const breachesFound = availableCount(breachRes?.data?.stats?.activeLeaks);
+      const deviceCount = availableCount(devicesRes?.stats?.total);
 
+      if (sequence !== loadSequenceRef.current) return false;
       setMetrics({
         totalItems: rows.length,
         securityScore,
+        analyzedPasswords,
         weakPasswords,
         breachesFound,
         deviceCount,
         recentItems,
-        activitySummary,
+        activitySummary: activitySummary?.stats ? activitySummary : null,
         createdInWindow,
+        passwordHealth,
+        unavailablePasswords,
+        composition,
+        additions,
       });
+      setLoadError(false);
+      setLoadFailure(null);
+      setHasLoadedData(true);
       return true;
     } catch (error: unknown) {
+      if (sequence !== loadSequenceRef.current) return false;
+      setLoadError(true);
+      setLoadFailure(error);
       const status = axios.isAxiosError(error) ? Number(error.response?.status || 0) : 0;
       const isAuthError = status === 401 || status === 403;
       const hasToken = Boolean(getAuthToken());
@@ -439,15 +440,20 @@ export default function DashboardOverview() {
       }
       return false;
     } finally {
-      if (!silent) {
+      if (sequence === loadSequenceRef.current) {
         setIsLoading(false);
       }
     }
   }, [decryptItemSecret, isUnlocked]);
 
+  const invalidateOverviewRequests = useCallback(() => {
+    loadSequenceRef.current++;
+  }, []);
+
   useEffect(() => {
     void loadOverviewData(false);
-  }, [loadOverviewData]);
+    return invalidateOverviewRequests;
+  }, [invalidateOverviewRequests, loadOverviewData]);
 
   useEffect(() => {
     const syncOnVisibility = () => {
@@ -487,71 +493,72 @@ export default function DashboardOverview() {
   };
 
   const statCards = useMemo(() => {
-    const totalItems = isLoading ? '--' : metrics.totalItems;
-    const securityScore = isLoading ? '--' : `${metrics.securityScore}%`;
-    const weakPasswords = isLoading ? '--' : metrics.weakPasswords;
-    const breachesFound = isLoading ? '--' : metrics.breachesFound;
+    const pending = isLoading || !hasLoadedData;
+    const totalItems = pending ? '—' : metrics.totalItems;
+    const securityScore = pending || !isUnlocked || metrics.analyzedPasswords === 0 ? '—' : `${metrics.securityScore}%`;
+    const weakPasswords = pending || !isUnlocked ? '—' : metrics.weakPasswords;
+    const breachesFound = pending || metrics.breachesFound === null ? '—' : metrics.breachesFound;
 
-    const weakStatus = Number(metrics.weakPasswords) > 0 ? 'Action needed' : 'No weak secrets';
-    const breachStatus = Number(metrics.breachesFound) > 0 ? 'Review now' : 'All clear';
-    const scoreStatus = metrics.securityScore >= 80
-      ? 'Healthy posture'
-      : metrics.securityScore >= 60
-        ? 'Needs review'
-        : 'Critical review';
-    const itemsStatus = `${metrics.createdInWindow} added in ${OVERVIEW_WINDOW_DAYS}d`;
+    const weakStatus = pending ? 'Waiting for data' : !isUnlocked ? 'Unlock to analyse' : metrics.analyzedPasswords === 0 ? 'No passwords analysed' : metrics.weakPasswords > 0 ? 'Action needed' : 'No weak passwords';
+    const breachStatus = metrics.breachesFound === null ? 'Monitor unavailable' : metrics.breachesFound > 0 ? 'Review now' : 'No active alerts';
+    const scoreStatus = !isUnlocked || metrics.analyzedPasswords === 0
+      ? 'Analysis unavailable'
+      : metrics.securityScore >= 80
+        ? 'Healthy posture'
+        : metrics.securityScore >= 60
+          ? 'Needs review'
+          : 'Critical review';
+    const itemsStatus = pending ? 'Waiting for vault data' : `${metrics.createdInWindow} added in ${OVERVIEW_WINDOW_DAYS}d`;
 
     return [
       {
         label: 'Total Items',
+        art: 'vault' as const,
         value: totalItems,
         icon: Key,
-        color: 'from-blue-600 to-cyan-500',
-        bgColor: 'bg-blue-500/10',
-        borderColor: 'border-blue-500/20',
+        tone: 'blue',
         change: itemsStatus,
-        changeClass: 'text-cyan-400',
+        action: 'View All Vault',
       },
       {
-        label: 'Security Score',
+        label: 'Password Health',
+        art: 'clear' as const,
         value: securityScore,
         icon: Shield,
-        color: 'from-emerald-500 to-green-500',
-        bgColor: 'bg-emerald-500/10',
-        borderColor: 'border-emerald-500/20',
+        tone: pending || !isUnlocked || metrics.analyzedPasswords === 0 ? 'slate' : metrics.securityScore >= 80 ? 'green' : 'amber',
         change: scoreStatus,
-        changeClass: metrics.securityScore >= 60 ? 'text-emerald-400' : 'text-amber-400',
+        action: 'View Security Checkup',
       },
       {
         label: 'Weak Passwords',
+        art: 'weak' as const,
         value: weakPasswords,
         icon: AlertTriangle,
-        color: 'from-orange-500 to-rose-500',
-        bgColor: 'bg-orange-500/10',
-        borderColor: 'border-orange-500/20',
+        tone: pending || !isUnlocked || metrics.analyzedPasswords === 0 ? 'slate' : metrics.weakPasswords > 0 ? 'amber' : 'green',
         change: weakStatus,
-        changeClass: Number(metrics.weakPasswords) > 0 ? 'text-orange-400' : 'text-emerald-400',
+        action: 'Fix Weak Passwords',
       },
       {
         label: 'Breaches Found',
+        art: 'breach' as const,
         value: breachesFound,
         icon: CheckCircle,
-        color: 'from-cyan-500 to-teal-500',
-        bgColor: 'bg-cyan-500/10',
-        borderColor: 'border-cyan-500/20',
+        tone: metrics.breachesFound === null ? 'slate' : metrics.breachesFound > 0 ? 'rose' : 'green',
         change: breachStatus,
-        changeClass: Number(metrics.breachesFound) > 0 ? 'text-orange-400' : 'text-emerald-400',
+        action: 'Open Breach Monitor',
       },
     ];
-  }, [isLoading, metrics.breachesFound, metrics.createdInWindow, metrics.securityScore, metrics.totalItems, metrics.weakPasswords]);
+  }, [hasLoadedData, isLoading, isUnlocked, metrics.analyzedPasswords, metrics.breachesFound, metrics.createdInWindow, metrics.securityScore, metrics.totalItems, metrics.weakPasswords]);
 
   const securityScoreValue = clamp(metrics.securityScore, 0, 100);
   const securityMessage = useMemo(() => {
+    if (isLoading || !hasLoadedData) return 'Load your vault to calculate password health privately on this device.';
     if (!isUnlocked) return 'Unlock vault to calculate password strength and risk signals.';
-    if (securityScoreValue >= 85) return "Your vault posture is strong. Keep rotating critical passwords regularly.";
+    if (metrics.analyzedPasswords === 0) return 'Add a login to start your private password-health analysis.';
+    if (securityScoreValue >= 85) return 'Your analysed passwords look strong. Keep them unique, and replace any that are exposed.';
     if (securityScoreValue >= 65) return 'Security posture is moderate. Resolve weak or reused passwords this week.';
     return 'Security posture needs attention. Start with weak passwords and breach monitor cleanup.';
-  }, [isUnlocked, securityScoreValue]);
+  }, [hasLoadedData, isLoading, isUnlocked, metrics.analyzedPasswords, securityScoreValue]);
 
   const securityTips = useMemo<OverviewTip[]>(() => {
     const tips: OverviewTip[] = [];
@@ -561,6 +568,13 @@ export default function DashboardOverview() {
         description: 'Overview can show full password-health insights only after vault unlock.',
         icon: Shield,
         action: 'View All Vault',
+      });
+    } else if (!hasLoadedData || metrics.analyzedPasswords === 0) {
+      tips.push({
+        title: 'Get to know your vault health',
+        description: 'Add a login, then open your security checkup to review password strength.',
+        icon: Key,
+        action: 'View Security Checkup',
       });
     } else if (metrics.weakPasswords > 0) {
       tips.push({
@@ -572,13 +586,20 @@ export default function DashboardOverview() {
     } else {
       tips.push({
         title: 'Password health looks stable',
-        description: 'No weak/reused login passwords detected in current unlocked vault snapshot.',
+        description: 'No weak login passwords detected in this vault snapshot. Open your checkup to review other signals.',
         icon: CheckCircle,
         action: 'View Security Checkup',
       });
     }
 
-    if (metrics.breachesFound > 0) {
+    if (metrics.breachesFound === null) {
+      tips.push({
+        title: 'Breach status unavailable',
+        description: 'Open Breach Monitor to retry the latest exposure check.',
+        icon: Monitor,
+        action: 'Open Breach Monitor',
+      });
+    } else if (metrics.breachesFound > 0) {
       tips.push({
         title: `${metrics.breachesFound} active breach alert${metrics.breachesFound === 1 ? '' : 's'}`,
         description: 'Open Breach Monitor and rotate impacted accounts immediately.',
@@ -604,258 +625,153 @@ export default function DashboardOverview() {
     });
 
     return tips.slice(0, 3);
-  }, [isUnlocked, metrics.activitySummary, metrics.breachesFound, metrics.weakPasswords]);
+  }, [hasLoadedData, isUnlocked, metrics.activitySummary, metrics.analyzedPasswords, metrics.breachesFound, metrics.weakPasswords]);
 
+  if (!hasLoadedData && loadError) return <WorkspaceLoadError title="Couldn’t load Personal Vault" error={loadFailure} retrying={isLoading} onRetry={() => loadOverviewData(false)} />;
+  if (!hasLoadedData && isLoading) return <LoadingState workspace title="Opening Personal Vault" description="Loading and analyzing your vault on this device." />;
   return (
-    <div className="space-y-8 max-w-7xl mx-auto">
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-6 bg-background/40 backdrop-blur-3xl shadow-glass border border-white/10 p-8 rounded-[2rem] relative overflow-hidden">
-        <div className="absolute top-0 right-1/4 w-96 h-96 bg-primary/20 rounded-full blur-[100px] pointer-events-none mix-blend-screen" />
-        <div className="absolute bottom-0 right-0 w-80 h-80 bg-secondary/10 rounded-full blur-[80px] pointer-events-none mix-blend-screen" />
-
-        <div className="relative z-10">
-          <h1 className="text-3xl font-bold text-white mb-2 tracking-tight">
-            Welcome back, <span className="text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-500">{displayName}</span>
-          </h1>
-          <p className="text-slate-400 text-sm">
-            Your vault is locked down and fully synced across {metrics.deviceCount || 0} device{metrics.deviceCount === 1 ? '' : 's'}.
+    <div className="zk-overview" aria-busy={isLoading}>
+      <header className="zk-overview-hero">
+        <div>
+          <p className="zk-overview-eyebrow"><span /> Personal vault</p>
+          <h1>Good to see you, {displayName}.</h1>
+          <p className="zk-overview-summary">
+            {metrics.deviceCount === null
+              ? 'Your private workspace is ready.'
+              : `${metrics.deviceCount} trusted device${metrics.deviceCount === 1 ? '' : 's'} connected to this account.`}
           </p>
         </div>
-
-        <div className="relative z-10 flex items-center gap-3 w-full md:w-auto">
-          <Button
-            variant="outline"
-            onClick={() => void handleRefreshOverview()}
-            disabled={isRefreshing}
-            className="h-11 px-4 rounded-2xl border-white/10 bg-white/5 hover:bg-white/10 text-slate-300 hover:text-white"
-          >
-            <RefreshCw className={`w-4 h-4 mr-2 ${isRefreshing ? 'animate-spin' : ''}`} />
-            Sync
-          </Button>
-
-          {userPlan !== 'free' ? (
-            <div className="flex items-center gap-6 p-5 rounded-2xl bg-white/5 backdrop-blur-md border border-white/10 shadow-glass">
-              <div className="hidden sm:flex items-center justify-center w-12 h-12 rounded-full bg-blue-500/20 shadow-neon">
-                <Server className="w-5 h-5 text-blue-400" />
-              </div>
-              <div className="flex-1 min-w-[150px]">
-                <div className="flex justify-between text-xs mb-2">
-                  <span className="text-slate-400 font-medium">Vault Storage</span>
-                  <span className="text-cyan-400 font-medium">1.2 MB</span>
-                </div>
-                <div className="h-1.5 w-full bg-slate-800 rounded-full overflow-hidden">
-                  <div className="h-full bg-gradient-to-r from-blue-500 to-cyan-500 w-[15%]" />
-                </div>
-              </div>
-            </div>
-          ) : (
-            <div
-              className="flex items-center gap-5 p-5 rounded-3xl bg-gradient-to-r from-primary/10 to-secondary/10 border border-primary/20 cursor-pointer hover:from-primary/20 hover:to-secondary/20 transition-all hover:shadow-neon"
-              onClick={() => handleQuickAction('Upgrade Plan')}
-            >
-              <div className="hidden sm:flex items-center justify-center w-12 h-12 rounded-full bg-primary/20">
-                <Shield className="w-5 h-5 text-cyan-400" />
-              </div>
-              <div>
-                <p className="text-sm font-bold text-white mb-0.5">Upgrade to Premium</p>
-                <p className="text-xs text-slate-400 font-medium">Get 1GB encrypted storage & more.</p>
-              </div>
-              <ArrowRight className="w-4 h-4 text-cyan-400 ml-2 shadow-sm" />
-            </div>
-          )}
+        <div className="zk-overview-hero-actions">
+          <button type="button" className="zk-overview-button zk-overview-button-secondary zk-heading-action" onClick={() => void handleRefreshOverview()} disabled={isRefreshing}>
+            <SyncIndicator busy={isRefreshing}/>
+            {isRefreshing ? 'Syncing' : 'Sync now'}
+          </button>
+          <button type="button" className="zk-overview-button zk-overview-button-primary zk-heading-action" data-primary="true" onClick={() => handleQuickAction('Add Login')}>
+            <Plus size={17} /> New item
+          </button>
         </div>
-      </div>
+      </header>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        {statCards.map((stat, index) => (
-          <div
-            key={stat.label}
-            ref={(el) => { cardsRef.current[index] = el; }}
-            className="group relative p-6 rounded-[2rem] bg-background/40 backdrop-blur-2xl border border-white/5 hover:border-white/20 transition-all duration-500 hover:shadow-[0_10px_40px_rgba(6,182,212,0.15)] overflow-hidden hover:-translate-y-1 cursor-default"
-          >
-            <div className={`absolute -bottom-10 -right-10 w-32 h-32 bg-gradient-to-br ${stat.color} opacity-0 group-hover:opacity-[0.25] blur-3xl transition-all duration-700 rounded-full group-hover:scale-150`} />
-
-            <div className="flex items-start justify-between mb-4 relative z-10">
-              <stat.icon className="w-7 h-7 text-cyan-400" />
-              <span className={`text-[11px] font-bold tracking-wide uppercase px-2 py-1 rounded-full ${stat.bgColor} ${stat.borderColor} border ${stat.changeClass}`}>
-                {stat.change}
-              </span>
-            </div>
-            <div className="relative z-10">
-              <p className="text-3xl font-bold text-white mb-1 tracking-tight">{stat.value}</p>
-              <p className="text-sm font-medium text-slate-400">{stat.label}</p>
-            </div>
-          </div>
-        ))}
-      </div>
-
-      <div className="grid lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 flex flex-col p-8 rounded-[2rem] bg-background/40 backdrop-blur-3xl shadow-glass border border-white/10">
-          <div className="flex items-center justify-between mb-8">
-            <h2 className="text-lg font-bold text-white">Recently Updated</h2>
-            <Button
-              variant="link"
-              onClick={() => handleQuickAction('View All Vault')}
-              className="text-cyan-400 hover:text-cyan-300 pr-0 font-medium h-auto"
-            >
-              View All Vault <ArrowRight className="w-4 h-4 ml-1" />
-            </Button>
-          </div>
-
-          <div className="flex-1 flex flex-col gap-2">
-            {isLoading ? (
-              <div className="text-sm text-slate-500">Loading recent vault items...</div>
-            ) : metrics.recentItems.length === 0 ? (
-              <div className="text-sm text-slate-500">No login items found yet. Add your first login entry from Vault.</div>
-            ) : metrics.recentItems.map((item) => (
-              <div
-                key={item.id}
-                className="group flex items-center justify-between p-3.5 pr-5 rounded-2xl bg-transparent hover:bg-slate-800/50 transition-colors cursor-pointer border border-transparent hover:border-slate-700/50"
-                onClick={() => handleQuickAction('View All Vault')}
-              >
-                <div className="flex items-center gap-4">
-                  {(() => {
-                    const showFavicon = item.itemType === 'login'
-                      && Boolean(item.faviconDomain)
-                      && !brokenFavicons[item.id];
-                    return (
-                      <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 overflow-hidden border ${showFavicon ? 'bg-slate-900/70 border-white/10' : `bg-gradient-to-br ${item.color} border-transparent`}`}>
-                        {showFavicon ? (
-                          <img
-                            src={`https://www.google.com/s2/favicons?domain=${item.faviconDomain}&sz=64`}
-                            alt=""
-                            className="w-full h-full object-cover"
-                            onError={() => {
-                              setBrokenFavicons((prev) => ({ ...prev, [item.id]: true }));
-                            }}
-                          />
-                        ) : (
-                          <span className="text-white font-bold text-sm tracking-wide">{item.icon}</span>
-                        )}
-                      </div>
-                    );
-                  })()}
-                  <div className="min-w-0">
-                    <p className="text-white font-semibold text-[15px] truncate group-hover:text-cyan-400 transition-colors">
-                      {item.name}
-                    </p>
-                    <p className="text-[13px] text-slate-400 truncate">{item.subtitle}</p>
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <p className="text-[12px] font-medium text-slate-500 mb-1">{item.updated}</p>
-                  <div className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border ${item.secure ? 'bg-emerald-500/10 border-emerald-500/20' : 'bg-amber-500/10 border-amber-500/20'}`}>
-                    <div className={`w-1.5 h-1.5 rounded-full ${item.secure ? 'bg-emerald-500' : 'bg-amber-500'}`} />
-                    <span className={`text-[10px] font-bold uppercase tracking-widest ${item.secure ? 'text-emerald-400' : 'text-amber-300'}`}>
-                      {item.secure ? item.typeLabel : 'Locked'}
-                    </span>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
+      {loadError && (
+        <div className="zk-overview-alert" role="status">
+          <AlertTriangle size={18} />
+          <div><strong>Some live data could not be loaded.</strong><span>Your last available workspace state is shown below.</span></div>
+          <button type="button" onClick={() => void handleRefreshOverview()}>Try again</button>
         </div>
+      )}
 
-        <div className="flex flex-col gap-6">
-          <div className="p-8 rounded-[2rem] bg-background/40 backdrop-blur-3xl border border-white/10 shadow-glass relative overflow-hidden flex flex-col items-center flex-1">
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top_right,rgba(6,182,212,0.1),transparent_60%)]" />
-            <h2 className="text-lg font-bold text-white mb-6 w-full text-left relative z-10">Security Health</h2>
-
-            <div className="flex-1 flex flex-col items-center justify-center relative z-10">
-              <div className="relative w-40 h-40 mb-6 drop-shadow-[0_0_15px_rgba(6,182,212,0.2)]">
-                <svg className="w-full h-full transform -rotate-90">
-                  <circle
-                    cx="80"
-                    cy="80"
-                    r="70"
-                    stroke="rgba(255,255,255,0.05)"
-                    strokeWidth="10"
-                    fill="transparent"
-                  />
-                  <circle
-                    cx="80"
-                    cy="80"
-                    r="70"
-                    stroke="url(#gradient-score)"
-                    strokeWidth="10"
-                    fill="transparent"
-                    strokeDasharray={`${securityScoreValue * 4.4} 440`}
-                    strokeLinecap="round"
-                    className="transition-all duration-1000 ease-out"
-                  />
-                  <defs>
-                    <linearGradient id="gradient-score" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <stop offset="0%" stopColor="#3B82F6" />
-                      <stop offset="50%" stopColor="#06B6D4" />
-                      <stop offset="100%" stopColor="#10B981" />
-                    </linearGradient>
-                  </defs>
-                </svg>
-                <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                  <span className="text-4xl font-black text-transparent bg-clip-text bg-gradient-to-br from-white to-slate-400">{securityScoreValue}</span>
-                  <span className="text-[10px] uppercase tracking-widest font-bold text-slate-500 mt-1">Score</span>
-                </div>
-              </div>
-              <p className="text-center text-sm font-medium text-slate-300 mb-6 max-w-[260px]">
-                {securityMessage}
-              </p>
-              <Button
-                variant="outline"
-                className="w-full border-white/10 hover:bg-white/10 hover:border-white/20 text-white font-semibold rounded-xl h-12 hover:shadow-neon transition-all"
-                onClick={() => handleQuickAction('View Security Checkup')}
-              >
-                View Security Checkup
-              </Button>
+      <section className="zk-overview-stats" aria-label="Vault summary">
+        {statCards.map((stat) => (
+          <button type="button" className="zk-overview-stat" data-tone={stat.tone} key={stat.label} onClick={() => handleQuickAction(stat.action)}>
+            <ProductPictogram kind={stat.art} />
+            <div>
+              <strong>{stat.value}</strong>
+              <span>{stat.label}</span>
             </div>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        {[
-          { label: 'Add Login', icon: Lock, color: 'text-blue-400' },
-          { label: 'Secure Note', icon: FileText, color: 'text-yellow-400' },
-          { label: 'Credit Card', icon: CreditCard, color: 'text-pink-400' },
-          { label: 'Identity', icon: User, color: 'text-violet-400' },
-        ].map((btn) => (
-          <button
-            key={btn.label}
-            onClick={() => handleQuickAction(btn.label)}
-            className="flex items-center gap-4 p-5 rounded-3xl border border-white/10 bg-background/40 backdrop-blur-xl hover:bg-white/10 hover:border-white/20 hover:shadow-[0_8px_30px_rgba(6,182,212,0.1)] transition-all duration-300 group hover:-translate-y-1"
-          >
-            <btn.icon className={`w-7 h-7 ${btn.color} group-hover:scale-110 transition-transform shrink-0`} />
-            <span className="text-sm font-semibold text-white group-hover:text-cyan-400 transition-colors">{btn.label}</span>
+            <p>{stat.change}</p>
           </button>
         ))}
+      </section>
+
+      <div className="zk-overview-main-grid">
+        <section className="zk-overview-panel zk-overview-recent">
+          <div className="zk-overview-panel-heading">
+            <div><p>Recently updated</p><h2>Recent vault items</h2></div>
+            <button type="button" onClick={() => handleQuickAction('View All Vault')}>View all <ArrowRight size={15} /></button>
+          </div>
+
+          <div className="zk-overview-recent-list">
+            {isLoading ? (
+              <div className="zk-overview-empty"><ZeroKeyMark size={20} className="" /><p>Loading your vault…</p></div>
+            ) : !hasLoadedData ? (
+              <div className="zk-overview-empty"><AlertTriangle size={20} /><p>Vault data is unavailable. Try syncing again.</p></div>
+            ) : metrics.recentItems.length === 0 ? (
+              <div className="zk-overview-empty">
+                <span><Key size={21} /></span>
+                <div><strong>Your vault is ready</strong><p>Add your first vault item to see it here.</p></div>
+                <button type="button" onClick={() => handleQuickAction('Add Login')}>Add item</button>
+              </div>
+            ) : metrics.recentItems.map((item) => (
+              <button className="zk-overview-recent-row" type="button" key={item.id} onClick={() => handleQuickAction('View All Vault')}>
+                <span className="zk-overview-item-icon" data-tone={item.color}>{item.icon}</span>
+                <span className="zk-overview-item-copy">
+                  <strong>{item.name}</strong>
+                  <small>{item.subtitle}</small>
+                </span>
+                <span className="zk-overview-item-meta">
+                  <small>{item.updated}</small>
+                  <em data-state={item.secure ? 'ready' : 'locked'}>{item.secure ? item.typeLabel : 'Locked'}</em>
+                </span>
+                <ChevronRight size={16} />
+              </button>
+            ))}
+          </div>
+        </section>
+
+        <section className="zk-overview-panel zk-overview-health">
+          <div className="zk-overview-panel-heading">
+            <div><p>Private analysis</p><h2>Password health</h2></div>
+            <Shield size={20} />
+          </div>
+          <div className="zk-overview-health-body">
+            <div><HealthMeter value={!isLoading && hasLoadedData && isUnlocked && metrics.analyzedPasswords > 0 ? securityScoreValue : null} label="Password health" /><p className="zk-overview-health-message">{securityMessage}</p></div>
+            <PasswordHealthBreakdown stats={metrics.passwordHealth} available={!isLoading && hasLoadedData && isUnlocked} unavailable={metrics.unavailablePasswords} />
+          </div>
+          <button className="zk-overview-text-action" type="button" onClick={() => handleQuickAction('View Security Checkup')}>
+            Open security checkup <ArrowUpRight size={15} />
+          </button>
+          <details className="zk-score-method"><summary>How this meter is calculated</summary><p>Strong passwords receive full weight, moderate passwords half, and weak or reused passwords zero. The result is averaged across readable login passwords. This is a local password-health estimate, not an overall account-security rating or a breach guarantee.</p></details>
+        </section>
       </div>
 
-      <div className="p-8 rounded-[2rem] bg-background/40 backdrop-blur-3xl shadow-glass border border-white/10">
-        <h2 className="text-xl font-bold text-white mb-8">Recommended Actions</h2>
-        <div className="grid md:grid-cols-3 gap-6">
-          {securityTips.map((tip) => (
-            <div
-              key={tip.title}
-              className="group flex flex-col p-6 rounded-3xl bg-white/5 backdrop-blur-md border border-white/5 hover:border-primary/50 hover:shadow-neon transition-all cursor-pointer hover:-translate-y-2"
-              onClick={() => handleQuickAction(tip.action)}
-            >
-              <tip.icon className="w-6 h-6 text-cyan-400 mb-4" />
-              <p className="text-white font-bold text-[15px] mb-2">{tip.title}</p>
-              <p className="text-sm text-slate-400 leading-relaxed font-medium">{tip.description}</p>
-            </div>
+      <VaultInsights composition={metrics.composition} additions={metrics.additions} available={!isLoading && hasLoadedData} />
+
+      <section className="zk-overview-quick">
+        <div className="zk-overview-section-copy">
+          <h2>Add a vault item</h2>
+        </div>
+        <div className="zk-overview-quick-grid">
+          {[
+            { label: 'Add Login', caption: 'Username and password', icon: Lock, tone: 'blue' },
+            { label: 'Secure Note', caption: 'Private text and details', icon: FileText, tone: 'sand' },
+            { label: 'Credit Card', caption: 'Payment information', icon: CreditCard, tone: 'rose' },
+            { label: 'Identity', caption: 'Personal information', icon: User, tone: 'lavender' },
+          ].map((item) => (
+            <button type="button" key={item.label} onClick={() => handleQuickAction(item.label)}>
+              <span data-tone={item.tone}><item.icon size={20} /></span>
+              <span><strong>{item.label}</strong><small>{item.caption}</small></span>
+              <Plus size={15} />
+            </button>
           ))}
         </div>
-      </div>
+      </section>
 
-      <AboutSection
-        title="About Overview"
-        description="Live snapshot of vault size, password posture, breaches, and latest updates."
-        bullets={[
-          'Metrics refresh automatically from live APIs (vault, breach, devices, activity).',
-          'Security score is derived from decrypted login-password quality.',
-          'Use quick actions to jump directly to fix pages.',
-        ]}
-      />
+      <section className="zk-overview-panel zk-overview-recommendations">
+        <div className="zk-overview-panel-heading">
+          <h2>Recommended next steps</h2>
+          <Activity size={20} />
+        </div>
+        <div className="zk-overview-tip-grid">
+          {securityTips.map((tip) => (
+            <button type="button" key={tip.title} onClick={() => handleQuickAction(tip.action)}>
+              <span><tip.icon size={19} /></span>
+              <div><strong>{tip.title}</strong><p>{tip.description}</p></div>
+              <ArrowUpRight size={15} />
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <WorkspaceFeatureCards />
+
+      <section className="zk-overview-trust-note">
+        <span><Monitor size={18} /></span>
+        <div>
+          <strong>Built around your privacy.</strong>
+          <p>Your vault is encrypted on your device. Keep your recovery kit somewhere safe so you can get back in when you need it.</p>
+        </div>
+        <button type="button" onClick={() => navigate('/docs/technical-whitepaper-code-verified')}>How ZeroKey protects data <ArrowRight size={14} /></button>
+      </section>
     </div>
   );
 }
-
-

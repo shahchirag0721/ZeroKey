@@ -1,4 +1,6 @@
 const assert = require('node:assert/strict');
+const { installProviderFixture, seedProviderRetry, providerEndpoints } = require('./organization-provider-fixture');
+const providerFixture = installProviderFixture();
 const http = require('node:http');
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'jwtsecrettestpepper-0123456789abcdef';
@@ -207,7 +209,7 @@ async function run() {
                 body: {
                     destination: {
                         enabled: true,
-                        endpoint: 'https://siem.example.com/events',
+                        endpoint: providerEndpoints.webhook,
                         transport: 'https_json',
                     },
                 },
@@ -227,7 +229,7 @@ async function run() {
                 body: {
                     destination: {
                         enabled: true,
-                        endpoint: 'https://siem.example.com/events',
+                        endpoint: providerEndpoints.webhook,
                         transport: 'https_json',
                         authType: 'bearer',
                         authSecret: authSecretV1,
@@ -245,7 +247,7 @@ async function run() {
         );
         assert.equal(
             String(ownerDestinationUpdate.body?.settings?.providers?.customWebhook?.endpoint || ''),
-            'https://siem.example.com/events'
+            providerEndpoints.webhook
         );
         assert.equal(
             Boolean(ownerDestinationUpdate.body?.settings?.providers?.customWebhook?.authConfigured),
@@ -342,7 +344,7 @@ async function run() {
             headers: managerActor.writeHeaders,
             body: {
                 provider: 'custom-webhook',
-                endpoint: 'https://siem.example.com/events',
+                endpoint: providerEndpoints.webhook,
                 status: 'delivered',
             },
         });
@@ -354,13 +356,13 @@ async function run() {
             headers: ownerActor.writeHeaders,
             body: {
                 provider: 'custom-webhook',
-                endpoint: 'https://siem.example.com/events',
-                status: 'delivered',
+                endpoint: providerEndpoints.webhook,
             },
         });
         assert.equal(ownerTestDelivery.status, 200, 'owner should run SIEM test delivery');
-        const deliveryId = String(ownerTestDelivery.body?.delivery?.id || '');
-        assert.ok(deliveryId, 'test delivery should return delivery id');
+        assert.equal(ownerTestDelivery.body?.delivery?.httpStatus, 202);
+        assert.equal(ownerTestDelivery.body?.settings?.deliveryQueue?.length, 0);
+        const { sourceDeliveryId: deliveryId } = await seedProviderRetry(prisma, { organizationId: fixture.organizationId });
 
         const ownerReplay = await request(
             `/api/admin/organizations/${fixture.organizationId}/siem/replay/${encodeURIComponent(deliveryId)}`,
@@ -369,28 +371,24 @@ async function run() {
                 headers: ownerActor.writeHeaders,
                 body: {
                     provider: 'custom-webhook',
-                    status: 'replayed',
                 },
             }
         );
-        assert.equal(ownerReplay.status, 200, 'owner should replay SIEM delivery');
-        assert.equal(String(ownerReplay.body?.delivery?.replayOfId || ''), deliveryId);
+        assert.equal(ownerReplay.status, 409, 'historical outcome without its payload must not be replayed');
+        assert.equal(ownerReplay.body?.code, 'ORG_DELIVERY_PAYLOAD_UNAVAILABLE');
 
+        providerFixture.setStatus(503);
         const ownerFailedDelivery = await request(`/api/admin/organizations/${fixture.organizationId}/siem/test`, {
             method: 'POST',
             headers: ownerActor.writeHeaders,
             body: {
                 provider: 'custom-webhook',
-                endpoint: 'https://siem.example.com/events',
-                status: 'failed',
+                endpoint: providerEndpoints.webhook,
             },
         });
-        assert.equal(ownerFailedDelivery.status, 200, 'owner should enqueue failed SIEM delivery for dead-letter test');
-        assert.equal(
-            Number(ownerFailedDelivery.body?.settings?.deliveryQueue?.length || 0) >= 1,
-            true,
-            'failed SIEM test should enqueue at least one queue entry'
-        );
+        assert.equal(ownerFailedDelivery.status, 200, 'owner should receive the failed probe outcome');
+        assert.equal(ownerFailedDelivery.body?.delivery?.httpStatus, 503);
+        assert.equal(ownerFailedDelivery.body?.settings?.deliveryQueue?.length, 1, 'probe should leave the existing retry entry unchanged');
 
         let deadLetterReached = false;
         for (let attempt = 1; attempt <= 8; attempt += 1) {
@@ -400,9 +398,8 @@ async function run() {
                     method: 'POST',
                     headers: ownerActor.writeHeaders,
                     body: {
-                        mode: 'simulate',
+                        mode: 'live',
                         includeFuture: true,
-                        forceStatus: 'failed',
                     },
                 }
             );
@@ -436,7 +433,7 @@ async function run() {
                 headers: managerActor.writeHeaders,
                 body: {
                     provider: 'custom-webhook',
-                    endpoint: 'https://siem.example.com/events',
+                    endpoint: providerEndpoints.webhook,
                 },
             }
         );
@@ -450,7 +447,7 @@ async function run() {
                 headers: ownerActor.writeHeaders,
                 body: {
                     provider: 'custom-webhook',
-                    endpoint: 'https://siem.example.com/events',
+                    endpoint: providerEndpoints.webhook,
                 },
             }
         );
@@ -472,9 +469,8 @@ async function run() {
                 method: 'POST',
                 headers: managerActor.writeHeaders,
                 body: {
-                    mode: 'simulate',
+                    mode: 'live',
                     includeFuture: true,
-                    forceStatus: 'replayed',
                     limit: 5,
                 },
             }
@@ -482,15 +478,15 @@ async function run() {
         assert.equal(managerQueueProcessBlocked.status, 403, 'manager must not process SIEM delivery queue');
         assert.equal(String(managerQueueProcessBlocked.body?.code || ''), 'ADMIN_FORBIDDEN');
 
+        providerFixture.setStatus(202);
         const ownerQueueProcess = await request(
             `/api/admin/organizations/${fixture.organizationId}/siem/process-queue`,
             {
                 method: 'POST',
                 headers: ownerActor.writeHeaders,
                 body: {
-                    mode: 'simulate',
+                    mode: 'live',
                     includeFuture: true,
-                    forceStatus: 'replayed',
                     limit: 5,
                 },
             }
@@ -529,6 +525,7 @@ async function run() {
 
         console.log('PASS: admin SIEM endpoints proxy checks');
     } finally {
+        providerFixture.restore();
         await cleanupFixture(fixture);
         await new Promise((resolve) => server.close(resolve));
         if (previousStepUpMode === undefined) delete process.env.ADMIN_STEP_UP_MODE;

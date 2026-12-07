@@ -1,10 +1,12 @@
+import { secureRandomId } from '@/lib/cryptoRandom';
+
 const DEVICE_ID_STORAGE_KEY = 'zerokey_device_id';
 
 function generateDeviceId(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
     return globalThis.crypto.randomUUID();
   }
-  return `dev-${Date.now()}-${Math.random().toString(16).slice(2)}-${Math.random().toString(16).slice(2)}`;
+  return secureRandomId('dev');
 }
 
 export function getOrCreateDeviceId(): string {

@@ -1,7 +1,9 @@
+const { logFailure, redactSensitiveText } = require('./secretSecurity');
 const prisma = require('../prisma/client');
 const { getClientIp } = require('./security');
 const { normalizeSecurityAlertConfig } = require('./securityAlertConfig');
 const { createSignedAlertHeaders } = require('./securityAlertSigning');
+const { requestPublicHttps } = require('./publicHttpsRequest');
 
 const SENSITIVE_METADATA_KEYS = [
     'password',
@@ -74,7 +76,7 @@ function isSensitiveMetadataKey(key) {
 }
 
 function clampMetadataString(value) {
-    const trimmed = String(value || '').trim();
+    const trimmed = redactSensitiveText(String(value || '')).trim();
     if (trimmed.length <= MAX_METADATA_STRING_LENGTH) return trimmed;
     return `${trimmed.slice(0, MAX_METADATA_STRING_LENGTH)}...`;
 }
@@ -129,9 +131,6 @@ function shouldEmitSecurityAlert({ category, status }) {
 async function emitSecurityAlert(alertPayload) {
     if (!SECURITY_ALERT_WEBHOOK_ENABLED) return;
 
-    const controller = new AbortController();
-    const timeoutMs = SECURITY_ALERT_TIMEOUT_MS;
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
     const payloadBody = JSON.stringify(alertPayload);
     const signed = createSignedAlertHeaders({
         body: payloadBody,
@@ -142,18 +141,17 @@ async function emitSecurityAlert(alertPayload) {
         return;
     }
 
-    try {
-        await fetch(SECURITY_ALERT_WEBHOOK_URL, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                ...signed.headers,
-            },
-            body: payloadBody,
-            signal: controller.signal,
-        });
-    } finally {
-        clearTimeout(timeout);
+    const response = await requestPublicHttps(SECURITY_ALERT_WEBHOOK_URL, {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            ...signed.headers,
+        },
+        body: payloadBody,
+        signal: AbortSignal.timeout(SECURITY_ALERT_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+        throw new Error(`Security alert delivery failed with HTTP ${response.status}.`);
     }
 }
 
@@ -212,6 +210,7 @@ async function logActivityEvent({
     targetLabel = null,
     metadata = null,
     req = null,
+    emitAlert = true,
 }) {
     if (!userId || !category || !action) return;
 
@@ -234,7 +233,7 @@ async function logActivityEvent({
             },
         });
 
-        if (shouldEmitSecurityAlert({ category, status })) {
+        if (emitAlert && shouldEmitSecurityAlert({ category, status })) {
             void emitSecurityAlert({
                 source: 'zerokey_activity',
                 occurredAt: new Date().toISOString(),
@@ -247,11 +246,11 @@ async function logActivityEvent({
                 targetLabel: safeTargetLabel,
                 metadata: sanitizedMetadata,
             }).catch((error) => {
-                console.warn(`[activity] alert hook failed: ${error.message}`);
+                logFailure('[activity] alert hook failed');
             });
         }
     } catch (error) {
-        console.warn(`[activity] log failed: ${error.message}`);
+        logFailure('[activity] log failed');
     }
 }
 

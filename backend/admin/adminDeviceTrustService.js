@@ -77,9 +77,9 @@ async function resolveAdminDeviceTrustState(prisma, options = {}) {
     const keyBound = Boolean(deviceRow.devicePublicKey || deviceRow.keyRegisteredAt);
     if (!latestTrustEvent) {
         return {
-            trusted: true,
-            status: 'trusted',
-            source: 'default_trusted',
+            trusted: false,
+            status: 'unknown',
+            source: 'no_trust_decision',
             sessionDeviceId: safeSessionDeviceId,
             keyBound,
             lastTrustEventAt: '',

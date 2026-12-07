@@ -1,0 +1,5 @@
+.zk-workspace button:not([role=switch]):not([role=checkbox]),[data-slot=button]{transition:background-color .18s,border-color .18s,box-shadow .18s,translate .18s}
+.zk-workspace button:not(:disabled):not([role=switch]):not([role=checkbox]):active,[data-slot=button]:not(:disabled):active{translate:0 1px}
+button svg.lucide{transform-origin:center;transform-box:fill-box}
+button:not(:disabled):hover>.lucide-download,button:not(:disabled):hover>.lucide-arrow-down-to-line{translate:0 1px}
+@media(prefers-reduced-motion:reduce){.zk-workspace button,[data-slot=button]{transition:none!important;translate:none!important}button svg{translate:none!important}}

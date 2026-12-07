@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { randomBytes } = require('node:crypto');
 const http = require('node:http');
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'jwtsecrettestpepper-0123456789abcdef';
@@ -129,7 +130,38 @@ async function seedUserWithSession(suffix) {
     };
 }
 
+function checkSigningPolicy() {
+    const { buildAdminSiemSequenceEnvelope, verifyAdminSiemSequenceEnvelope } = adminSiemSequenceService;
+    const currentSecret = randomBytes(32).toString('hex');
+    const nextSecret = randomBytes(32).toString('hex');
+    const event = { organizationId: 'policy-test-org', actionType: 'policy-test-event' };
+    const enforceConfig = { mode: 'enforce', currentSecret, verifySecrets: [currentSecret] };
+    const monitorConfig = { ...enforceConfig, mode: 'monitor' };
+    const signed = buildAdminSiemSequenceEnvelope({ ...event, config: enforceConfig });
+    assert.equal(signed.ok, true);
+
+    const inMonitorMode = verifyAdminSiemSequenceEnvelope({ ...event, envelope: signed.envelope, config: monitorConfig });
+    assert.equal(inMonitorMode.valid, true);
+    assert.equal(inMonitorMode.mode, 'monitor');
+
+    const unsigned = buildAdminSiemSequenceEnvelope({ ...event, config: { mode: 'monitor' } });
+    assert.equal(unsigned.ok, true);
+    assert.equal(verifyAdminSiemSequenceEnvelope({ ...event, envelope: unsigned.envelope, config: monitorConfig }).valid, true);
+    const inEnforceMode = verifyAdminSiemSequenceEnvelope({ ...event, envelope: unsigned.envelope, config: enforceConfig });
+    assert.equal(inEnforceMode.valid, false);
+    assert.equal(inEnforceMode.mode, 'enforce');
+    assert.match(inEnforceMode.reason, /signature_missing/);
+
+    const rotatedConfig = { mode: 'enforce', currentSecret: nextSecret, verifySecrets: [nextSecret, currentSecret] };
+    assert.equal(verifyAdminSiemSequenceEnvelope({ ...event, envelope: signed.envelope, config: rotatedConfig }).valid, true);
+
+    const missingKeys = verifyAdminSiemSequenceEnvelope({ ...event, envelope: signed.envelope, config: { mode: 'enforce' } });
+    assert.equal(missingKeys.valid, false);
+    assert.match(missingKeys.reason, /no_verify_secret_configured/);
+}
+
 async function run() {
+    checkSigningPolicy();
     const previousStepUpMode = process.env.ADMIN_STEP_UP_MODE;
     const previousPolicyMode = process.env.ADMIN_ENDPOINT_POLICY_MODE;
     const previousSiemMode = process.env.ADMIN_SIEM_SIGNING_MODE;
@@ -191,18 +223,17 @@ async function run() {
         );
         assert.equal(templateSave.status, 200, 'template save should pass');
 
-        const billingUpdate = await request(`/api/admin/organizations/${organizationId}/billing/subscription`, {
-            method: 'PUT',
+        const billingUpdate = await request(`/api/admin/organizations/${organizationId}/billing/invoices`, {
+            method: 'POST',
             headers: actor.writeHeaders,
             body: {
-                subscription: {
-                    planId: 'enterprise',
-                    status: 'active',
-                    seatLimit: 75,
-                },
+                status: 'draft',
+                amountDueCents: 2500,
+                notes: 'Synthetic SIEM signing fixture',
             },
         });
-        assert.equal(billingUpdate.status, 200, 'billing update should pass');
+        assert.equal(billingUpdate.status, 201, 'allowed draft invoice creation should pass');
+        assert.equal(billingUpdate.body?.invoice?.amountPaidCents, 0);
 
         const rows = await prisma.organizationActivityLog.findMany({
             where: {
@@ -210,7 +241,7 @@ async function run() {
                 actionType: {
                     in: [
                         'admin_delegated_persona_template_saved',
-                        'admin_billing_subscription_updated',
+                        'admin_billing_invoice_created',
                     ],
                 },
             },

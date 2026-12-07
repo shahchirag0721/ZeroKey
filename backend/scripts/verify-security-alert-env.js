@@ -6,6 +6,7 @@ const {
   validateSecurityAlertConfig,
 } = require('../lib/securityAlertConfig');
 const { createSignedAlertHeaders } = require('../lib/securityAlertSigning');
+const { requestPublicHttps } = require('../lib/publicHttpsRequest');
 
 function parseArgs(argv) {
   let forceProduction = false;
@@ -178,7 +179,7 @@ async function run() {
           failures.push('Smoke check signing failed: invalid SECURITY_ALERT_WEBHOOK_SECRET.');
           smoke.detail = 'signature_failed';
         } else {
-          const response = await fetch(webhookUrl, {
+          const response = await requestPublicHttps(webhookUrl, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',

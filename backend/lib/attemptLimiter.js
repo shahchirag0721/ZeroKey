@@ -9,7 +9,16 @@ class AttemptLimiter {
         this.maxAttempts = toPositiveInt(options.maxAttempts, 5);
         this.blockWindowMs = toPositiveInt(options.blockWindowMs, 10 * 60 * 1000);
         this.forgetAfterMs = toPositiveInt(options.forgetAfterMs, 4 * this.blockWindowMs);
+        this.maxEntries = toPositiveInt(options.maxEntries, 50000);
         this.entries = new Map();
+    }
+
+    enforceMaxEntries() {
+        while (this.entries.size > this.maxEntries) {
+            const oldestKey = this.entries.keys().next().value;
+            if (!oldestKey) break;
+            this.entries.delete(oldestKey);
+        }
     }
 
     prune(now = Date.now()) {
@@ -76,6 +85,7 @@ class AttemptLimiter {
         }
 
         this.entries.set(key, entry);
+        this.enforceMaxEntries();
     }
 
     success(key) {

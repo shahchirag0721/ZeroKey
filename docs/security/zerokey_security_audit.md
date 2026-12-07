@@ -31,13 +31,13 @@
 **Lines:** 2-5
 
 ```
-JWT_SECRET=[REDACTED HISTORICAL CREDENTIAL]
-EMAIL_LOOKUP_PEPPER=[REDACTED HISTORICAL CREDENTIAL]
-EMAIL_ENCRYPTION_KEY=[REDACTED HISTORICAL CREDENTIAL]
+JWT_SECRET=[redacted credential]
+EMAIL_LOOKUP_PEPPER=[redacted credential]
+EMAIL_ENCRYPTION_KEY=[redacted credential]
 ```
 
 **Risk:** 🚨 **Ye sabse bada risk hai**
-- `JWT_SECRET`, `EMAIL_LOOKUP_PEPPER`, aur `EMAIL_ENCRYPTION_KEY` — teeno ka **same weak value** hai: `[REDACTED HISTORICAL CREDENTIAL]`
+- `JWT_SECRET`, `EMAIL_LOOKUP_PEPPER`, aur `EMAIL_ENCRYPTION_KEY` — teeno ka **same weak value** hai: `[redacted credential]`
 - Ye value easily guessable hai — koi bhi attacker guess kar sakta hai
 - Agar kisi ko ye pata chal gaya toh:
   - Email encryption break ho jayegi (sab users ke emails decrypt ho jayenge)
@@ -90,7 +90,7 @@ git rm --cached database/dev.db database/dev_backup_*.db
 **File:** [.env](file:///c:/Users/CHIRAG/Downloads/ZeroKey/backend/.env)  
 
 **Risk:** 🚨
-- `JWT_SECRET`, `EMAIL_LOOKUP_PEPPER`, `EMAIL_ENCRYPTION_KEY` — teeno `[REDACTED HISTORICAL CREDENTIAL]` hain
+- `JWT_SECRET`, `EMAIL_LOOKUP_PEPPER`, `EMAIL_ENCRYPTION_KEY` — teeno `[redacted credential]` hain
 - Agar ek compromise hua toh teeno compromise — **defense in depth completely defeated**
 - [security.js:40-46](file:///c:/Users/CHIRAG/Downloads/ZeroKey/backend/lib/security.js#L40-L51) mein `requireSecret()` function fallback chain use karta hai, toh dev mein bhi separation honi chahiye
 
@@ -220,7 +220,7 @@ function deriveAtRestEncryptionKey() {
 
 **Risk:**
 - `DATA_AT_REST_KEY` `.env` mein defined nahi hai
-- Fallback `EMAIL_ENCRYPTION_KEY` pe ja raha hai, jo already weak value hai (`[REDACTED HISTORICAL CREDENTIAL]`)
+- Fallback `EMAIL_ENCRYPTION_KEY` pe ja raha hai, jo already weak value hai (`[redacted credential]`)
 - At-rest encryption (folders, organization data) ke liye separate strong key hona chahiye
 
 **Fix:** `.env` mein dedicated `DATA_AT_REST_KEY` add karo.
@@ -548,7 +548,7 @@ if (String(process.env.PRISMA_LOG_CONNECTIONS || '').trim() === '1') {
 - Bcrypt fallback bhi 12 rounds hai
 
 ### ⚠️ Email Privacy — **AT RISK (due to CRIT-01)**
-- Agar `[REDACTED HISTORICAL CREDENTIAL]` pepper production mein use ho toh emails decrypt ho sakte hain
+- Agar `[redacted credential]` pepper production mein use ho toh emails decrypt ho sakte hain
 - **Fix CRIT-01 toh ye risk eliminate ho jayega**
 
 ### ⚠️ Brute Force Login — **PARTIALLY POSSIBLE (due to HIGH-01, HIGH-03)**

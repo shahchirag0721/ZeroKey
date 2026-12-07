@@ -1,12 +1,34 @@
-import { useEffect, useMemo, useState } from 'react';
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import axios from 'axios';
 import { Link, useLocation, useParams } from 'react-router-dom';
-import { AlertTriangle, Eye, EyeOff, ExternalLink, KeyRound, Lock, RefreshCw, Shield } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  Clock3,
+  Copy,
+  CreditCard,
+  Eye,
+  EyeOff,
+  ExternalLink,
+  FileText,
+  Globe,
+  Key,
+  KeyRound,
+  Lock,
+  RefreshCw,
+  ShieldCheck,
+  User,
+} from 'lucide-react';
+import type { LucideIcon } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
+import { copyTextToClipboardSecure } from '@/lib/clipboardSecurity';
 import { decryptSharePayloadWithRecipientKey } from '@/lib/shareCrypto';
 import { fetchPublicShareMeta, openPublicShare, type PublicShareMeta } from '@/lib/shareApi';
+import '@/styles/shared-secret.css';
 
 type DecryptedSharePayload = {
   version?: number;
@@ -22,7 +44,6 @@ type DecryptedSharePayload = {
     type?: 'text' | 'url';
   }>;
   sharedAt?: string;
-  // Legacy compatibility
   username?: string;
   password?: string;
   url?: string;
@@ -46,6 +67,21 @@ type NormalizedPayload = {
   fields: NormalizedField[];
 };
 
+type TypeMeta = {
+  label: string;
+  icon: LucideIcon;
+  tone: string;
+};
+
+const TYPE_META: Record<string, TypeMeta> = {
+  login: { label: 'Login', icon: Globe, tone: 'blue' },
+  card: { label: 'Card', icon: CreditCard, tone: 'rose' },
+  identity: { label: 'Identity', icon: User, tone: 'violet' },
+  note: { label: 'Secure note', icon: FileText, tone: 'amber' },
+  sshkey: { label: 'SSH key', icon: Key, tone: 'green' },
+  apikey: { label: 'API key', icon: KeyRound, tone: 'blue' },
+};
+
 function parseHashRecipientPrivateKey(hashValue: string): string {
   const raw = String(hashValue || '').replace(/^#/, '');
   if (!raw) return '';
@@ -55,12 +91,35 @@ function parseHashRecipientPrivateKey(hashValue: string): string {
 
 function formatDateTime(value: string): string {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return 'N/A';
+  if (Number.isNaN(date.getTime())) return 'Unavailable';
   return date.toLocaleString();
 }
 
 function toSafeText(value: unknown): string {
   return typeof value === 'string' ? value.trim() : '';
+}
+
+function isLikelyRecipientPrivateKey(value: string): boolean {
+  const trimmed = String(value || '').trim();
+  return /^[A-Za-z0-9_-]{16,4096}$/.test(trimmed);
+}
+
+function getTypeMeta(itemType: string): TypeMeta {
+  const key = String(itemType || '').trim().toLowerCase();
+  return TYPE_META[key] || TYPE_META.login;
+}
+
+function getSafeHttpUrl(value: string): string {
+  const raw = String(value || '').trim();
+  if (!raw) return '';
+  const candidate = /^[a-z][a-z0-9+.-]*:/i.test(raw) ? raw : `https://${raw}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    return parsed.toString();
+  } catch {
+    return '';
+  }
 }
 
 function toNormalizedField(raw: unknown): NormalizedField | null {
@@ -96,7 +155,6 @@ function normalizePayload(raw: DecryptedSharePayload): NormalizedPayload {
     };
   }
 
-  // Legacy links compatibility
   const legacy: NormalizedField[] = [];
   const pushLegacy = (
     label: string,
@@ -139,7 +197,7 @@ function resolveErrorMessage(error: unknown): string {
       const raw = error.message.trim();
       const fingerprint = `${error.name} ${raw}`.toLowerCase();
       if (fingerprint.includes('invalid key format')) {
-        return 'Recipient private key format is invalid. Paste a Base64url key.';
+        return 'Recipient private key format is invalid. Paste the Base64url key from the sender.';
       }
       if (
         fingerprint.includes('operationerror')
@@ -162,7 +220,7 @@ function resolveErrorMessage(error: unknown): string {
     : '';
   if (responseMessage) return responseMessage;
   if (error.response?.status === 404) return 'Share link not found.';
-  if (error.response?.status === 410) return 'This share link is expired/revoked or view limit reached.';
+  if (error.response?.status === 410) return 'This share link is expired, revoked, or out of views.';
   if (error.response?.status === 403) return 'Invalid access password.';
   return (error.message || '').trim() || 'Unable to open shared secret.';
 }
@@ -177,25 +235,36 @@ export default function SharedSecretView() {
   const [accessCode, setAccessCode] = useState('');
   const [recipientPrivateKeyInput, setRecipientPrivateKeyInput] = useState(recipientPrivateKey);
   const [revealedSecretFields, setRevealedSecretFields] = useState<Record<string, boolean>>({});
+  const [copiedField, setCopiedField] = useState('');
   const [loadingMeta, setLoadingMeta] = useState(true);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState('');
+
   const normalizedPayload = useMemo(
     () => (payload ? normalizePayload(payload) : null),
     [payload],
   );
   const effectiveRecipientPrivateKey = recipientPrivateKeyInput.trim();
+  const currentItemType = normalizedPayload?.itemType || meta?.itemType || 'login';
+  const typeMeta = getTypeMeta(currentItemType);
+  const TypeIcon = typeMeta.icon;
+  const visibleViews = meta
+    ? `${Math.max(0, Number(meta.remainingViews) || 0)} of ${Math.max(0, Number(meta.maxViews) || 0)} left`
+    : 'Waiting';
 
-  const loadMeta = async () => {
+  const loadMeta = useCallback(async () => {
     if (!token) {
       setPayload(null);
+      setMeta(null);
       setError('Invalid share link.');
+      setLoadingMeta(false);
       return;
     }
     try {
       setLoadingMeta(true);
       const data = await fetchPublicShareMeta(token);
       setMeta(data);
+      setPayload(null);
       setError('');
     } catch (e: unknown) {
       setError(resolveErrorMessage(e));
@@ -204,19 +273,27 @@ export default function SharedSecretView() {
     } finally {
       setLoadingMeta(false);
     }
-  };
-
-  useEffect(() => {
-    void loadMeta();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
   useEffect(() => {
+    void loadMeta();
+  }, [loadMeta]);
+
+  useEffect(() => {
+    if (!recipientPrivateKey) return;
     setRecipientPrivateKeyInput(recipientPrivateKey);
-  }, [recipientPrivateKey]);
+    if (typeof window !== 'undefined') {
+      window.history.replaceState(
+        window.history.state,
+        document.title,
+        `${location.pathname}${location.search}`,
+      );
+    }
+  }, [location.pathname, location.search, recipientPrivateKey]);
 
   useEffect(() => {
     setRevealedSecretFields({});
+    setCopiedField('');
   }, [payload]);
 
   const handleOpen = async () => {
@@ -224,24 +301,32 @@ export default function SharedSecretView() {
       setError('Invalid share link.');
       return;
     }
+    if (!effectiveRecipientPrivateKey) {
+      setPayload(null);
+      setError('Recipient private key missing. Paste the private key from the sender before opening.');
+      return;
+    }
+    if (!isLikelyRecipientPrivateKey(effectiveRecipientPrivateKey)) {
+      setPayload(null);
+      setError('Recipient private key format is invalid. Paste the Base64url key from the sender.');
+      return;
+    }
+    if (meta?.requiresAccessCode && !accessCode.trim()) {
+      setPayload(null);
+      setError('Access password is required for this share.');
+      return;
+    }
 
     try {
       setOpening(true);
       const opened = await openPublicShare(token, accessCode.trim() || undefined);
-      if (!effectiveRecipientPrivateKey) {
-        setPayload(null);
-        setError('Recipient private key missing. Add #rk=... in URL or paste private key below.');
-        return;
-      }
       if (
         !opened.share.sealedShareKey
         || !opened.share.sealedShareKeyNonce
-        || !opened.share.senderEphemeralPublicKey
         || !opened.share.recipientPublicKey
+        || !opened.share.senderEphemeralPublicKey
       ) {
-        setPayload(null);
-        setError('Share envelope is incomplete.');
-        return;
+        throw new Error('Share recipient envelope is missing.');
       }
       const decrypted = await decryptSharePayloadWithRecipientKey<DecryptedSharePayload>({
         encryptedPayload: opened.share.encryptedPayload,
@@ -265,228 +350,221 @@ export default function SharedSecretView() {
     }
   };
 
+  const copyField = async (field: NormalizedField, fieldKey: string) => {
+    const ok = await copyTextToClipboardSecure(field.value);
+    if (!ok) {
+      toast.error('Unable to copy field.');
+      return;
+    }
+    setCopiedField(fieldKey);
+    window.setTimeout(() => setCopiedField((value) => (value === fieldKey ? '' : value)), 1800);
+    toast.success(`${field.label} copied.`);
+  };
+
   return (
-    <div className="min-h-screen bg-background text-white px-4 py-10 relative">
-      <div className="fixed inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-primary/10 via-background to-background"></div>
-      <div className="max-w-3xl mx-auto space-y-6 relative z-10">
-        <div className="flex items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl md:text-3xl font-bold flex items-center gap-3">
-              <div className="p-2 rounded-xl border border-primary/20 bg-primary/10 shadow-[0_0_15px_rgba(16,185,129,0.2)]">
-                <Shield className="w-5 h-5 text-primary" />
-              </div>
-              Secure Shared Secret
-            </h1>
-            <p className="text-sm text-slate-400 mt-2">
-              Link token: <span className="font-mono text-primary">{token || 'invalid'}</span>
-            </p>
+    <main className="zk-public-share" data-state={payload ? 'open' : 'locked'}>
+      <div className="zk-public-share-bg" aria-hidden="true" />
+      <header className="zk-public-share-nav">
+        <Link to="/" className="zk-public-brand" aria-label="ZeroKey home">
+          <span className="zk-public-brand-mark">Z</span>
+          <span>ZeroKey</span>
+        </Link>
+        <Link to="/login" className="zk-public-app-link">
+          Open app <ArrowRight size={15} />
+        </Link>
+      </header>
+
+      <section className="zk-public-share-shell" aria-labelledby="share-title">
+        <div className="zk-public-share-hero">
+          <p className="zk-public-eyebrow">RECIPIENT VIEW</p>
+          <h1 id="share-title">A shared secret is waiting.</h1>
+          <p>
+            Open this link with the recipient private key. The encrypted payload is only decrypted in this browser.
+          </p>
+
+          <div className="zk-public-flow" aria-label="Share open status">
+            <span data-active="true"><ShieldCheck size={16} /> Encrypted payload</span>
+            <span data-active={Boolean(effectiveRecipientPrivateKey)}><KeyRound size={16} /> Recipient key</span>
+            <span data-active={Boolean(payload)}><Check size={16} /> Opened locally</span>
           </div>
-          <Link to="/login">
-            <Button variant="outline" className="border-white/10 bg-white/[0.02] hover:bg-white/[0.05]">
-              Open App
-            </Button>
-          </Link>
         </div>
 
-        {!effectiveRecipientPrivateKey && (
-          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 text-amber-200 text-sm flex items-start gap-3">
-            <AlertTriangle className="w-4 h-4 mt-0.5" />
-            <>Recipient private key missing. Use <span className="font-mono">#rk=...</span> or paste private key in form.</>
+        <aside className="zk-public-share-card" aria-label="Share status">
+          <div className="zk-public-card-icon" data-tone={typeMeta.tone}>
+            <TypeIcon size={28} />
           </div>
-        )}
+          <p className="zk-public-eyebrow">SHARE DETAILS</p>
+          <h2>{meta?.itemLabel || normalizedPayload?.title || 'Shared item'}</h2>
+          <div className="zk-public-stat-grid">
+            <article>
+              <span>Type</span>
+              <strong>{typeMeta.label}</strong>
+            </article>
+            <article>
+              <span>Views</span>
+              <strong>{visibleViews}</strong>
+            </article>
+            <article>
+              <span>Expires</span>
+              <strong>{meta ? formatDateTime(meta.expiresAt) : 'Waiting'}</strong>
+            </article>
+            <article>
+              <span>Status</span>
+              <strong>{loadingMeta ? 'Loading' : meta?.status || 'Unavailable'}</strong>
+            </article>
+          </div>
+        </aside>
+      </section>
 
-        <div className="rounded-[2rem] border border-white/10 bg-background/40 backdrop-blur-3xl shadow-glass p-6 md:p-8 space-y-4 relative overflow-hidden">
-          <div className="absolute inset-x-6 -top-px h-px bg-gradient-to-r from-transparent via-primary/40 to-transparent"></div>
-          <div className="flex items-center justify-between">
-            <h2 className="font-semibold text-slate-100">Link Details</h2>
+      <section className="zk-public-open-grid">
+        <div className="zk-public-open-panel">
+          <div className="zk-public-panel-head">
+            <div>
+              <p className="zk-public-eyebrow">OPEN SAFELY</p>
+              <h2>{payload ? 'Secret opened on this device.' : 'Unlock this shared copy.'}</h2>
+            </div>
             <Button
               onClick={() => void loadMeta()}
               size="sm"
               variant="outline"
-              className="border-white/10 bg-white/[0.02] hover:bg-white/[0.05]"
+              className="zk-public-refresh"
+              disabled={loadingMeta}
             >
-              <RefreshCw className={`w-4 h-4 mr-2 ${loadingMeta ? 'animate-spin' : ''}`} />
+              {loadingMeta ? <ZeroKeyMark className="w-4 h-4" /> : <RefreshCw className="w-4 h-4" />}
               Refresh
             </Button>
           </div>
 
-          {loadingMeta && (
-            <p className="text-sm text-slate-400">Loading share metadata...</p>
-          )}
-
-          {!loadingMeta && meta && (
-            <div className="grid sm:grid-cols-2 gap-3 text-sm">
-              <div className="rounded-xl border border-white/5 bg-white/[0.02] p-4 text-center">
-                <p className="text-slate-500 text-xs uppercase tracking-widest mb-1">Item</p>
-                <p className="text-slate-100 font-medium">{meta.itemLabel}</p>
-              </div>
-              <div className="rounded-xl border border-white/5 bg-white/[0.02] p-4 text-center">
-                <p className="text-slate-500 text-xs uppercase tracking-widest mb-1">Type</p>
-                <p className="text-slate-100 font-medium">{meta.itemType}</p>
-              </div>
-              <div className="rounded-xl border border-white/5 bg-white/[0.02] p-4 text-center">
-                <p className="text-slate-500 text-xs uppercase tracking-widest mb-1">Views</p>
-                <p className="text-slate-100 font-medium">{meta.viewCount}/{meta.maxViews}</p>
-              </div>
-              <div className="rounded-xl border border-white/5 bg-white/[0.02] p-4 text-center">
-                <p className="text-slate-500 text-xs uppercase tracking-widest mb-1">Expires</p>
-                <p className="text-slate-100 font-medium">{formatDateTime(meta.expiresAt)}</p>
-              </div>
+          {error && (
+            <div className="zk-public-alert" role="alert">
+              <AlertTriangle size={17} />
+              <span>{error}</span>
             </div>
           )}
 
-          {!loadingMeta && error && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-sm text-rose-200">
-              {error}
-            </div>
-          )}
-
-          {!payload && meta && (
-            <div className="space-y-3 pt-1">
-              <div className="space-y-2">
-                <label className="text-xs uppercase tracking-wider text-slate-400">Recipient Private Key</label>
+          {!payload && (
+            <div className="zk-public-form">
+              <label>
+                <span>Recipient private key</span>
                 <Input
                   value={recipientPrivateKeyInput}
-                  onChange={(e) => setRecipientPrivateKeyInput(e.target.value)}
-                  placeholder="Paste recipient private key (base64url)"
-                  className="bg-black/30 border-white/10"
+                  onChange={(event) => setRecipientPrivateKeyInput(event.target.value.trim())}
+                  placeholder="Paste recipient private key"
                   autoComplete="off"
                   autoCapitalize="off"
                   spellCheck={false}
                 />
-              </div>
-              {meta.requiresAccessCode && (
-                <div className="space-y-2">
-                  <label className="text-xs uppercase tracking-wider text-slate-400">Access Password</label>
+              </label>
+
+              {meta?.requiresAccessCode && (
+                <label>
+                  <span>Access password</span>
                   <Input
                     type="password"
                     value={accessCode}
-                    onChange={(e) => setAccessCode(e.target.value)}
-                    placeholder="Enter shared password"
-                    className="bg-black/30 border-white/10"
+                    onChange={(event) => setAccessCode(event.target.value)}
+                    placeholder="Enter the shared password"
+                    autoComplete="off"
                   />
-                </div>
+                </label>
               )}
+
               <Button
                 onClick={() => void handleOpen()}
-                disabled={opening}
-                className="bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold"
+                disabled={opening || loadingMeta || !meta}
+                className="zk-public-open-button"
               >
-                {opening ? <RefreshCw className="w-4 h-4 mr-2 animate-spin" /> : <Lock className="w-4 h-4 mr-2" />}
-                Open Shared Secret
+                {opening ? <ZeroKeyMark className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
+                {opening ? 'Opening...' : 'Open shared secret'}
               </Button>
+            </div>
+          )}
+
+          {normalizedPayload && (
+            <div className="zk-public-secret">
+              <div className="zk-public-secret-title">
+                <div>
+                  <p className="zk-public-eyebrow">DECRYPTED COPY</p>
+                  <h2>{normalizedPayload.title}</h2>
+                  {normalizedPayload.subtitle && <p>{normalizedPayload.subtitle}</p>}
+                </div>
+                <span data-tone={typeMeta.tone}>{typeMeta.label}</span>
+              </div>
+
+              {normalizedPayload.senderFingerprintPhrase && (
+                <div className="zk-public-fingerprint">
+                  <KeyRound size={17} />
+                  <div>
+                    <strong>Sender verification phrase</strong>
+                    <code>{normalizedPayload.senderFingerprintPhrase}</code>
+                  </div>
+                </div>
+              )}
+
+              <div className="zk-public-fields">
+                {normalizedPayload.fields.map((field, index) => {
+                  const fieldKey = `${field.label}-${index}`;
+                  const isSecretVisible = field.secret ? Boolean(revealedSecretFields[fieldKey]) : true;
+                  const masked = field.secret && !isSecretVisible;
+                  const safeUrl = field.type === 'url' && !masked ? getSafeHttpUrl(field.value) : '';
+                  return (
+                    <article className="zk-public-field" key={fieldKey} data-secret={field.secret}>
+                      <div className="zk-public-field-label">
+                        <span>{field.label}</span>
+                        <div>
+                          {field.secret && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setRevealedSecretFields((prev) => ({
+                                  ...prev,
+                                  [fieldKey]: !prev[fieldKey],
+                                }));
+                              }}
+                              aria-label={isSecretVisible ? `Hide ${field.label}` : `Show ${field.label}`}
+                            >
+                              {isSecretVisible ? <EyeOff size={16} /> : <Eye size={16} />}
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void copyField(field, fieldKey)}
+                            data-copied={copiedField === fieldKey}
+                            aria-label={`Copy ${field.label}`}
+                            className="zk-shared-field-copy"
+                          >
+                            {copiedField === fieldKey ? <Check size={16} /> : <Copy size={16} />}
+                          </button>
+                        </div>
+                      </div>
+                      {safeUrl ? (
+                        <a className="zk-public-field-value" href={safeUrl} target="_blank" rel="noreferrer">
+                          {field.value}
+                          <ExternalLink size={14} />
+                        </a>
+                      ) : (
+                        <p className={`zk-public-field-value ${field.multiline ? 'zk-public-field-multiline' : ''}`}>
+                          {masked ? '************' : field.value}
+                        </p>
+                      )}
+                    </article>
+                  );
+                })}
+              </div>
             </div>
           )}
         </div>
 
-        {normalizedPayload && (
-          <div className="rounded-[2rem] border border-primary/20 bg-background/40 backdrop-blur-3xl shadow-[0_0_30px_rgba(16,185,129,0.1)] p-6 md:p-8 space-y-6 relative overflow-hidden">
-            <div className="absolute inset-x-6 -top-px h-px bg-gradient-to-r from-transparent via-primary/40 to-transparent"></div>
-            <div className="flex items-center justify-between flex-wrap gap-3">
-              <h2 className="font-semibold text-primary text-lg">Decrypted Secret</h2>
-              <p className="text-[11px] text-slate-400">Secret fields stay masked until you tap eye icon.</p>
-            </div>
-
-            <div className="grid sm:grid-cols-2 gap-3 text-sm">
-              <div className="rounded-xl border border-white/10 p-3">
-                <p className="text-slate-500 text-xs uppercase">Title</p>
-                <p className="text-slate-100">{normalizedPayload.title || 'N/A'}</p>
-              </div>
-              <div className="rounded-xl border border-white/10 p-3">
-                <p className="text-slate-500 text-xs uppercase">Type</p>
-                <p className="text-slate-100">{normalizedPayload.itemType || 'N/A'}</p>
-              </div>
-              {normalizedPayload.subtitle && (
-                <div className="rounded-xl border border-white/10 p-3 sm:col-span-2">
-                  <p className="text-slate-500 text-xs uppercase">Context</p>
-                  <p className="text-slate-100">{normalizedPayload.subtitle}</p>
-                </div>
-              )}
-              {normalizedPayload.sharedAt && (
-                <div className="rounded-xl border border-white/10 p-3 sm:col-span-2">
-                  <p className="text-slate-500 text-xs uppercase">Shared At</p>
-                  <p className="text-slate-100">{formatDateTime(normalizedPayload.sharedAt)}</p>
-                </div>
-              )}
-              {normalizedPayload.senderFingerprintPhrase && (
-                <div className="rounded-xl border border-cyan-500/30 bg-cyan-500/10 p-3 sm:col-span-2">
-                  <p className="text-cyan-200 text-xs uppercase">Sender Verification Phrase</p>
-                  <p className="text-cyan-100 font-mono text-xs break-all mt-1">
-                    {normalizedPayload.senderFingerprintPhrase}
-                  </p>
-                  <p className="text-cyan-300/80 text-[11px] mt-1">
-                    Compare this phrase with sender via trusted channel before using shared secret.
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div className="space-y-3">
-              {normalizedPayload.fields.map((field, index) => {
-                const secretKey = `${field.label}-${index}`;
-                const isSecretVisible = field.secret ? Boolean(revealedSecretFields[secretKey]) : true;
-                const masked = field.secret && !isSecretVisible;
-                return (
-                  <div
-                    key={`${field.label}-${index}`}
-                    className="rounded-xl border border-white/5 bg-white/[0.02] p-4"
-                  >
-                    <p className="text-slate-500 text-xs uppercase tracking-widest mb-1.5">{field.label}</p>
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0 flex-1">
-                        {field.type === 'url' && !masked ? (
-                          <a
-                            href={field.value}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="text-primary hover:text-emerald-300 hover:underline inline-flex items-center gap-2 break-all"
-                          >
-                            {field.value}
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
-                        ) : (
-                          <p className={`text-slate-100 ${field.multiline ? 'whitespace-pre-wrap break-words font-mono text-xs' : 'break-all'}`}>
-                            {masked ? '************' : field.value}
-                          </p>
-                        )}
-                      </div>
-                      {field.secret && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRevealedSecretFields((prev) => ({
-                              ...prev,
-                              [secretKey]: !prev[secretKey],
-                            }));
-                          }}
-                          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-white/15 bg-white/[0.04] text-slate-300 hover:bg-white/[0.08]"
-                          aria-label={isSecretVisible ? 'Hide secret field' : 'Show secret field'}
-                          title={isSecretVisible ? 'Hide value' : 'Show value'}
-                        >
-                          {isSecretVisible ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-
-              {normalizedPayload.fields.length === 0 && (
-                <div className="rounded-xl border border-white/10 p-3 text-slate-400 text-sm">
-                  No fields in this shared payload.
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        <div className="rounded-[2rem] border border-white/10 bg-background/40 backdrop-blur-3xl shadow-glass p-6 text-sm text-slate-400">
-          <p className="flex items-center gap-2">
-            <KeyRound className="w-4 h-4 text-primary" />
-            Keep this link private. Anyone with link + recipient private key can open the shared secret.
-          </p>
-        </div>
-      </div>
-    </div>
+        <aside className="zk-public-trust-panel">
+          <p className="zk-public-eyebrow">WHAT THIS MEANS</p>
+          <h2>A shared copy, not vault access.</h2>
+          <ul>
+            <li><Lock size={16} /> The sender's vault is not opened by this link.</li>
+            <li><Clock3 size={16} /> Expiry and view limits still apply on the server.</li>
+            <li><KeyRound size={16} /> Keep the private key separate from the link.</li>
+          </ul>
+        </aside>
+      </section>
+    </main>
   );
 }

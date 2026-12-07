@@ -1,14 +1,23 @@
-import type { Dispatch, SetStateAction } from 'react';
-import { RefreshCw } from 'lucide-react';
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
+import { Archive, ArchiveRestore, ArrowRight, Check, ChevronDown, CircleAlert, Plus, RefreshCw, Search } from 'lucide-react';
+import { useRef, useState, type Dispatch, type SetStateAction } from 'react';
+
 import { Button } from '@/components/ui/button';
+import {
+  AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
+  AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger,
+} from '@/components/ui/alert-dialog';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { Dialog, DialogContent, DialogTitle, DialogDescription, DialogTrigger } from '@/components/ui/dialog';
+import { OrganizationVaultArtwork, type VaultArtworkKind } from './OrganizationVaultArtwork';
+import type { DashboardResourceState } from '@/lib/organizationDashboardInsights';
+import '@/styles/organization-vaults.css';
 import type {
   OrganizationActivityEvent,
   OrganizationGroupSummary,
   OrganizationMemberSummary,
-  OrganizationPolicyState,
   OrganizationEffectiveVaultAccessApprovalMode,
   OrganizationVaultAccessApprovalMode,
   OrganizationVaultGovernanceDefaults,
@@ -52,7 +61,6 @@ interface OrganizationsSharedVaultsPanelProps {
   vaultSystemPassCount: number;
   vaultSystemChecks: VaultSystemCheck[];
   vaultSystemPrimaryAction: VaultSystemCheck | null;
-  vaultSystemProgressPercent: number;
   handleRefreshVaultControlPlane: () => void;
   isVaultControlPlaneRefreshing: boolean;
   selectedOrganizationId: string;
@@ -66,11 +74,10 @@ interface OrganizationsSharedVaultsPanelProps {
   vaultDirectorySearch: string;
   setVaultDirectorySearch: Dispatch<SetStateAction<string>>;
   setSelectedVaultId: Dispatch<SetStateAction<string>>;
-  handleCreateVault: () => void;
+  handleCreateVault: () => Promise<boolean>;
+  vaultsState: DashboardResourceState;
   isVaultActionBusy: boolean;
   newVaultName: string;
-  handleBootstrapWorkspace: () => void;
-  isBootstrappingWorkspace: boolean;
   selectedVault: OrganizationVaultSummary | null;
   newVaultDescription: string;
   newVaultDepartmentTag: string;
@@ -86,7 +93,7 @@ interface OrganizationsSharedVaultsPanelProps {
   setVaultEditDescription: Dispatch<SetStateAction<string>>;
   setVaultEditDepartmentTag: Dispatch<SetStateAction<string>>;
   handleUpdateVault: () => void;
-  handleChangeVaultStatus: (status: 'active' | 'archived') => void;
+  handleChangeVaultStatus?: (status: 'active' | 'archived') => Promise<boolean>;
   keyHierarchyAccessBlocked: boolean;
   selectedVaultKeyState: OrganizationVaultKeyState | null;
   refreshKeyHierarchy: (organizationId: string) => void;
@@ -110,7 +117,6 @@ interface OrganizationsSharedVaultsPanelProps {
   vaultAccessApprovalModeOptions: OrganizationVaultAccessApprovalMode[];
   vaultGovernanceToggleOptions: OrganizationVaultGovernanceToggleMode[];
   effectiveVaultAccessApprovalModeOptions: OrganizationEffectiveVaultAccessApprovalMode[];
-  policyDraft: OrganizationPolicyState;
   handleSaveVaultGovernance: () => void;
   handleResetVaultGovernanceToInherit: () => void;
   handleSaveVaultGovernanceDefaults: () => void;
@@ -136,11 +142,11 @@ interface OrganizationsSharedVaultsPanelProps {
 export function OrganizationsSharedVaultsPanel({
   activeFocus,
   vaultStats,
+  vaultsState,
   vaultPermissionsAccessBlocked,
   vaultSystemPassCount,
   vaultSystemChecks,
   vaultSystemPrimaryAction,
-  vaultSystemProgressPercent,
   handleRefreshVaultControlPlane,
   isVaultControlPlaneRefreshing,
   selectedOrganizationId,
@@ -157,8 +163,6 @@ export function OrganizationsSharedVaultsPanel({
   handleCreateVault,
   isVaultActionBusy,
   newVaultName,
-  handleBootstrapWorkspace,
-  isBootstrappingWorkspace,
   selectedVault,
   newVaultDescription,
   newVaultDepartmentTag,
@@ -198,7 +202,6 @@ export function OrganizationsSharedVaultsPanel({
   vaultAccessApprovalModeOptions,
   vaultGovernanceToggleOptions,
   effectiveVaultAccessApprovalModeOptions,
-  policyDraft,
   handleSaveVaultGovernance,
   handleResetVaultGovernanceToInherit,
   handleSaveVaultGovernanceDefaults,
@@ -246,525 +249,644 @@ export function OrganizationsSharedVaultsPanel({
     }
     return isGovernanceFieldInherited('organizationDefaults.deviceApprovalMode') ? 'org default' : 'policy baseline';
   };
+  const [createOpen, setCreateOpen] = useState(false);
+  const [archiveVaultId, setArchiveVaultId] = useState('');
+  const directoryList = useRef<HTMLDivElement>(null);
+  const archiveButton = useRef<HTMLButtonElement>(null);
+  const openItemsButton = useRef<HTMLButtonElement>(null);
+  const views: { id: VaultWorkspacePanel; title: string; description: string; art: VaultArtworkKind }[] = [
+    { id: 'settings', title: 'Settings', description: 'Identity & lifecycle', art: 'settings' },
+    { id: 'keys', title: 'Key registry', description: 'Versions & rotation', art: 'keys' },
+    { id: 'governance', title: 'Governance', description: 'Policies & inheritance', art: 'governance' },
+    { id: 'permissions', title: 'Permissions', description: 'People & groups', art: 'permissions' },
+  ];
+  const canManageVault = !!selectedVault?.permissions.canManage;
+  const directoryUnavailable = vaultsState === 'error' || vaultsState === 'restricted';
+  const currentView = views.find(view => view.id === vaultWorkspacePanel)!;
   return (
-    <div className="space-y-4">
-      <div className="rounded-2xl border border-cyan-500/25 bg-gradient-to-br from-cyan-500/12 via-blue-500/10 to-slate-950/70 p-4 shadow-[0_14px_34px_rgba(8,47,73,0.28)]">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-[11px] uppercase tracking-[0.16em] text-cyan-100">Vault Control Studio</p>
-            <p className="mt-1 text-lg font-semibold text-white">Organization vaults ko system-level operations flow me manage karo.</p>
-            <p className="mt-1 text-xs text-slate-200/90">Directory + control plane + governance + permissions + timeline ek consolidated workspace me.</p>
-          </div>
-          <div className="flex flex-wrap gap-2 text-[11px]">
-            <span className="rounded-full border border-white/20 bg-black/20 px-3 py-1 text-slate-100">Directory</span>
-            <span className="rounded-full border border-white/20 bg-black/20 px-3 py-1 text-slate-100">Control Plane</span>
-            <span className="rounded-full border border-white/20 bg-black/20 px-3 py-1 text-slate-100">Key Lifecycle</span>
-            <span className="rounded-full border border-white/20 bg-black/20 px-3 py-1 text-slate-100">Governance</span>
-            <span className="rounded-full border border-white/20 bg-black/20 px-3 py-1 text-slate-100">Audit Trail</span>
-          </div>
-        </div>
-      </div>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-2xl border border-cyan-500/25 bg-cyan-500/10 p-3 shadow-[0_10px_24px_rgba(8,47,73,0.22)]">
-          <p className="text-[11px] uppercase tracking-[0.12em] text-cyan-200">Total Vaults</p>
-          <p className="mt-1 text-2xl font-bold text-white">{vaultStats.total}</p>
-        </div>
-        <div className="rounded-2xl border border-emerald-500/25 bg-emerald-500/10 p-3 shadow-[0_10px_24px_rgba(6,78,59,0.2)]">
-          <p className="text-[11px] uppercase tracking-[0.12em] text-emerald-200">Active Vaults</p>
-          <p className="mt-1 text-2xl font-bold text-white">{vaultStats.active}</p>
-        </div>
-        <div className="rounded-2xl border border-amber-500/25 bg-amber-500/10 p-3 shadow-[0_10px_24px_rgba(120,53,15,0.2)]">
-          <p className="text-[11px] uppercase tracking-[0.12em] text-amber-200">Archived Vaults</p>
-          <p className="mt-1 text-2xl font-bold text-white">{vaultStats.archived}</p>
-        </div>
-        <div className="rounded-2xl border border-violet-500/25 bg-violet-500/10 p-3 shadow-[0_10px_24px_rgba(76,29,149,0.2)]">
-          <p className="text-[11px] uppercase tracking-[0.12em] text-violet-200">Permission Rows</p>
-          <p className="mt-1 text-2xl font-bold text-white">{vaultPermissionsAccessBlocked ? 'Locked' : vaultStats.selectedPermissionRows}</p>
-        </div>
-      </div>
+    <div className="zk-vault-page">
 
-      <div className="rounded-2xl border border-white/10 bg-gradient-to-br from-slate-950/85 via-slate-900/65 to-slate-950/75 p-4 shadow-[0_16px_36px_rgba(2,6,23,0.3)]">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs uppercase tracking-[0.14em] text-slate-300">Roadmap System Checks (Vault Scope)</p>
-            <p className="mt-1 text-sm font-semibold text-white">
-              O2 + O3 hardening posture: {vaultSystemPassCount}/{vaultSystemChecks.length} controls passing
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              {vaultSystemPrimaryAction
-                ? `Next action: ${vaultSystemPrimaryAction.label} - ${vaultSystemPrimaryAction.detail}`
-                : 'All vault-system checks are healthy.'}
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-xs font-semibold text-cyan-100">
-              {vaultSystemProgressPercent}%
-            </span>
-            <Button
-              type="button"
-              variant="outline"
-              className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
-              onClick={() => void handleRefreshVaultControlPlane()}
-              disabled={isVaultControlPlaneRefreshing || !selectedOrganizationId}
-            >
-              {isVaultControlPlaneRefreshing ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-              Sync Control Plane
-            </Button>
-          </div>
-        </div>
-        <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
-          <div
-            className="h-full rounded-full bg-gradient-to-r from-cyan-400 via-blue-500 to-violet-500 transition-all duration-300"
-            style={{ width: `${vaultSystemProgressPercent}%` }}
-          />
-        </div>
-        <div className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-          {vaultSystemChecks.map((check) => (
-            <div
-              key={check.id}
-              className={`rounded-lg border px-3 py-2 text-xs ${
-                check.status === 'pass'
-                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-100'
-                  : check.status === 'blocked'
-                    ? 'border-rose-500/35 bg-rose-500/10 text-rose-100'
-                    : 'border-amber-500/30 bg-amber-500/10 text-amber-100'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <p className="font-semibold">{check.label}</p>
-                <span className="uppercase tracking-[0.12em] text-[10px]">
-                  {check.status === 'pass' ? 'pass' : check.status}
-                </span>
-              </div>
-              <p className="mt-1 opacity-90">{check.detail}</p>
-            </div>
-          ))}
-        </div>
-      </div>
 
-      <div className="overflow-hidden rounded-2xl border border-white/10 bg-gradient-to-br from-slate-950/85 via-slate-900/70 to-slate-950/70 shadow-[0_16px_36px_rgba(2,6,23,0.3)]">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 px-4 py-3">
-          <div>
-            <p className="text-xs uppercase tracking-[0.14em] text-slate-400">Vault Governance</p>
-            <p className="mt-1 text-sm font-semibold text-white">Create vaults, manage permission scope, and rotate key state safely.</p>
-            <p className="mt-1 text-xs text-slate-400">Select one vault to edit settings, key lifecycle, and member/group permission mapping.</p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              className="border-cyan-500/35 bg-cyan-500/10 text-cyan-100 hover:bg-cyan-500/20"
-              onClick={() => void handleRefreshVaultControlPlane()}
-              disabled={isVaultControlPlaneRefreshing || !selectedOrganizationId}
-            >
-              {isVaultControlPlaneRefreshing ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-              Sync Control Plane
-            </Button>
-            <Button type="button" variant="outline" className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900" onClick={() => void refreshVaults(selectedOrganizationId)} disabled={isVaultsLoading}>
-              {isVaultsLoading ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-              Refresh Vaults
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
-              onClick={() => void refreshVaultPermissions(selectedOrganizationId, selectedVaultId)}
-              disabled={isVaultPermissionsLoading || !selectedVaultId}
-            >
-              {isVaultPermissionsLoading ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-              Refresh Permissions
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
-              onClick={() => navigateToTab('items')}
-            >
-              Open Items
-            </Button>
-          </div>
-        </div>
-        {activeFocus ? (
-          <div className="border-b border-white/10 px-4 py-2">
-            <div className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-100">
-              Filter: {activeFocus}
-              <button type="button" className="underline underline-offset-2" onClick={() => navigateToTab('shared-vaults')}>
-                Clear
-              </button>
-            </div>
-          </div>
-        ) : null}
+      <section className="zk-vault-collection" aria-label="Vault collection">
 
-        <div className="grid xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <div className="overflow-hidden border-b border-white/10 xl:border-b-0 xl:border-r">
-            <div className="border-b border-white/10 px-4 py-3 space-y-3">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs uppercase tracking-[0.12em] text-cyan-200">Vault Directory</p>
-                  <p className="mt-1 text-lg font-semibold text-white">Select vault to manage lifecycle, keys, and permissions.</p>
-                </div>
-                <span className="shrink-0 rounded-full border border-white/10 bg-black/20 px-3 py-1 text-xs text-slate-300">
-                  {visibleVaultDirectoryRows.length} visible
-                </span>
-              </div>
-              <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
+
+        <div className="zk-vault-collection-intro">
+
+
+          <OrganizationVaultArtwork kind="library" />
+
+
+          <div>
+            <p className="zk-vault-eyebrow">YOUR SHARED COLLECTION</p>
+            <h2>A place for every team.</h2>
+            <p>Organize your vaults. Keep access intentional.</p>
+          </div>
+
+
+        </div>
+
+
+        <div className="zk-vault-collection-numbers" aria-label="Vault counts">
+
+
+          <div>
+            <strong>{directoryUnavailable ? '—' : vaultStats.active}</strong>
+            <span>Active vaults</span>
+          </div>
+
+
+          <div>
+            <strong>{directoryUnavailable ? '—' : vaultStats.archived}</strong>
+            <span>Archived</span>
+          </div>
+
+
+          <div>
+            <strong>{vaultPermissionsAccessBlocked || !selectedVault ? '—' : vaultStats.selectedPermissionRows}</strong>
+            <span>Selected vault rules</span>
+          </div>
+
+
+        </div>
+
+
+        <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+
+
+          <DialogTrigger asChild>
+            <Button className="zk-vault-primary">
+              <Plus size={16} />
+              New vault
+            </Button>
+          </DialogTrigger>
+
+
+          <DialogContent className="zk-vault-dialog">
+
+
+            <OrganizationVaultArtwork kind="library" />
+
+
+            <DialogTitle>Create a shared vault</DialogTitle>
+
+
+            <DialogDescription>Give this collection a name your team will recognize.</DialogDescription>
+
+
+            <form
+              onSubmit={async event => {
+                event.preventDefault();
+                if (!await handleCreateVault()) return;
+                setVaultDirectorySearch('');
+                if (activeFocus === 'archived') navigateToTab('shared-vaults');
+                if (directoryList.current) directoryList.current.scrollTop = 0;
+                setCreateOpen(false);
+              }}
+              className="zk-vault-form"
+            >
+
+
+              <label>
+                Vault name
                 <Input
-                  value={vaultDirectorySearch}
-                  onChange={(event) => setVaultDirectorySearch(event.target.value)}
-                  placeholder="Search vault name, department tag, description, or id"
-                  className="bg-slate-950/60 border-white/10"
+                  autoFocus
+                  value={newVaultName}
+                  onChange={event => setNewVaultName(event.target.value)}
+                  placeholder="e.g. Product team"
+                  required
                 />
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('shared-vaults')}
-                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                      !activeFocus
-                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
-                        : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/20 hover:bg-slate-900'
-                    }`}
-                  >
-                    All
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('shared-vaults', 'active')}
-                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                      activeFocus === 'active'
-                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
-                        : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/20 hover:bg-slate-900'
-                    }`}
-                  >
-                    Active
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => navigateToTab('shared-vaults', 'archived')}
-                    className={`rounded-full border px-3 py-1 text-xs font-semibold transition ${
-                      activeFocus === 'archived'
-                        ? 'border-cyan-400/60 bg-cyan-500/15 text-cyan-100'
-                        : 'border-white/10 bg-slate-900/60 text-slate-300 hover:border-white/20 hover:bg-slate-900'
-                    }`}
-                  >
-                    Archived
-                  </button>
-                </div>
+              </label>
+
+
+              <label>
+                Description
+                <span>(optional)</span>
+                <Textarea
+                  value={newVaultDescription}
+                  onChange={event => setNewVaultDescription(event.target.value)}
+                  placeholder="What belongs in this vault?"
+                />
+              </label>
+
+
+              <label>
+                Department
+                <span>(optional)</span>
+                <Input
+                  value={newVaultDepartmentTag}
+                  onChange={event => setNewVaultDepartmentTag(event.target.value)}
+                  placeholder="e.g. Engineering"
+                />
+              </label>
+
+
+              <div className="zk-vault-actions">
+                <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
+                <Button
+                  type="submit"
+                  className="zk-vault-primary"
+                  disabled={isVaultActionBusy || !selectedOrganizationId || !newVaultName.trim()}
+                >{isVaultActionBusy ? <ZeroKeyMark className="h-4 w-4" /> : <Plus size={16} />} Create vault</Button>
               </div>
+
+
+            </form>
+
+
+          </DialogContent>
+
+
+        </Dialog>
+
+
+      </section>
+
+
+
+      <div className="zk-vault-browser">
+
+
+        <aside className="zk-vault-directory" aria-label="Vault directory">
+
+
+          <header>
+            <div>
+              <p className="zk-vault-eyebrow">DIRECTORY</p>
+              <h2>
+                Shared vaults
+                <span>{visibleVaultDirectoryRows.length}</span>
+              </h2>
             </div>
-            {visibleVaultDirectoryRows.length === 0 ? (
-              <div className="px-4 py-5">
-                <p className="text-sm font-semibold text-white">No shared vaults available for current filter.</p>
-                <p className="mt-1 text-xs text-slate-400">Create first vault to start organization-owned credential domains.</p>
-                <div className="mt-3 flex flex-wrap gap-2">
-                  <Button type="button" className="bg-cyan-500 text-black hover:bg-cyan-400" onClick={() => void handleCreateVault()} disabled={isVaultActionBusy || !selectedOrganizationId || !newVaultName.trim()}>
-                    Create Vault
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900"
-                    onClick={() => void handleBootstrapWorkspace()}
-                    disabled={isBootstrappingWorkspace || !selectedOrganizationId}
-                  >
-                    {isBootstrappingWorkspace ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-                    Populate Selected Org
-                  </Button>
-                </div>
-              </div>
-            ) : (
-              <div className="overflow-x-auto">
-                <div className="min-w-[780px]">
-                  <div className="grid grid-cols-[minmax(0,45%)_15%_16%_24%] items-center gap-3 border-b border-white/10 px-4 py-3 text-[11px] font-semibold uppercase tracking-[0.12em] text-slate-400">
-                    <p>Vault</p>
-                    <p>Status</p>
-                    <p>Permissions</p>
-                    <p>Updated</p>
-                  </div>
-                  <div className="divide-y divide-white/10">
-                    {visibleVaultDirectoryRows.map((vault) => (
-                      <button
-                        key={vault.id}
-                        type="button"
-                        onClick={() => setSelectedVaultId(vault.id)}
-                        className={`grid w-full grid-cols-[minmax(0,45%)_15%_16%_24%] items-center gap-3 px-4 py-3 text-left text-sm transition ${
-                          selectedVaultId === vault.id
-                            ? 'bg-cyan-500/10'
-                            : 'hover:bg-white/[0.03]'
-                        }`}
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-semibold text-white">{vault.name || 'Untitled vault'}</p>
-                          <p className="mt-1 truncate text-[11px] text-slate-500">{vault.description || vault.id}</p>
-                          {vault.departmentTag ? (
-                            <span className="mt-2 inline-flex rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 text-[10px] uppercase tracking-[0.12em] text-cyan-100">
-                              {vault.departmentTag}
-                            </span>
-                          ) : null}
-                        </div>
-                        <div>
-                          <span className={`inline-flex rounded-full border px-2 py-0.5 text-[11px] uppercase tracking-[0.12em] ${
-                            vault.status === 'active'
-                              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-                              : 'border-amber-500/30 bg-amber-500/10 text-amber-200'
-                          }`}>
-                            {vault.status}
-                          </span>
-                        </div>
-                        <p className="text-[12px] tabular-nums text-slate-300">
-                          {`${vault.permissions.canRead ? 'R' : '-'}${vault.permissions.canWrite ? 'W' : '-'}${vault.permissions.canManage ? 'M' : '-'}${vault.permissions.canExport ? 'E' : '-'}`}
-                        </p>
-                        <p className="whitespace-nowrap text-[12px] tabular-nums text-slate-400">{formatDateTime(vault.updatedAt || null)}</p>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
+          </header>
+
+
+          <label className="zk-vault-search">
+            <Search size={17} aria-hidden="true" />
+            <input
+              aria-label="Find a vault"
+              value={vaultDirectorySearch}
+              onChange={event => setVaultDirectorySearch(event.target.value)}
+              placeholder="Find a vault…"
+            />
+          </label>
+
+
+          <div className="zk-vault-filters" role="group" aria-label="Vault status">
+            {[['', 'All'], ['active', 'Active'], ['archived', 'Archived']].map(([focus, title]) => <button
+              type="button"
+              key={title}
+              aria-pressed={activeFocus === focus}
+              onClick={() => navigateToTab('shared-vaults', focus)}
+            >{title}</button>)}
           </div>
 
-          <div className="min-w-0 border-t border-white/10 bg-slate-950/35 xl:border-l xl:border-t-0">
-            <div className="border-b border-white/10 px-4 py-4 space-y-3">
-              <p className="text-sm font-semibold text-white">Create Shared Vault</p>
-              <p className="text-xs text-slate-400">Department/team/project-level encrypted container with isolated access controls.</p>
-              {selectedVault ? (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-3 py-2 text-xs text-cyan-100">
-                  <span className="font-semibold text-white">{selectedVault.name || 'Untitled vault'}</span>
-                  <span className={`rounded-full border px-2 py-0.5 ${selectedVault.status === 'active' ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-100' : 'border-amber-500/35 bg-amber-500/10 text-amber-100'}`}>
-                    {selectedVault.status}
-                  </span>
-                  {selectedVault.departmentTag ? (
-                    <span className="rounded-full border border-cyan-500/35 bg-cyan-500/10 px-2 py-0.5 uppercase tracking-[0.12em] text-cyan-100">
-                      {selectedVault.departmentTag}
-                    </span>
-                  ) : null}
-                  <span className="text-cyan-100/90">Workspace context active</span>
+
+          {directoryUnavailable && <div className="zk-vault-notice" role="status">
+            <CircleAlert size={18} />
+            <div>
+              <strong>{vaultsState === 'restricted' ? 'Vault access is restricted' : 'Couldn’t refresh vaults'}</strong>
+              <p>{vaultsState === 'restricted' ? 'Ask an organization administrator about your access.' : 'Available results may be out of date.'}</p>
+              {vaultsState === 'error' && <Button variant="outline" disabled={isVaultsLoading} onClick={() => refreshVaults(selectedOrganizationId)}>Try again</Button>}
+            </div>
+          </div>}
+
+
+          <div ref={directoryList} className="zk-vault-directory-list" aria-busy={isVaultsLoading}>
+            {isVaultsLoading && !visibleVaultDirectoryRows.length ? <div className="zk-vault-empty" role="status">
+              <ZeroKeyMark className="h-8 w-8" />
+              <p>Loading shared vaults…</p>
+            </div> : !visibleVaultDirectoryRows.length && !directoryUnavailable ? <div className="zk-vault-empty">
+              <OrganizationVaultArtwork kind="library" />
+              <h3>{vaultStats.total ? 'No matching vaults' : 'Your collection starts here'}</h3>
+              <p>{vaultStats.total ? 'Try a different name or clear the filters.' : 'Create a vault for your team or project.'}</p>
+              <Button
+                variant="outline"
+                onClick={() => { if (vaultStats.total) { setVaultDirectorySearch(''); navigateToTab('shared-vaults'); } else setCreateOpen(true); }}
+              >{vaultStats.total ? 'Clear filters' : 'Create a vault'}</Button>
+            </div> : visibleVaultDirectoryRows.map(vault => (
+              <button
+                type="button"
+                key={vault.id}
+                className="zk-vault-directory-row"
+                aria-pressed={selectedVaultId === vault.id}
+                onClick={() => setSelectedVaultId(vault.id)}
+              >
+
+
+                <span className="zk-vault-folder" data-archived={vault.status === 'archived'} aria-hidden="true">
+                  <span>{(vault.name || 'V').slice(0, 1).toUpperCase()}</span>
+                </span>
+
+
+                <span className="zk-vault-directory-copy">
+                  <strong title={vault.name || 'Untitled vault'}>{vault.name || 'Untitled vault'}</strong>
+                  <small title={vault.departmentTag || undefined}>{vault.departmentTag || (vault.status === 'archived' ? 'Archived vault' : 'Shared collection')}</small>
+                </span>
+                <ArrowRight size={15} aria-hidden="true" />
+
+
+              </button>
+            ))}
+          </div>
+
+
+          <footer>
+            <span>{directoryUnavailable ? 'Directory unavailable' : `${vaultStats.total} vaults in this organization`}</span>
+            <button type="button" onClick={() => setCreateOpen(true)} aria-label="Create another vault">
+              <Plus size={17} />
+            </button>
+          </footer>
+
+
+        </aside>
+
+
+
+        <section className="zk-vault-workspace" aria-label="Selected vault">
+          {!selectedVault ? <div className="zk-vault-empty zk-vault-unselected">
+            <OrganizationVaultArtwork kind="settings" />
+            <h2>Select a vault to get started</h2>
+            <p>Its settings, keys and access rules will appear here.</p>
+          </div> : <>
+            <header className="zk-vault-selected-header">
+
+
+              <div className="zk-vault-selected-identity">
+                <OrganizationVaultArtwork kind="settings" />
+                <div>
+                  <p className="zk-vault-eyebrow">
+                    SELECTED VAULT
+                    <span className="zk-vault-status" data-status={selectedVault.status}>{selectedVault.status}</span>
+                  </p>
+                  <h2>{selectedVault.name || 'Untitled vault'}</h2>
+                  <p>{selectedVault.description || 'Manage this shared collection and the people who can use it.'}</p>
                 </div>
-              ) : null}
-              <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.7fr)_180px]">
-                <Input value={newVaultName} onChange={(event) => setNewVaultName(event.target.value)} placeholder="Vault name" className="bg-slate-950/70 border-white/10" />
-                <Input value={newVaultDescription} onChange={(event) => setNewVaultDescription(event.target.value)} placeholder="Vault description (optional)" className="bg-slate-950/70 border-white/10" />
-                <Input value={newVaultDepartmentTag} onChange={(event) => setNewVaultDepartmentTag(event.target.value)} placeholder="Department tag (e.g. finance)" className="bg-slate-950/70 border-white/10" />
-                <Button type="button" className="bg-cyan-500 text-black hover:bg-cyan-400 w-full" onClick={() => void handleCreateVault()} disabled={isVaultActionBusy || !selectedOrganizationId}>
-                  {isVaultActionBusy ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-                  Create Vault
+              </div>
+
+
+              <div className="zk-vault-selected-actions">
+                {canManageVault && handleChangeVaultStatus && (selectedVault.status === 'archived'
+                  ? <Button variant="outline" disabled={isVaultActionBusy} onClick={() => void handleChangeVaultStatus('active')}>
+                      <ArchiveRestore size={16} /> Restore vault
+                    </Button>
+                  : <AlertDialog
+                      open={archiveVaultId === selectedVault.id}
+                      onOpenChange={open => {
+                        if (!isVaultActionBusy) setArchiveVaultId(open ? selectedVault.id : '');
+                      }}
+                    >
+                      <AlertDialogTrigger asChild>
+                        <Button ref={archiveButton} variant="outline" disabled={isVaultActionBusy}><Archive size={16} /> Archive vault</Button>
+                      </AlertDialogTrigger>
+                      <AlertDialogContent onCloseAutoFocus={event => {
+                        if (!archiveButton.current && openItemsButton.current) {
+                          event.preventDefault();
+                          openItemsButton.current.focus({ preventScroll: true });
+                        }
+                      }}>
+                        <AlertDialogHeader>
+                          <AlertDialogTitle>Archive {selectedVault.name || 'this vault'}?</AlertDialogTitle>
+                          <AlertDialogDescription>
+                            This removes the vault from active use and keeps its items. You can find it under Archived and restore it later.
+                          </AlertDialogDescription>
+                        </AlertDialogHeader>
+                        <AlertDialogFooter>
+                          <AlertDialogCancel disabled={isVaultActionBusy}>Cancel</AlertDialogCancel>
+                          <Button disabled={isVaultActionBusy} onClick={async () => {
+                            if (await handleChangeVaultStatus('archived')) setArchiveVaultId('');
+                          }}>{isVaultActionBusy ? 'Archiving…' : 'Archive vault'}</Button>
+                        </AlertDialogFooter>
+                      </AlertDialogContent>
+                    </AlertDialog>)}
+                <Button ref={openItemsButton} className="zk-vault-primary" onClick={() => navigateToTab('items')}>
+                  Open items <ArrowRight size={16} />
                 </Button>
               </div>
-            </div>
-            {!selectedVault ? (
-              <div className="mx-4 my-4 rounded-xl border border-dashed border-white/15 bg-slate-950/30 p-4 text-sm text-slate-400">
-                Select a vault from directory to open the control workspace (settings, keys, governance, and permissions).
+
+
+              <div className="zk-vault-meta">
+                <span>
+                  Department
+                  <strong>{selectedVault.departmentTag || 'Unassigned'}</strong>
+                </span>
+                <span>
+                  Updated
+                  <strong>{formatDateTime(selectedVault.updatedAt || null)}</strong>
+                </span>
               </div>
-            ) : (
-              <>
-                <div className="px-4 pt-4 space-y-3">
-                  <div className="rounded-xl border border-white/10 bg-slate-900/55 p-3">
-                    <p className="text-xs uppercase tracking-[0.12em] text-slate-400">Selected Vault</p>
-                    <p className="mt-1 text-sm font-semibold text-white">{selectedVault.name || 'Untitled vault'}</p>
-                    <p className="mt-1 text-xs text-slate-400">{selectedVault.description || 'No description provided for this vault yet.'}</p>
-                    <p className="mt-1 text-xs text-cyan-200">Department tag: <span className="font-semibold text-cyan-100">{selectedVault.departmentTag || 'not set'}</span></p>
+
+
+            </header>
+            <nav className="zk-vault-view-nav" aria-label="Selected vault views">{views.map(view => <button
+              type="button"
+              key={view.id}
+              aria-current={vaultWorkspacePanel === view.id ? 'page' : undefined}
+              onClick={() => setVaultWorkspacePanel(view.id)}
+            >
+              <OrganizationVaultArtwork kind={view.art} />
+              <span>
+                <strong>{view.title}</strong>
+                <small>{view.description}</small>
+              </span>
+            </button>)}</nav>
+            <div className="zk-vault-detail" aria-label={currentView.title}>
+              {vaultWorkspacePanel === 'settings' && <div className="zk-vault-settings">
+
+
+                <form onSubmit={event => { event.preventDefault(); void handleUpdateVault(); }} className="zk-vault-form">
+
+
+                  <div className="zk-vault-section-title">
+                    <div>
+                      <p className="zk-vault-eyebrow">IDENTITY</p>
+                      <h3>Make it easy to find.</h3>
+                      <p>A clear name and description help everyone choose the right vault.</p>
+                    </div>
                   </div>
-                  <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-                    <button
-                      type="button"
-                      className={`rounded-lg border px-3 py-2 text-left text-sm transition ${
-                        vaultWorkspacePanel === 'settings'
-                          ? 'border-cyan-400/40 bg-cyan-500/15 text-white shadow-[0_8px_20px_rgba(6,182,212,0.2)]'
-                          : 'border-white/10 bg-slate-900/60 text-slate-300 hover:bg-slate-900'
-                      }`}
-                      onClick={() => setVaultWorkspacePanel('settings')}
-                    >
-                      Settings
-                    </button>
-                    <button
-                      type="button"
-                      className={`rounded-lg border px-3 py-2 text-left text-sm transition ${
-                        vaultWorkspacePanel === 'keys'
-                          ? 'border-cyan-400/40 bg-cyan-500/15 text-white shadow-[0_8px_20px_rgba(6,182,212,0.2)]'
-                          : 'border-white/10 bg-slate-900/60 text-slate-300 hover:bg-slate-900'
-                      }`}
-                      onClick={() => setVaultWorkspacePanel('keys')}
-                    >
-                      Key State
-                    </button>
-                    <button
-                      type="button"
-                      className={`rounded-lg border px-3 py-2 text-left text-sm transition ${
-                        vaultWorkspacePanel === 'governance'
-                          ? 'border-cyan-400/40 bg-cyan-500/15 text-white shadow-[0_8px_20px_rgba(6,182,212,0.2)]'
-                          : 'border-white/10 bg-slate-900/60 text-slate-300 hover:bg-slate-900'
-                      }`}
-                      onClick={() => setVaultWorkspacePanel('governance')}
-                    >
-                      Governance
-                    </button>
-                    <button
-                      type="button"
-                      className={`rounded-lg border px-3 py-2 text-left text-sm transition ${
-                        vaultWorkspacePanel === 'permissions'
-                          ? 'border-cyan-400/40 bg-cyan-500/15 text-white shadow-[0_8px_20px_rgba(6,182,212,0.2)]'
-                          : 'border-white/10 bg-slate-900/60 text-slate-300 hover:bg-slate-900'
-                      }`}
-                      onClick={() => setVaultWorkspacePanel('permissions')}
-                    >
-                      Permissions
-                    </button>
+
+
+                  <div className="zk-vault-fields">
+                    <label>
+                      Vault name
+                      <Input
+                        value={vaultEditName}
+                        onChange={event => setVaultEditName(event.target.value)}
+                        disabled={!canManageVault}
+                        required
+                      />
+                    </label>
+                    <label>
+                      Department
+                      <Input
+                        value={vaultEditDepartmentTag}
+                        onChange={event => setVaultEditDepartmentTag(event.target.value)}
+                        disabled={!canManageVault}
+                        placeholder="e.g. Engineering"
+                      />
+                    </label>
                   </div>
+
+
+                  <label>
+                    Description
+                    <Textarea
+                      value={vaultEditDescription}
+                      onChange={event => setVaultEditDescription(event.target.value)}
+                      disabled={!canManageVault}
+                      placeholder="What belongs in this vault?"
+                    />
+                  </label>
+
+
+                  {!canManageVault && <p className="zk-vault-hint">You can review this vault. Manage permission is required to change it.</p>}
+
+
+                  <div className="zk-vault-actions">
+                    <Button
+                      type="submit"
+                      className="zk-vault-primary"
+                      disabled={!canManageVault || isVaultActionBusy || !vaultEditName.trim()}
+                    >{isVaultActionBusy && <ZeroKeyMark className="h-4 w-4" />} Save changes</Button>
+                  </div>
+
+
+                </form>
+
+
+              </div>}
+              {vaultWorkspacePanel === 'keys' && <section className="zk-vault-keys">
+
+
+                <div className="zk-vault-section-title">
+                  <OrganizationVaultArtwork kind="keys" />
+                  <div>
+                    <p className="zk-vault-eyebrow">KEY REGISTRY</p>
+                    <h3>Follow every version.</h3>
+                    <p>Review the recorded key state and rotation requirements.</p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    onClick={() => void refreshKeyHierarchy(selectedOrganizationId)}
+                    disabled={isKeyHierarchyLoading}
+                  >{isKeyHierarchyLoading ? <ZeroKeyMark className="h-4 w-4" /> : <RefreshCw size={15} />} Refresh keys</Button>
                 </div>
 
-                {vaultWorkspacePanel === 'settings' ? (
-                  <div className="mx-4 rounded-xl border border-white/10 bg-slate-900/55 p-4 space-y-3">
-                    <p className="text-sm font-semibold text-white">Vault Settings</p>
-                    <div className="grid gap-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,0.7fr)]">
-                      <Input value={vaultEditName} onChange={(event) => setVaultEditName(event.target.value)} placeholder="Vault name" className="bg-slate-950/70 border-white/10" />
-                      <Input value={vaultEditDescription} onChange={(event) => setVaultEditDescription(event.target.value)} placeholder="Vault description (optional)" className="bg-slate-950/70 border-white/10" />
-                      <Input value={vaultEditDepartmentTag} onChange={(event) => setVaultEditDepartmentTag(event.target.value)} placeholder="Department tag" className="bg-slate-950/70 border-white/10" />
-                    </div>
-                    <div className="flex flex-wrap gap-2 lg:justify-end">
-                      <Button type="button" className="bg-cyan-500 text-black hover:bg-cyan-400" onClick={() => void handleUpdateVault()} disabled={isVaultActionBusy}>
-                        Save Vault
-                      </Button>
-                      {selectedVault.status === 'archived' ? (
-                        <Button type="button" variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-200 hover:bg-emerald-500/20" onClick={() => void handleChangeVaultStatus('active')} disabled={isVaultActionBusy}>
-                          Restore Vault
-                        </Button>
-                      ) : (
-                        <Button type="button" variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20" onClick={() => void handleChangeVaultStatus('archived')} disabled={isVaultActionBusy}>
-                          Archive Vault
-                        </Button>
-                      )}
-                    </div>
-                  </div>
-                ) : null}
 
-                {vaultWorkspacePanel === 'keys' ? (
-                  <div className="mx-4 rounded-xl border border-white/10 bg-slate-900/55 p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-sm font-semibold text-white">Vault Key State</p>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        className="h-8 border-white/10 bg-slate-900/60 px-3 text-xs text-slate-200 hover:bg-slate-900"
-                        onClick={() => void refreshKeyHierarchy(selectedOrganizationId)}
-                        disabled={isKeyHierarchyLoading || !selectedOrganizationId}
-                      >
-                        {isKeyHierarchyLoading ? <RefreshCw className="h-3.5 w-3.5 mr-1 animate-spin" /> : null}
-                        Refresh
-                      </Button>
+                {keyHierarchyAccessBlocked ? <div className="zk-vault-notice">
+                  <CircleAlert size={20} />
+                  <p>Key registry visibility requires a manager, admin or owner role.</p>
+                </div> : isKeyHierarchyLoading && !selectedVaultKeyState ? <p role="status">Loading key registry…</p> : !selectedVaultKeyState ? <div className="zk-vault-empty">
+                  <h3>No key entry available</h3>
+                  <p>Refresh to check the registry for this vault.</p>
+                </div> : <>
+                  <div className="zk-vault-key-passport">
+                    <div>
+                      <span>Current version</span>
+                      <strong>v{selectedVaultKeyState.keyVersion}</strong>
+                      <small>{selectedVaultKeyState.status}</small>
                     </div>
-                    {keyHierarchyAccessBlocked ? (
-                      <p className="text-xs text-amber-300">Manager/Admin/Owner role required for key hierarchy visibility.</p>
-                    ) : selectedVaultKeyState ? (
-                      <>
-                        <div className="grid gap-2 text-xs sm:grid-cols-2">
-                          <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-slate-300">
-                            Key version: <span className="font-semibold text-white">v{selectedVaultKeyState.keyVersion}</span>
-                          </div>
-                          <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-slate-300">
-                            Status: <span className="font-semibold text-white">{selectedVaultKeyState.status}</span>
-                          </div>
-                          <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-slate-300">
-                            Last rotated: <span className="font-semibold text-white">{formatDateTime(selectedVaultKeyState.lastRotatedAt || null)}</span>
-                          </div>
-                          <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-slate-300">
-                            Rotation required: <span className="font-semibold text-white">{formatDateTime(selectedVaultKeyState.rotationRequiredAt || null)}</span>
-                          </div>
-                        </div>
-                        <Input
-                          value={vaultKeyRotateReason}
-                          onChange={(event) => setVaultKeyRotateReason(event.target.value)}
-                          placeholder="Rotation reason (e.g. offboarding_rotation)"
-                          className="bg-slate-950/70 border-white/10"
-                        />
-                        <Button
-                          type="button"
-                          className="bg-cyan-500 text-black hover:bg-cyan-400"
-                          onClick={() => void handleRotateVaultKeyState()}
-                          disabled={!selectedVaultId || vaultKeyRotationBusyId === selectedVaultId}
-                        >
-                          {vaultKeyRotationBusyId === selectedVaultId ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-                          Rotate Key State
-                        </Button>
-                      </>
-                    ) : (
-                      <p className="text-xs text-slate-400">No key registry entry yet. Refresh or create vault metadata state.</p>
-                    )}
-                  </div>
-                ) : null}
-
-                {vaultWorkspacePanel === 'governance' ? (
-                  <div className="mx-4 rounded-xl border border-white/10 bg-slate-900/55 p-4 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                    <dl>
                       <div>
-                        <p className="text-sm font-semibold text-white">Vault Governance</p>
-                        <p className="mt-1 text-xs text-slate-400">Inherited policy profile for export step-up, device approval, and approval escalation.</p>
+                        <dt>Last rotated</dt>
+                        <dd>{formatDateTime(selectedVaultKeyState.lastRotatedAt || null)}</dd>
                       </div>
+                      <div>
+                        <dt>Rotation required since</dt>
+                        <dd>{selectedVaultKeyState.rotationRequiredAt ? formatDateTime(selectedVaultKeyState.rotationRequiredAt) : 'Not flagged'}</dd>
+                      </div>
+                    </dl>
+                  </div>
+                  <form className="zk-vault-form" onSubmit={event => { event.preventDefault(); void handleRotateVaultKeyState(); }}>
+                    <h3>Request a key state rotation</h3>
+                    <label>
+                      Reason
+                      <Input
+                        value={vaultKeyRotateReason}
+                        onChange={event => setVaultKeyRotateReason(event.target.value)}
+                        placeholder="e.g. Team member offboarding"
+                        disabled={!canManageVault}
+                      />
+                    </label>
+                    <p className="zk-vault-hint">This action updates the key registry state. Item re-encryption is handled separately.</p>
+                    <div className="zk-vault-actions">
                       <Button
-                        type="button"
-                        variant="outline"
-                        className="h-8 border-white/10 bg-slate-900/60 px-3 text-xs text-slate-200 hover:bg-slate-900"
-                        onClick={() => void refreshVaultGovernance(selectedOrganizationId, selectedVault.id)}
-                        disabled={isVaultGovernanceLoading || !selectedOrganizationId}
-                      >
-                        {isVaultGovernanceLoading ? <RefreshCw className="h-3.5 w-3.5 mr-1 animate-spin" /> : null}
-                        Refresh
-                      </Button>
+                        className="zk-vault-primary"
+                        type="submit"
+                        disabled={!selectedVaultId || !canManageVault || vaultKeyRotationBusyId === selectedVaultId}
+                      >{vaultKeyRotationBusyId === selectedVaultId && <ZeroKeyMark className="h-4 w-4" />} Rotate key state</Button>
                     </div>
-                    <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-3">
+                  </form>
+                </>}
+
+
+              </section>}
+              {vaultWorkspacePanel === 'governance' ? (
+                <div className="zk-vault-governance space-y-5">
+
+
+                  <div className="zk-vault-section-title">
+
+
+                    <OrganizationVaultArtwork kind="governance" />
+
+
+                    <div>
+
+
+                      <h3>Vault policy</h3>
+
+
+                      <p className="mt-1 text-xs text-muted-foreground">Review the policy applied to this vault and adjust its overrides.</p>
+
+
+                    </div>
+
+
+                    <Button
+
+                      type="button"
+
+                      variant="outline"
+
+                      className="h-8 border-border bg-card px-3 text-xs text-foreground hover:bg-card"
+
+                      onClick={() => void refreshVaultGovernance(selectedOrganizationId, selectedVault.id)}
+
+                      disabled={isVaultGovernanceLoading || !selectedOrganizationId}
+
+                    >
+                      {isVaultGovernanceLoading ? <ZeroKeyMark className="h-3.5 w-3.5 mr-1" /> : null}
+                      Refresh
+                    </Button>
+
+
+                  </div>
+
+
+                  <details className="zk-vault-defaults">
+                    <summary>
+                      Organization defaults
+                      <span>Applies to vaults set to inherit</span>
+                    </summary>
+                    <div className="zk-vault-defaults-body">
+
+
                       <div className="flex flex-wrap items-center justify-between gap-2">
+
+
                         <div>
-                          <p className="text-xs uppercase tracking-[0.12em] text-cyan-200">Organization Defaults (Inheritance Base)</p>
-                          <p className="mt-1 text-xs text-cyan-100/80">
-                            Ye defaults sirf un vaults par apply hote hain jaha profile mode <span className="font-semibold text-cyan-100">inherit</span> hai.
+
+
+                          <p className="text-xs uppercase tracking-[0.12em] text-cyan-700">Defaults for this organization</p>
+
+
+                          <p className="mt-1 text-xs text-cyan-700">
+                            Changes apply to vaults whose policy mode is set to inherit.
                           </p>
+
+
                         </div>
+
+
                         {vaultGovernanceDefaultsDraft.updatedAt ? (
-                          <p className="text-[11px] text-cyan-100/80">Updated: {formatDateTime(vaultGovernanceDefaultsDraft.updatedAt || null)}</p>
+                          <p className="text-[11px] text-cyan-700">Updated: {formatDateTime(vaultGovernanceDefaultsDraft.updatedAt || null)}</p>
                         ) : null}
+
+
                       </div>
-                      <div className="mt-3 grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                        <label className="space-y-2 text-sm text-slate-200">
-                          <span className="block text-xs uppercase tracking-[0.12em] text-slate-400">Default access approval</span>
+
+
+                      <div className="mt-3 zk-vault-fields">
+
+
+                        <label className="space-y-2 text-sm text-foreground">
+
+
+                          <span className="block text-xs uppercase tracking-[0.12em] text-muted-foreground">Default access approval</span>
+
+
                           <select
+
                             value={vaultGovernanceDefaultsDraft.accessApprovalMode}
+
                             onChange={(event) => setVaultGovernanceDefaultsDraft((prev) => ({ ...prev, accessApprovalMode: event.target.value as OrganizationVaultAccessApprovalMode }))}
-                            className="h-10 w-full rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
+
+                            className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+
                             disabled={!canManagePolicies}
+
                           >
                             {vaultAccessApprovalModeOptions.map((option) => (
                               <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
                             ))}
                           </select>
+
+
                         </label>
-                        <label className="space-y-2 text-sm text-slate-200">
-                          <span className="block text-xs uppercase tracking-[0.12em] text-slate-400">Default export step-up</span>
+
+
+                        <label className="space-y-2 text-sm text-foreground">
+
+
+                          <span className="block text-xs uppercase tracking-[0.12em] text-muted-foreground">Default export step-up</span>
+
+
                           <select
+
                             value={vaultGovernanceDefaultsDraft.exportStepUpMode}
+
                             onChange={(event) => setVaultGovernanceDefaultsDraft((prev) => ({ ...prev, exportStepUpMode: event.target.value as OrganizationVaultGovernanceToggleMode }))}
-                            className="h-10 w-full rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
+
+                            className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+
                             disabled={!canManagePolicies}
+
                           >
                             {vaultGovernanceToggleOptions.map((option) => (
                               <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
                             ))}
                           </select>
+
+
                         </label>
-                        <label className="space-y-2 text-sm text-slate-200">
-                          <span className="block text-xs uppercase tracking-[0.12em] text-slate-400">Default device approval</span>
+
+
+                        <label className="space-y-2 text-sm text-foreground">
+
+
+                          <span className="block text-xs uppercase tracking-[0.12em] text-muted-foreground">Default device approval</span>
+
+
                           <select
+
                             value={vaultGovernanceDefaultsDraft.deviceApprovalMode}
+
                             onChange={(event) => setVaultGovernanceDefaultsDraft((prev) => ({ ...prev, deviceApprovalMode: event.target.value as OrganizationVaultGovernanceToggleMode }))}
-                            className="h-10 w-full rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
+
+                            className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+
                             disabled={!canManagePolicies}
+
                           >
                             {vaultGovernanceToggleOptions.map((option) => (
                               <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
                             ))}
                           </select>
+
+
                         </label>
-                        <label className="space-y-2 text-sm text-slate-200">
-                          <span className="block text-xs uppercase tracking-[0.12em] text-slate-400">Standard sensitivity mode</span>
+
+
+                        <label className="space-y-2 text-sm text-foreground">
+
+
+                          <span className="block text-xs uppercase tracking-[0.12em] text-muted-foreground">Standard sensitivity mode</span>
+
+
                           <select
+
                             value={vaultGovernanceDefaultsDraft.sensitivityAccessApprovalModes.standard}
+
                             onChange={(event) => setVaultGovernanceDefaultsDraft((prev) => ({
                               ...prev,
                               sensitivityAccessApprovalModes: {
@@ -772,18 +894,31 @@ export function OrganizationsSharedVaultsPanel({
                                 standard: event.target.value as OrganizationEffectiveVaultAccessApprovalMode,
                               },
                             }))}
-                            className="h-10 w-full rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
+
+                            className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+
                             disabled={!canManagePolicies}
+
                           >
                             {effectiveVaultAccessApprovalModeOptions.map((option) => (
                               <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
                             ))}
                           </select>
+
+
                         </label>
-                        <label className="space-y-2 text-sm text-slate-200">
-                          <span className="block text-xs uppercase tracking-[0.12em] text-slate-400">Sensitive mode</span>
+
+
+                        <label className="space-y-2 text-sm text-foreground">
+
+
+                          <span className="block text-xs uppercase tracking-[0.12em] text-muted-foreground">Sensitive mode</span>
+
+
                           <select
+
                             value={vaultGovernanceDefaultsDraft.sensitivityAccessApprovalModes.sensitive}
+
                             onChange={(event) => setVaultGovernanceDefaultsDraft((prev) => ({
                               ...prev,
                               sensitivityAccessApprovalModes: {
@@ -791,18 +926,31 @@ export function OrganizationsSharedVaultsPanel({
                                 sensitive: event.target.value as OrganizationEffectiveVaultAccessApprovalMode,
                               },
                             }))}
-                            className="h-10 w-full rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
+
+                            className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+
                             disabled={!canManagePolicies}
+
                           >
                             {effectiveVaultAccessApprovalModeOptions.map((option) => (
                               <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
                             ))}
                           </select>
+
+
                         </label>
-                        <label className="space-y-2 text-sm text-slate-200">
-                          <span className="block text-xs uppercase tracking-[0.12em] text-slate-400">Critical mode</span>
+
+
+                        <label className="space-y-2 text-sm text-foreground">
+
+
+                          <span className="block text-xs uppercase tracking-[0.12em] text-muted-foreground">Critical mode</span>
+
+
                           <select
+
                             value={vaultGovernanceDefaultsDraft.sensitivityAccessApprovalModes.critical}
+
                             onChange={(event) => setVaultGovernanceDefaultsDraft((prev) => ({
                               ...prev,
                               sensitivityAccessApprovalModes: {
@@ -810,275 +958,480 @@ export function OrganizationsSharedVaultsPanel({
                                 critical: event.target.value as OrganizationEffectiveVaultAccessApprovalMode,
                               },
                             }))}
-                            className="h-10 w-full rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
+
+                            className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+
                             disabled={!canManagePolicies}
+
                           >
                             {effectiveVaultAccessApprovalModeOptions.map((option) => (
                               <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
                             ))}
                           </select>
+
+
                         </label>
+
+
                       </div>
+
+
                       <div className="mt-3 flex flex-wrap items-center gap-3">
+
+
                         <Button
+
                           type="button"
-                          className="bg-cyan-500 text-black hover:bg-cyan-400"
+
+                          className="zk-vault-primary"
+
                           onClick={() => void handleSaveVaultGovernanceDefaults()}
+
                           disabled={isVaultGovernanceDefaultsSaving || !selectedOrganizationId || !canManagePolicies}
+
                         >
-                          {isVaultGovernanceDefaultsSaving ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-                          Save Org Defaults
+                          {isVaultGovernanceDefaultsSaving ? <ZeroKeyMark className="h-4 w-4 mr-2" /> : null}
+                          Save organization defaults
                         </Button>
+
+
                         {!canManagePolicies ? (
-                          <p className="text-xs text-amber-300">Only owner/admin can edit organization-level governance defaults.</p>
+                          <p className="text-xs text-amber-700">Only owner/admin can edit organization-level governance defaults.</p>
                         ) : null}
+
+
                       </div>
+
+
                     </div>
-                    {vaultGovernanceAccessBlocked ? (
-                      <p className="text-xs text-amber-300">Vault governance visibility requires governance review access on this vault.</p>
-                    ) : (
-                      <>
-                        <div className="grid gap-3 md:grid-cols-4">
-                          <div className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-3 py-3 text-xs text-cyan-100">
-                            <p className="uppercase tracking-[0.12em] opacity-80">Sensitivity</p>
-                            <p className="mt-2 text-sm font-semibold text-white">{(vaultGovernanceSnapshot?.effective.sensitivity || vaultGovernanceDraft.sensitivity).replace(/_/g, ' ')}</p>
-                            <p className="mt-1 text-[11px] text-cyan-100/80">Source: vault profile</p>
-                          </div>
-                          <div className="rounded-lg border border-violet-500/25 bg-violet-500/10 px-3 py-3 text-xs text-violet-100">
-                            <p className="uppercase tracking-[0.12em] opacity-80">Access Approval</p>
-                            <p className="mt-2 text-sm font-semibold text-white">{(vaultGovernanceSnapshot?.effective.accessApprovalMode || 'standard').replace(/_/g, ' ')}</p>
-                            <p className="mt-1 text-[11px] text-violet-100/80">Source: {resolveGovernanceFieldSource('accessApprovalMode')}</p>
-                          </div>
-                          <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 text-xs text-emerald-100">
-                            <p className="uppercase tracking-[0.12em] opacity-80">Export Step-up</p>
-                            <p className="mt-2 text-sm font-semibold text-white">{(vaultGovernanceSnapshot?.effective.requireStepUpForExport ?? policyDraft.requireStepUpForExport) ? 'Required' : 'Optional'}</p>
-                            <p className="mt-1 text-[11px] text-emerald-100/80">Source: {resolveGovernanceFieldSource('exportStepUpMode')}</p>
-                          </div>
-                          <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-3 text-xs text-amber-100">
-                            <p className="uppercase tracking-[0.12em] opacity-80">Approval Risk Floor</p>
-                            <p className="mt-2 text-sm font-semibold text-white">{(vaultGovernanceSnapshot?.effective.effectiveApprovalRisk || 'low').replace(/_/g, ' ')}</p>
-                            <p className="mt-1 text-[11px] text-amber-100/80">Source: {resolveGovernanceFieldSource('effectiveApprovalRisk')}</p>
-                          </div>
+                  </details>
+
+
+                  {vaultGovernanceAccessBlocked ? (
+                    <p className="text-xs text-amber-700">Vault governance visibility requires governance review access on this vault.</p>
+                  ) : (
+                    <>
+                      <div className="zk-vault-policy-outcomes">
+
+
+                        <div className="rounded-lg border border-cyan-500/25 bg-cyan-500/10 px-3 py-3 text-xs text-cyan-700">
+
+
+                          <p className="uppercase tracking-[0.12em] opacity-80">Sensitivity</p>
+
+
+                          <p className="mt-2 text-sm font-semibold text-foreground">{(vaultGovernanceSnapshot?.effective.sensitivity || vaultGovernanceDraft.sensitivity).replace(/_/g, ' ')}</p>
+
+
+                          <p className="mt-1 text-[11px] text-cyan-700">Source: vault profile</p>
+
+
                         </div>
 
-                        <div className="grid gap-3 md:grid-cols-2">
-                          <label className="space-y-2 text-sm text-slate-200">
-                            <span className="block text-xs uppercase tracking-[0.12em] text-slate-400">Sensitivity tier</span>
-                            <select
-                              value={vaultGovernanceDraft.sensitivity}
-                              onChange={(event) => setVaultGovernanceDraft((prev) => ({ ...prev, sensitivity: event.target.value as OrganizationVaultGovernanceSensitivity }))}
-                              className="h-10 w-full rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
-                              disabled={!canManageSelectedVaultGovernance}
-                            >
-                              {vaultGovernanceSensitivityOptions.map((option) => (
-                                <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="space-y-2 text-sm text-slate-200">
-                            <span className="block text-xs uppercase tracking-[0.12em] text-slate-400">Access approval mode</span>
-                            <select
-                              value={vaultGovernanceDraft.accessApprovalMode}
-                              onChange={(event) => setVaultGovernanceDraft((prev) => ({ ...prev, accessApprovalMode: event.target.value as OrganizationVaultAccessApprovalMode }))}
-                              className="h-10 w-full rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
-                              disabled={!canManageSelectedVaultGovernance}
-                            >
-                              {vaultAccessApprovalModeOptions.map((option) => (
-                                <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="space-y-2 text-sm text-slate-200">
-                            <span className="block text-xs uppercase tracking-[0.12em] text-slate-400">Export step-up mode</span>
-                            <select
-                              value={vaultGovernanceDraft.exportStepUpMode}
-                              onChange={(event) => setVaultGovernanceDraft((prev) => ({ ...prev, exportStepUpMode: event.target.value as OrganizationVaultGovernanceToggleMode }))}
-                              className="h-10 w-full rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
-                              disabled={!canManageSelectedVaultGovernance}
-                            >
-                              {vaultGovernanceToggleOptions.map((option) => (
-                                <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="space-y-2 text-sm text-slate-200">
-                            <span className="block text-xs uppercase tracking-[0.12em] text-slate-400">Device approval mode</span>
-                            <select
-                              value={vaultGovernanceDraft.deviceApprovalMode}
-                              onChange={(event) => setVaultGovernanceDraft((prev) => ({ ...prev, deviceApprovalMode: event.target.value as OrganizationVaultGovernanceToggleMode }))}
-                              className="h-10 w-full rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
-                              disabled={!canManageSelectedVaultGovernance}
-                            >
-                              {vaultGovernanceToggleOptions.map((option) => (
-                                <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
-                              ))}
-                            </select>
-                          </label>
+
+                        <div className="rounded-lg border border-violet-500/25 bg-violet-500/10 px-3 py-3 text-xs text-violet-700">
+
+
+                          <p className="uppercase tracking-[0.12em] opacity-80">Access Approval</p>
+
+
+                          <p className="mt-2 text-sm font-semibold text-foreground">{(vaultGovernanceSnapshot?.effective.accessApprovalMode || 'Unavailable').replace(/_/g, ' ')}</p>
+
+
+                          <p className="mt-1 text-[11px] text-violet-700">Source: {resolveGovernanceFieldSource('accessApprovalMode')}</p>
+
+
                         </div>
 
-                        <label className="space-y-2 text-sm text-slate-200">
-                          <span className="block text-xs uppercase tracking-[0.12em] text-slate-400">Governance notes</span>
-                          <Textarea
-                            value={vaultGovernanceDraft.notes}
-                            onChange={(event) => setVaultGovernanceDraft((prev) => ({ ...prev, notes: event.target.value }))}
-                            placeholder="Optional justification or handling note for this vault."
-                            className="min-h-[84px] border-white/10 bg-slate-950/70 text-slate-100"
+
+                        <div className="rounded-lg border border-emerald-500/25 bg-emerald-500/10 px-3 py-3 text-xs text-emerald-700">
+
+
+                          <p className="uppercase tracking-[0.12em] opacity-80">Export Step-up</p>
+
+
+                          <p className="mt-2 text-sm font-semibold text-foreground">{vaultGovernanceSnapshot ? (vaultGovernanceSnapshot.effective.requireStepUpForExport ? 'Required' : 'Optional') : 'Unavailable'}</p>
+
+
+                          <p className="mt-1 text-[11px] text-emerald-700">Source: {resolveGovernanceFieldSource('exportStepUpMode')}</p>
+
+
+                        </div>
+
+
+                        <div className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-3 text-xs text-amber-700">
+
+
+                          <p className="uppercase tracking-[0.12em] opacity-80">Approval Risk Floor</p>
+
+
+                          <p className="mt-2 text-sm font-semibold text-foreground">{(vaultGovernanceSnapshot?.effective.effectiveApprovalRisk || 'Unavailable').replace(/_/g, ' ')}</p>
+
+
+                          <p className="mt-1 text-[11px] text-amber-700">Source: {resolveGovernanceFieldSource('effectiveApprovalRisk')}</p>
+
+
+                        </div>
+
+
+                      </div>
+
+                      <div className="zk-vault-fields">
+
+
+                        <label className="space-y-2 text-sm text-foreground">
+
+
+                          <span className="block text-xs uppercase tracking-[0.12em] text-muted-foreground">Sensitivity tier</span>
+
+
+                          <select
+
+                            value={vaultGovernanceDraft.sensitivity}
+
+                            onChange={(event) => setVaultGovernanceDraft((prev) => ({ ...prev, sensitivity: event.target.value as OrganizationVaultGovernanceSensitivity }))}
+
+                            className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+
                             disabled={!canManageSelectedVaultGovernance}
-                          />
+
+                          >
+                            {vaultGovernanceSensitivityOptions.map((option) => (
+                              <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
+                            ))}
+                          </select>
+
+
                         </label>
 
-                        <div className="flex flex-wrap items-center gap-3">
-                          <Button
-                            type="button"
-                            className="bg-cyan-500 text-black hover:bg-cyan-400"
-                            onClick={() => void handleSaveVaultGovernance()}
-                            disabled={isVaultGovernanceSaving || !selectedOrganizationId || !canManageSelectedVaultGovernance}
-                          >
-                            {isVaultGovernanceSaving ? <RefreshCw className="h-4 w-4 mr-2 animate-spin" /> : null}
-                            Save Governance
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            className="border-white/10 bg-slate-900/70 text-slate-200 hover:bg-slate-900"
-                            onClick={() => handleResetVaultGovernanceToInherit()}
+
+                        <label className="space-y-2 text-sm text-foreground">
+
+
+                          <span className="block text-xs uppercase tracking-[0.12em] text-muted-foreground">Access approval mode</span>
+
+
+                          <select
+
+                            value={vaultGovernanceDraft.accessApprovalMode}
+
+                            onChange={(event) => setVaultGovernanceDraft((prev) => ({ ...prev, accessApprovalMode: event.target.value as OrganizationVaultAccessApprovalMode }))}
+
+                            className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+
                             disabled={!canManageSelectedVaultGovernance}
+
                           >
-                            Reset Modes To Inherit
-                          </Button>
-                          {vaultGovernanceSnapshot?.updatedAt ? (
-                            <p className="text-xs text-slate-400">Updated: {formatDateTime(vaultGovernanceSnapshot.updatedAt || null)}</p>
-                          ) : null}
-                        </div>
-                        {!canManageSelectedVaultGovernance ? (
-                          <p className="text-xs text-amber-300">Current role can review this vault governance profile but cannot change it.</p>
-                        ) : null}
-                        {vaultGovernanceSnapshot ? (
-                          vaultGovernanceSnapshot.effective.inheritedFields.length ? (
-                            <p className="text-xs text-slate-400">
-                              Inherited fields: {vaultGovernanceSnapshot.effective.inheritedFields.join(', ')}
-                            </p>
-                          ) : (
-                            <p className="text-xs text-slate-400">This vault currently overrides all displayed governance controls.</p>
-                          )
-                        ) : null}
-                      </>
-                    )}
-                  </div>
-                ) : null}
+                            {vaultAccessApprovalModeOptions.map((option) => (
+                              <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
+                            ))}
+                          </select>
 
-                {vaultWorkspacePanel === 'permissions' ? (
-                  <div className="mx-4 mb-4 rounded-xl border border-white/10 bg-slate-900/55 p-4 space-y-3">
-                    <p className="text-sm font-semibold text-white">Vault Permission Mapping</p>
-                    <div className="grid gap-3 md:grid-cols-2">
-                      <select
-                        value={vaultPermissionSubjectType}
-                        onChange={(event) => {
-                          setVaultPermissionSubjectType(event.target.value as OrganizationVaultPermissionSubjectType);
-                          setVaultPermissionSubjectId('');
-                        }}
-                        className="h-10 rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
-                      >
-                        <option value="member">Member</option>
-                        <option value="group">Group</option>
-                      </select>
-                      <select
-                        value={vaultPermissionSubjectId}
-                        onChange={(event) => setVaultPermissionSubjectId(event.target.value)}
-                        className="h-10 rounded-md border border-white/10 bg-slate-950/70 px-3 text-sm text-slate-200"
-                      >
-                        <option value="">
-                          {vaultPermissionSubjectType === 'member' ? 'Select member' : 'Select group'}
-                        </option>
-                        {vaultPermissionSubjectType === 'member'
-                          ? members
-                            .filter((member) => member.status === 'active')
-                            .map((member) => (
-                              <option key={member.id} value={member.id}>
-                                {member.email || member.userId} ({member.role})
-                              </option>
-                            ))
-                          : groups.map((group) => (
-                            <option key={group.id} value={group.id}>
-                              {group.name}
-                            </option>
-                          ))}
-                      </select>
-                    </div>
 
-                    <div className="grid gap-2 md:grid-cols-2">
-                      <label className="inline-flex items-center justify-between rounded-lg border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-slate-200">Read<Switch checked={vaultPermissionDraft.canRead} onCheckedChange={(checked) => setVaultPermissionDraft((prev) => ({ ...prev, canRead: checked }))} /></label>
-                      <label className="inline-flex items-center justify-between rounded-lg border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-slate-200">Write<Switch checked={vaultPermissionDraft.canWrite} onCheckedChange={(checked) => setVaultPermissionDraft((prev) => ({ ...prev, canWrite: checked }))} /></label>
-                      <label className="inline-flex items-center justify-between rounded-lg border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-slate-200">Manage<Switch checked={vaultPermissionDraft.canManage} onCheckedChange={(checked) => setVaultPermissionDraft((prev) => ({ ...prev, canManage: checked }))} /></label>
-                      <label className="inline-flex items-center justify-between rounded-lg border border-white/10 bg-slate-900/70 px-3 py-2 text-sm text-slate-200">Export<Switch checked={vaultPermissionDraft.canExport} onCheckedChange={(checked) => setVaultPermissionDraft((prev) => ({ ...prev, canExport: checked }))} /></label>
-                    </div>
+                        </label>
 
-                    <Button type="button" className="bg-cyan-500 text-black hover:bg-cyan-400" onClick={() => void handleUpsertVaultPermission()} disabled={isVaultActionBusy || !vaultPermissionSubjectId}>
-                      Upsert Permission
-                    </Button>
 
-                    {vaultPermissionsAccessBlocked ? (
-                      <p className="text-sm text-amber-300">Vault permission visibility requires manage scope.</p>
-                    ) : vaultPermissions.length === 0 ? (
-                      <p className="text-sm text-slate-400">No explicit permission mappings on this vault.</p>
-                    ) : (
-                      <div className="space-y-2">
-                        {vaultPermissions.map((entry) => (
-                          <div key={entry.id} className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-slate-900/60 px-3 py-2">
-                            <div className="min-w-0">
-                              <p className="text-sm text-white truncate">{entry.subjectLabel}</p>
-                              <p className="text-xs text-slate-400">
-                                {entry.subjectType} | read:{String(entry.canRead)} write:{String(entry.canWrite)} manage:{String(entry.canManage)} export:{String(entry.canExport)}
-                              </p>
-                            </div>
-                            <Button type="button" variant="outline" className="border-rose-500/40 bg-rose-500/10 text-rose-200 hover:bg-rose-500/20" onClick={() => void handleRemoveVaultPermission(entry)} disabled={isVaultActionBusy}>
-                              Remove
-                            </Button>
-                          </div>
-                        ))}
+                        <label className="space-y-2 text-sm text-foreground">
+
+
+                          <span className="block text-xs uppercase tracking-[0.12em] text-muted-foreground">Export step-up mode</span>
+
+
+                          <select
+
+                            value={vaultGovernanceDraft.exportStepUpMode}
+
+                            onChange={(event) => setVaultGovernanceDraft((prev) => ({ ...prev, exportStepUpMode: event.target.value as OrganizationVaultGovernanceToggleMode }))}
+
+                            className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+
+                            disabled={!canManageSelectedVaultGovernance}
+
+                          >
+                            {vaultGovernanceToggleOptions.map((option) => (
+                              <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
+                            ))}
+                          </select>
+
+
+                        </label>
+
+
+                        <label className="space-y-2 text-sm text-foreground">
+
+
+                          <span className="block text-xs uppercase tracking-[0.12em] text-muted-foreground">Device approval mode</span>
+
+
+                          <select
+
+                            value={vaultGovernanceDraft.deviceApprovalMode}
+
+                            onChange={(event) => setVaultGovernanceDraft((prev) => ({ ...prev, deviceApprovalMode: event.target.value as OrganizationVaultGovernanceToggleMode }))}
+
+                            className="h-10 w-full rounded-md border border-border bg-card px-3 text-sm text-foreground"
+
+                            disabled={!canManageSelectedVaultGovernance}
+
+                          >
+                            {vaultGovernanceToggleOptions.map((option) => (
+                              <option key={option} value={option}>{option.replace(/_/g, ' ')}</option>
+                            ))}
+                          </select>
+
+
+                        </label>
+
+
                       </div>
-                    )}
-                  </div>
-                ) : null}
-                <div className="mx-4 mb-4 rounded-xl border border-white/10 bg-slate-900/45 p-4 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <p className="text-sm font-semibold text-white">Vault Activity Timeline</p>
-                      <p className="mt-1 text-xs text-slate-400">Real actions for selected vault: create/update/governance/permissions/items/key rotation.</p>
-                    </div>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      className="h-8 border-white/10 bg-slate-900/60 px-3 text-xs text-slate-200 hover:bg-slate-900"
-                      onClick={() => void refreshActivity(selectedOrganizationId)}
-                      disabled={isActivityLoading || !selectedOrganizationId}
-                    >
-                      {isActivityLoading ? <RefreshCw className="h-3.5 w-3.5 mr-1 animate-spin" /> : null}
-                      Refresh
-                    </Button>
-                  </div>
-                  {activityAccessBlocked ? (
-                    <p className="text-xs text-amber-300">Vault timeline requires audit visibility permission.</p>
-                  ) : selectedVaultActivityEvents.length === 0 ? (
-                    <p className="text-xs text-slate-400">No vault-scoped events in recent activity window yet.</p>
-                  ) : (
-                    <div className="space-y-2">
-                      {selectedVaultActivityEvents.map((event) => (
-                        <div key={event.id} className="rounded-lg border border-white/10 bg-black/20 px-3 py-2">
-                          <p className="text-sm font-semibold text-white">{event.actionType.replace(/_/g, ' ')}</p>
-                          <p className="mt-1 text-xs text-slate-400">
-                            {formatDateTime(event.createdAt || null)} | actor:{event.actor?.email || event.actor?.role || 'system'} | target:{event.targetType || 'n/a'}
+
+                      <label className="space-y-2 text-sm text-foreground">
+
+
+                        <span className="block text-xs uppercase tracking-[0.12em] text-muted-foreground">Governance notes</span>
+
+
+                        <Textarea
+
+                          value={vaultGovernanceDraft.notes}
+
+                          onChange={(event) => setVaultGovernanceDraft((prev) => ({ ...prev, notes: event.target.value }))}
+
+                          placeholder="Optional justification or handling note for this vault."
+
+                          className="min-h-[84px] border-border bg-card text-foreground"
+
+                          disabled={!canManageSelectedVaultGovernance}
+
+                        />
+
+
+                      </label>
+
+                      <div className="flex flex-wrap items-center gap-3">
+
+
+                        <Button
+
+                          type="button"
+
+                          className="zk-vault-primary"
+
+                          onClick={() => void handleSaveVaultGovernance()}
+
+                          disabled={isVaultGovernanceSaving || !selectedOrganizationId || !canManageSelectedVaultGovernance}
+
+                        >
+                          {isVaultGovernanceSaving ? <ZeroKeyMark className="h-4 w-4 mr-2" /> : null}
+                          Save vault policy
+                        </Button>
+
+
+                        <Button
+
+                          type="button"
+
+                          variant="outline"
+
+                          className="border-border bg-card text-foreground hover:bg-card"
+
+                          onClick={() => handleResetVaultGovernanceToInherit()}
+
+                          disabled={!canManageSelectedVaultGovernance}
+
+                        >
+                          Use inherited modes
+                        </Button>
+
+
+                        {vaultGovernanceSnapshot?.updatedAt ? (
+                          <p className="text-xs text-muted-foreground">Updated: {formatDateTime(vaultGovernanceSnapshot.updatedAt || null)}</p>
+                        ) : null}
+
+
+                      </div>
+                      {!canManageSelectedVaultGovernance ? (
+                        <p className="text-xs text-amber-700">Current role can review this vault governance profile but cannot change it.</p>
+                      ) : null}
+                      {vaultGovernanceSnapshot ? (
+                        vaultGovernanceSnapshot.effective.inheritedFields.length ? (
+                          <p className="text-xs text-muted-foreground">
+                            Inherited fields: {vaultGovernanceSnapshot.effective.inheritedFields.join(', ')}
                           </p>
-                        </div>
-                      ))}
-                    </div>
+                        ) : (
+                          <p className="text-xs text-muted-foreground">This vault currently overrides all displayed governance controls.</p>
+                        )
+                      ) : null}
+                    </>
                   )}
+
+
                 </div>
-              </>
-            )}
-          </div>
-        </div>
+              ) : null}
+
+
+              {vaultWorkspacePanel === 'permissions' && <section className="zk-vault-permissions">
+
+
+                <div className="zk-vault-section-title">
+                  <OrganizationVaultArtwork kind="permissions" />
+                  <div>
+                    <p className="zk-vault-eyebrow">ACCESS MAPPING</p>
+                    <h3>The right access for each person.</h3>
+                    <p>Assign an explicit rule to a member or a group.</p>
+                  </div>
+                  <Button
+                    variant="outline"
+                    disabled={isVaultPermissionsLoading}
+                    onClick={() => void refreshVaultPermissions(selectedOrganizationId, selectedVaultId)}
+                  >
+                    <RefreshCw size={15} />
+                    Refresh rules
+                  </Button>
+                </div>
+
+
+                {vaultPermissionsAccessBlocked ? <div className="zk-vault-notice">
+                  <CircleAlert size={20} />
+                  <p>Manage access is required to view this vault’s permission rules.</p>
+                </div> : <>
+                  <form
+                    className="zk-vault-form"
+                    onSubmit={event => { event.preventDefault(); void handleUpsertVaultPermission(); }}
+                  >
+                    <fieldset disabled={!canManageVault || isVaultActionBusy}>
+
+
+                      <div className="zk-vault-fields">
+                        <label>
+                          Assign to
+                          <select
+                            value={vaultPermissionSubjectType}
+                            onChange={event => { setVaultPermissionSubjectType(event.target.value as OrganizationVaultPermissionSubjectType); setVaultPermissionSubjectId(''); }}
+                          >
+                            <option value="member">Member</option>
+                            <option value="group">Group</option>
+                          </select>
+                        </label>
+                        <label>
+                          {vaultPermissionSubjectType === 'member' ? 'Member' : 'Group'}
+                          <select
+                            value={vaultPermissionSubjectId}
+                            onChange={event => setVaultPermissionSubjectId(event.target.value)}
+                            required
+                          >
+                            <option value="">Choose {vaultPermissionSubjectType}</option>
+                            {vaultPermissionSubjectType === 'member' ? members.filter(member => member.status === 'active').map(member => <option key={member.id} value={member.id}>{member.email || member.userId} ({member.role})</option>) : groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}
+                          </select>
+                        </label>
+                      </div>
+
+
+                      <div className="zk-vault-capabilities">{([['canRead', 'Read', 'View shared items'], ['canWrite', 'Write', 'Create and edit items'], ['canManage', 'Manage', 'Maintain this vault'], ['canExport', 'Export', 'Export vault items']] as const).map(([key, title, description]) => <label key={key}>
+                        <span>
+                          <strong>{title}</strong>
+                          <small>{description}</small>
+                        </span>
+                        <Switch
+                          aria-label={title + ' permission'}
+                          checked={vaultPermissionDraft[key]}
+                          onCheckedChange={checked => setVaultPermissionDraft(prev => ({ ...prev, [key]: checked }))}
+                        />
+                      </label>)}</div>
+
+
+                      <div className="zk-vault-actions">
+                        <Button type="submit" className="zk-vault-primary" disabled={isVaultActionBusy || !vaultPermissionSubjectId}>Save permission rule</Button>
+                      </div>
+
+
+                    </fieldset>
+                  </form>
+                  <div className="zk-vault-rule-list">
+                    <h3>
+                      Assigned rules
+                      <span>{vaultPermissions.length}</span>
+                    </h3>
+                    {isVaultPermissionsLoading && !vaultPermissions.length ? <p role="status">Loading permission rules…</p> : !vaultPermissions.length ? <p className="zk-vault-hint">No explicit rules recorded. Access may also come from organization roles and policies.</p> : vaultPermissions.map(entry => <article key={entry.id}>
+                      <div>
+                        <strong>{entry.subjectLabel}</strong>
+                        <small>{entry.subjectType}</small>
+                        <div className="zk-vault-rule-tags">{([['canRead', 'Read'], ['canWrite', 'Write'], ['canManage', 'Manage'], ['canExport', 'Export']] as const).map(([key, title]) => <span key={key} data-granted={entry[key]}>{entry[key] ? <Check size={12} /> : '−'} {title}</span>)}</div>
+                      </div>
+                      <Button
+                        variant="outline"
+                        disabled={!canManageVault || isVaultActionBusy}
+                        onClick={() => void handleRemoveVaultPermission(entry)}
+                        aria-label={'Remove rule for ' + entry.subjectLabel}
+                      >Remove</Button>
+                    </article>)}
+                  </div>
+                </>}
+
+
+              </section>}
+            </div>
+            <details className="zk-vault-history">
+              <summary>
+                <OrganizationVaultArtwork kind="history" />
+                <span>
+                  <strong>Vault activity</strong>
+                  <small>{activityAccessBlocked ? 'Requires audit access' : `${selectedVaultActivityEvents.length} events in the loaded activity window`}</small>
+                </span>
+                <ChevronDown size={17} />
+              </summary>
+              <div className="zk-vault-history-body">
+                <Button
+                  variant="outline"
+                  disabled={isActivityLoading}
+                  onClick={() => void refreshActivity(selectedOrganizationId)}
+                >Refresh activity</Button>
+                {activityAccessBlocked ? <p>Audit visibility is required to view these events.</p> : !selectedVaultActivityEvents.length ? <p>{isActivityLoading ? 'Loading activity…' : 'No events for this vault in the loaded activity window.'}</p> : <ol>{selectedVaultActivityEvents.map(event => <li key={event.id}>
+                  <strong>{event.actionType.replace(/[_.]/g, ' ')}</strong>
+                  <span>{event.actor?.email || event.actor?.role || 'System'}</span>
+                  <time dateTime={event.createdAt}>{formatDateTime(event.createdAt || null)}</time>
+                </li>)}</ol>}
+              </div>
+            </details>
+          </>}
+        </section>
+
+
       </div>
+
+
+      <details className="zk-vault-checks">
+        <summary>
+          <span className="zk-vault-check-symbol">
+            <Check size={18} />
+          </span>
+          <span>
+            <strong>Operational checks</strong>
+            <small>{vaultSystemPassCount} of {vaultSystemChecks.length} checks passed · Counts reflect the loaded records</small>
+          </span>
+          <ChevronDown size={18} />
+        </summary>
+        <div className="zk-vault-checks-body">
+          <div className="zk-vault-section-title">
+            <p>{vaultSystemPrimaryAction ? `${vaultSystemPrimaryAction.label} — ${vaultSystemPrimaryAction.detail}` : 'No action flagged by the loaded checks.'}</p>
+            <Button
+              variant="outline"
+              onClick={() => void handleRefreshVaultControlPlane()}
+              disabled={isVaultControlPlaneRefreshing}
+            >{isVaultControlPlaneRefreshing ? <ZeroKeyMark className="h-4 w-4" /> : <RefreshCw size={15} />} Refresh checks</Button>
+          </div>
+          <div className="zk-vault-check-list">{vaultSystemChecks.map(check => <div key={check.id} data-status={check.status}>
+            <span>{check.status === 'pass' ? <Check size={16} /> : <CircleAlert size={16} />}</span>
+            <div>
+              <strong>{check.label}</strong>
+              <p>{check.detail}</p>
+            </div>
+            <small>{check.status === 'pass' ? 'Passed' : check.status === 'blocked' ? 'Restricted' : 'Review'}</small>
+          </div>)}</div>
+        </div>
+      </details>
+
+
     </div>
   );
 }

@@ -1,4 +1,4 @@
-﻿# ZeroKey Root .gitignore
+ï»¿# ZeroKey Root .gitignore
 
 # Dependencies
 node_modules/
@@ -7,11 +7,11 @@ backend/node_modules/
 
 # Environment files (contains secrets!)
 .env
-.env.local
-.env.production
-.env.*.local
-backend/.env
-frontend/.env
+.env.*
+!.env.example
+!.env.*.example
+!.env.sample
+!.env.template
 
 # Database files (NEVER commit database!)
 database/*.db
@@ -48,8 +48,38 @@ frontend/build/
 
 # Logs
 *.log
+*.auth-attempts
+*.auth-attempts-*
 logs/
 backend/logs/
 
 # npm cache
 .npm-cache/
+
+# Derived PostgreSQL Prisma schema and generated client
+/backend/prisma/postgresql/
+/backend/prisma/generated-postgresql-client/
+
+# Private backup and certificate artifacts
+*.sqlite
+*.sqlite3
+*.dump
+*.backup
+*.pfx
+*.p12
+*.key
+*.pem
+*.zkr
+*.pgdump
+*.mdb
+*.rdb
+*.aof
+*.sqlite-wal
+*.sqlite-shm
+
+# Local toolchains, browser installations and root desktop captures
+target/
+.cargo-cache/
+.playwright/
+.devcontainer/.local/
+/Screenshot*.png

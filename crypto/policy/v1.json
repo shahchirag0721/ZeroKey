@@ -1,0 +1,69 @@
+{
+  "version": 1,
+  "u32": {
+    "ARGON2ID_VERSION": 19,
+    "MAX_BROWSER_MEMORY_KIB": 262144,
+    "MIN_ARGON_ITERATIONS": 1,
+    "MAX_ARGON_ITERATIONS": 6,
+    "MIN_ARGON_LANES": 1,
+    "MAX_ARGON_LANES": 4,
+    "MIN_ARGON_KIB_PER_LANE": 8,
+    "ROOT_WRAP_LEGACY": 0,
+    "ROOT_WRAP_CURRENT": 1,
+    "ITEM_ENVELOPE_LEGACY": 1,
+    "ITEM_ENVELOPE_CURRENT": 2,
+    "BACKUP_V1_VERSION": 1,
+    "ORG_ENVELOPE_VERSION": 3,
+    "ORG_MAX_HIERARCHY_VERSION": 1000,
+    "ORG_MAX_ROOT_GENERATION": 1000000
+  },
+  "u64": {
+    "JS_SAFE_INTEGER": 9007199254740991
+  },
+  "u8": {
+    "KIT_VERSION": 1,
+    "KIT_SUITE": 1
+  },
+  "usize": {
+    "WRAP_SALT_BYTES": 16,
+    "WRAP_NONCE_BYTES": 12,
+    "WRAPPED_KEY_BYTES": 48,
+    "LEGACY_SALT_MIN_BYTES": 8,
+    "LEGACY_SALT_MAX_BYTES": 64,
+    "LEGACY_NONCE_MAX_BYTES": 32,
+    "ACCOUNT_CANONICAL_LEN": 32,
+    "ACCOUNT_DISPLAY_LEN": 38,
+    "RECOVERY_DISPLAY_LEN": 27,
+    "GCM_TAG_BYTES": 16,
+    "BROWSER_QUEUE_LIMIT": 8
+  },
+  "strings": {
+    "LEGACY_KDF_ALGORITHM": "argon2id",
+    "DUAL_SECRET_KDF_ALGORITHM": "argon2id+account-key",
+    "MASTER_WRAP_CONTEXT": "zerokey:root-key-wrap:v1:master",
+    "RECOVERY_WRAP_CONTEXT": "zerokey:root-key-wrap:v1:recovery",
+    "KIT_CONTEXT": "zerokey:recovery-kit:v1",
+    "BACKUP_V1_FORMAT": "zerokey-encrypted-export",
+    "BACKUP_V1_ALGORITHM": "aes-256-gcm",
+    "ORG_GRANT_KIND": "zerokey-org-vault-grant-v3",
+    "ORG_GRANT_SCOPE": "organization-vault-grant",
+    "ORG_ENVELOPE_ALGORITHM": "AES-256-GCM",
+    "ORG_GRANT_WRAP_FORMAT": "x25519-hkdf-sha256-aesgcm-v1",
+    "ORG_RUNTIME_KIND": "zerokey-org-runtime-v3",
+    "ORG_EXECUTION_MODE": "organization_ork_svk_itemkey",
+    "ORG_ITEM_SIGNING_DOMAIN": "zerokey-org-item-envelope-v3-signature",
+    "ORG_GRANT_SIGNING_DOMAIN": "zerokey-org-vault-grant-v3-signature",
+    "ORG_MEMBER_SIGNING_DOMAIN": "zerokey-org-member-key-registration-v1"
+  },
+  "asciiBytes": {
+    "ACCOUNT_PREFIX": "AK",
+    "GENERATED_KEY_ALPHABET": "ABCDEFGHJKLMNPQRSTUVWXYZ23456789",
+    "KIT_MAGIC": "ZKRECKIT"
+  },
+  "profiles": {
+    "VAULT_WRAP": { "memoryKib": 65536, "iterations": 3, "parallelism": 1 },
+    "IDENTITY_PROOF": { "memoryKib": 32768, "iterations": 2, "parallelism": 1 },
+    "BACKUP_V1": { "memoryKib": 32768, "iterations": 2, "parallelism": 1 },
+    "MASTER_UPGRADE": { "memoryKib": 66560, "iterations": 4, "parallelism": 2 }
+  }
+}

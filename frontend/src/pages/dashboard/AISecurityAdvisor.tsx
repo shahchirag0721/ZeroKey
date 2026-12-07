@@ -1,24 +1,9 @@
+import AdvisorWorkspace, { type AdvisorAction, type AdvisorInsight, type AdvisorRecommendation } from '@/components/workspace/AdvisorWorkspace';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import {
-  Activity,
-  AlertTriangle,
-  ChevronRight,
-  Clock3,
-  Fingerprint,
-  Globe,
-  Lightbulb,
-  Lock,
-  RefreshCw,
-  Shield,
-  Sparkles,
-  Target,
-} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { toast } from 'sonner';
 
-import AboutSection from '@/components/AboutSection';
-import { Button } from '@/components/ui/button';
 import { useVaultKey } from '@/contexts/VaultKeyContext';
 import { apiUrl } from '@/lib/apiBase';
 import { getAuthToken } from '@/lib/authToken';
@@ -58,52 +43,6 @@ const EMPTY_BREACH_STATS: BreachStats = {
   activeLeaks: 0,
   atRisk: 0,
 };
-
-type AdvisorAction = 'weak' | 'reused' | 'pwned' | '2fa' | 'breach' | 'scan' | 'none';
-
-type AdvisorInsight = {
-  id: string;
-  severity: 'critical' | 'warning' | 'info' | 'success';
-  title: string;
-  description: string;
-  affected: string[];
-  action: AdvisorAction;
-  actionLabel: string;
-};
-
-type AdvisorRecommendation = {
-  id: string;
-  title: string;
-  description: string;
-  difficulty: 'Easy' | 'Medium' | 'High';
-  time: string;
-  icon: typeof Shield;
-  action: AdvisorAction;
-};
-
-type AdvisorSecurityCard = {
-  id: string;
-  label: string;
-  value: string | number;
-  tone: 'neutral' | 'good' | 'warn' | 'danger' | 'info';
-};
-
-const toneClass: Record<AdvisorSecurityCard['tone'], string> = {
-  neutral: 'border-white/10 bg-slate-950/45 text-white',
-  good: 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200',
-  warn: 'border-amber-400/25 bg-amber-500/10 text-amber-200',
-  danger: 'border-rose-400/25 bg-rose-500/10 text-rose-200',
-  info: 'border-cyan-400/25 bg-cyan-500/10 text-cyan-200',
-};
-
-const severityClass: Record<AdvisorInsight['severity'], string> = {
-  critical: 'border-rose-400/25 bg-rose-500/10 text-rose-200',
-  warning: 'border-amber-400/25 bg-amber-500/10 text-amber-200',
-  info: 'border-cyan-400/25 bg-cyan-500/10 text-cyan-200',
-  success: 'border-emerald-400/25 bg-emerald-500/10 text-emerald-200',
-};
-
-const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(max, value));
 
 const inferVaultItemType = (fallbackType = 'login', url = '') => {
   const raw = String(url || '');
@@ -151,7 +90,10 @@ export default function AISecurityAdvisor() {
 
   const [isLoading, setIsLoading] = useState(true);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
-  const [analysisProgress, setAnalysisProgress] = useState(0);
+  const [hasData, setHasData] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [breachAvailable, setBreachAvailable] = useState(false);
+  const loadVersion = useRef(0);
   const [lastAnalyzedAt, setLastAnalyzedAt] = useState<string | null>(null);
 
   const [passwordStats, setPasswordStats] = useState<VaultSecurityStats>(EMPTY_STATS);
@@ -162,7 +104,7 @@ export default function AISecurityAdvisor() {
 
   const [pwnedUnavailable, setPwnedUnavailable] = useState(false);
   const [pwnedUnavailableReason, setPwnedUnavailableReason] = useState<PwnedUnavailableReason>('none');
-  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+  const [twoFactorEnabled, setTwoFactorEnabled] = useState<boolean | null>(null);
   const [breachStats, setBreachStats] = useState<BreachStats>(EMPTY_BREACH_STATS);
 
   const getAuthConfig = useCallback(() => {
@@ -202,6 +144,7 @@ export default function AISecurityAdvisor() {
 
   const loadAdvisorData = useCallback(
     async (silent = false, reportActivity = false): Promise<boolean> => {
+      const requestVersion = ++loadVersion.current;
       if (!isUnlocked) {
         setPasswordStats(EMPTY_STATS);
         setCompromisedCount(0);
@@ -210,15 +153,21 @@ export default function AISecurityAdvisor() {
         setCompromisedExamples([]);
         setPwnedUnavailable(false);
         setPwnedUnavailableReason('none');
-        setTwoFactorEnabled(false);
+        setTwoFactorEnabled(null);
         setBreachStats(EMPTY_BREACH_STATS);
-        setLastAnalyzedAt(new Date().toISOString());
+        setHasData(false);
+        setLoadError(null);
+        setBreachAvailable(false);
+        setLastAnalyzedAt(null);
         setIsLoading(false);
         return false;
       }
 
       const authConfig = getAuthConfig();
       if (!authConfig) {
+        setHasData(false);
+        setBreachAvailable(false);
+        setLoadError('Your session is unavailable. Sign in again before refreshing the analysis.');
         setPasswordStats(EMPTY_STATS);
         setCompromisedCount(0);
         setWeakExamples([]);
@@ -226,7 +175,7 @@ export default function AISecurityAdvisor() {
         setCompromisedExamples([]);
         setPwnedUnavailable(true);
         setPwnedUnavailableReason('auth_missing');
-        setTwoFactorEnabled(false);
+        setTwoFactorEnabled(null);
         setBreachStats(EMPTY_BREACH_STATS);
         setIsLoading(false);
         return false;
@@ -239,7 +188,7 @@ export default function AISecurityAdvisor() {
       try {
         const [vaultRes, twoFactorStatus, breachRes] = await Promise.all([
           axios.get(apiUrl('/api/vault'), authConfig),
-          fetchTwoFactorStatus().catch(() => ({ enabled: false })),
+          fetchTwoFactorStatus().catch(() => null),
           axios.get(apiUrl('/api/breach/summary'), authConfig).catch(() => null),
         ]);
 
@@ -279,7 +228,7 @@ export default function AISecurityAdvisor() {
           })
         );
 
-        const loginItems = decryptedItems.filter((item) => (item.itemType || 'login') === 'login');
+        const loginItems = decryptedItems.filter((item) => !item.decryptError && (item.itemType || 'login') === 'login');
         const statusMap = buildSecurityStatusMap(loginItems);
         const stats = summarizeSecurityStats(loginItems, statusMap);
 
@@ -297,6 +246,10 @@ export default function AISecurityAdvisor() {
           return (Number(countsByPassword[password]) || 0) > 0;
         });
 
+        if (requestVersion !== loadVersion.current) return false;
+        setHasData(true);
+        setLoadError(null);
+        setBreachAvailable(Boolean(breachRes?.data?.stats));
         setPasswordStats(stats);
         setWeakExamples(weakItems.slice(0, 4));
         setReusedExamples(reusedItems.slice(0, 4));
@@ -305,7 +258,7 @@ export default function AISecurityAdvisor() {
 
         setPwnedUnavailable(unavailable);
         setPwnedUnavailableReason(reason);
-        setTwoFactorEnabled(Boolean(twoFactorStatus.enabled));
+        setTwoFactorEnabled(typeof twoFactorStatus?.enabled === 'boolean' ? twoFactorStatus.enabled : null);
         setBreachStats({
           monitoredIds: Number(breachRes?.data?.stats?.monitoredIds) || 0,
           activeLeaks: Number(breachRes?.data?.stats?.activeLeaks) || 0,
@@ -323,13 +276,17 @@ export default function AISecurityAdvisor() {
               reused: stats.reused,
               compromised: compromisedItems.length,
               breachAtRisk: atRisk,
-              twoFactorEnabled: Boolean(twoFactorStatus.enabled),
+              twoFactorEnabled: twoFactorStatus?.enabled ?? null,
             },
           });
         }
         setLastAnalyzedAt(new Date().toISOString());
         return true;
       } catch {
+        if (requestVersion !== loadVersion.current) return false;
+        setHasData(false);
+        setBreachAvailable(false);
+        setLoadError('Analysis could not finish. Refresh to try loading your available security signals again.');
         setPasswordStats(EMPTY_STATS);
         setCompromisedCount(0);
         setWeakExamples([]);
@@ -337,7 +294,7 @@ export default function AISecurityAdvisor() {
         setCompromisedExamples([]);
         setPwnedUnavailable(true);
         setPwnedUnavailableReason('backend_unreachable');
-        setTwoFactorEnabled(false);
+        setTwoFactorEnabled(null);
         setBreachStats(EMPTY_BREACH_STATS);
         if (!silent) {
           appendAdvisorActivity(reportActivity ? 'ai_advisor_scan_failed' : 'ai_advisor_data_load_failed', {
@@ -349,17 +306,18 @@ export default function AISecurityAdvisor() {
         }
         return false;
       } finally {
-        if (!silent) {
-          setIsLoading(false);
-        }
+        if (requestVersion === loadVersion.current) setIsLoading(false);
       }
     },
     [appendAdvisorActivity, decryptItemSecret, getAuthConfig, isUnlocked]
   );
 
+  const invalidatePendingLoads = useCallback(() => { loadVersion.current++; }, []);
+
   useEffect(() => {
     void loadAdvisorData(false);
-  }, [loadAdvisorData]);
+    return invalidatePendingLoads;
+  }, [loadAdvisorData, invalidatePendingLoads]);
 
   useEffect(() => {
     if (hasLoggedAdvisorView.current) return;
@@ -395,33 +353,17 @@ export default function AISecurityAdvisor() {
   }, [isUnlocked, loadAdvisorData]);
 
   const runAnalysis = async () => {
-    if (isAnalyzing) return;
-
+    if (isAnalyzing || isLoading || !isUnlocked) return;
     appendAdvisorActivity('ai_advisor_scan_started', {
-      status: 'info',
-      targetType: 'advisor',
-      targetLabel: 'AI live analysis',
+      status: 'info', targetType: 'advisor', targetLabel: 'Security analysis',
     });
     setIsAnalyzing(true);
-    setAnalysisProgress(0);
-    const timer = window.setInterval(() => {
-      setAnalysisProgress((previous) => (previous < 92 ? previous + 3 : previous));
-    }, 110);
-
     try {
       const ok = await loadAdvisorData(false, true);
-      setAnalysisProgress(100);
-      if (ok) {
-        toast.success('AI advisor updated with latest vault intelligence.');
-      } else {
-        toast.error('AI advisor scan could not complete right now.');
-      }
+      if (ok) toast.success('Advisor updated with the latest available signals.');
+      else toast.error('Advisor analysis could not complete right now.');
     } finally {
-      window.clearInterval(timer);
-      window.setTimeout(() => {
-        setIsAnalyzing(false);
-        setAnalysisProgress(0);
-      }, 350);
+      setIsAnalyzing(false);
     }
   };
 
@@ -476,30 +418,9 @@ export default function AISecurityAdvisor() {
     toast.info(`${label} view opened.`);
   };
 
-  const evaluatedTotal = passwordStats.strong + passwordStats.medium + passwordStats.weak + passwordStats.reused;
-  const baseScore = evaluatedTotal > 0
-    ? ((passwordStats.strong + passwordStats.medium * 0.55) / evaluatedTotal) * 100
-    : 92;
-  const penalty = Math.min(25, compromisedCount * 8)
-    + Math.min(16, passwordStats.reused * 2)
-    + Math.min(12, passwordStats.weak * 2)
-    + (twoFactorEnabled ? 0 : 10)
-    + Math.min(12, breachStats.atRisk * 4);
-  const securityScore = clamp(Math.round(baseScore - penalty + (twoFactorEnabled ? 3 : 0)), 0, 100);
-
-  const securityCards = useMemo<AdvisorSecurityCard[]>(() => {
-    return [
-      { id: 'score', label: 'Score', value: securityScore, tone: 'neutral' },
-      { id: 'logins', label: 'Logins', value: passwordStats.total, tone: 'neutral' },
-      { id: 'strong', label: 'Strong', value: passwordStats.strong, tone: 'good' },
-      { id: 'risk', label: 'Weak + Reused', value: passwordStats.weak + passwordStats.reused, tone: 'warn' },
-      { id: 'pwned', label: 'Compromised', value: compromisedCount, tone: 'danger' },
-      { id: '2fa', label: '2FA', value: twoFactorEnabled ? 'On' : 'Off', tone: 'info' },
-    ];
-  }, [compromisedCount, passwordStats.reused, passwordStats.strong, passwordStats.total, passwordStats.weak, securityScore, twoFactorEnabled]);
-
   const insights = useMemo<AdvisorInsight[]>(() => {
     const output: AdvisorInsight[] = [];
+    if (!hasData) return output;
 
     if (compromisedCount > 0) {
       output.push({
@@ -547,7 +468,7 @@ export default function AISecurityAdvisor() {
       });
     }
 
-    if (!twoFactorEnabled) {
+    if (twoFactorEnabled === false) {
       output.push({
         id: '2fa',
         severity: 'info',
@@ -559,7 +480,7 @@ export default function AISecurityAdvisor() {
       });
     }
 
-    if (breachStats.atRisk > 0) {
+    if (breachAvailable && breachStats.atRisk > 0) {
       output.push({
         id: 'breach-risk',
         severity: 'critical',
@@ -569,7 +490,7 @@ export default function AISecurityAdvisor() {
         action: 'breach',
         actionLabel: 'Open Breach Monitor',
       });
-    } else if (breachStats.monitoredIds === 0) {
+    } else if (breachAvailable && breachStats.monitoredIds === 0) {
       output.push({
         id: 'breach-setup',
         severity: 'info',
@@ -581,12 +502,26 @@ export default function AISecurityAdvisor() {
       });
     }
 
+    if (twoFactorEnabled === null || !breachAvailable) {
+      output.push({
+        id: 'incomplete-sources', severity: 'info', title: 'Some account signals are unavailable',
+        description: 'Two-factor or breach-monitor status could not be confirmed. Refresh before drawing a conclusion.',
+        affected: [], action: 'scan', actionLabel: 'Retry missing checks',
+      });
+    }
+    if (passwordStats.total === 0) {
+      output.push({
+        id: 'no-logins', severity: 'info', title: 'No login passwords to evaluate yet',
+        description: 'Save login items in your vault to get password-specific recommendations.',
+        affected: [], action: 'none', actionLabel: 'No logins',
+      });
+    }
     if (output.length === 0) {
       output.push({
         id: 'healthy',
         severity: 'success',
-        title: 'Security Baseline Looks Healthy',
-        description: 'No urgent findings right now. Keep a weekly scan cadence.',
+        title: 'No urgent findings in this review',
+        description: 'The available checks reported no urgent finding. This does not rule out every security risk.',
         affected: ['Vault health'],
         action: 'none',
         actionLabel: 'Healthy',
@@ -595,6 +530,9 @@ export default function AISecurityAdvisor() {
 
     return output;
   }, [
+    hasData,
+    breachAvailable,
+    passwordStats.total,
     breachStats.atRisk,
     breachStats.monitoredIds,
     compromisedCount,
@@ -610,6 +548,7 @@ export default function AISecurityAdvisor() {
 
   const recommendations = useMemo<AdvisorRecommendation[]>(() => {
     const list: AdvisorRecommendation[] = [];
+    if (!hasData) return list;
 
     if (compromisedCount > 0) {
       list.push({
@@ -618,7 +557,6 @@ export default function AISecurityAdvisor() {
         description: 'Rotate exposed credentials with unique strong passwords immediately.',
         difficulty: 'High',
         time: '15 min',
-        icon: AlertTriangle,
         action: 'pwned',
       });
     }
@@ -630,7 +568,6 @@ export default function AISecurityAdvisor() {
         description: 'Every login should have a different password.',
         difficulty: 'Medium',
         time: '10 min',
-        icon: Lock,
         action: 'reused',
       });
     }
@@ -642,24 +579,22 @@ export default function AISecurityAdvisor() {
         description: 'Move weak entries to 16+ character credentials.',
         difficulty: 'Medium',
         time: '8 min',
-        icon: Shield,
         action: 'weak',
       });
     }
 
-    if (!twoFactorEnabled) {
+    if (twoFactorEnabled === false) {
       list.push({
         id: 'rec-2fa',
         title: 'Enable Account 2FA',
         description: 'Activate authenticator-based second factor for account sign in.',
         difficulty: 'Easy',
         time: '3 min',
-        icon: Fingerprint,
         action: '2fa',
       });
     }
 
-    if (breachStats.monitoredIds === 0 || breachStats.atRisk > 0) {
+    if (breachAvailable && (breachStats.monitoredIds === 0 || breachStats.atRisk > 0)) {
       list.push({
         id: 'rec-breach',
         title: breachStats.monitoredIds === 0 ? 'Activate Breach Monitoring' : 'Resolve Breach Incidents',
@@ -668,7 +603,6 @@ export default function AISecurityAdvisor() {
           : 'Resolve active incidents and rotate impacted credentials.',
         difficulty: 'Easy',
         time: breachStats.monitoredIds === 0 ? '4 min' : '12 min',
-        icon: Globe,
         action: 'breach',
       });
     }
@@ -680,178 +614,22 @@ export default function AISecurityAdvisor() {
         description: 'Run live analysis every week to keep your posture stable.',
         difficulty: 'Easy',
         time: '2 min',
-        icon: RefreshCw,
         action: 'scan',
       });
     }
 
     return list.slice(0, 5);
-  }, [breachStats.atRisk, breachStats.monitoredIds, compromisedCount, passwordStats.reused, passwordStats.weak, twoFactorEnabled]);
+  }, [hasData, breachAvailable, breachStats.atRisk, breachStats.monitoredIds, compromisedCount, passwordStats.reused, passwordStats.weak, twoFactorEnabled]);
 
-  return (
-    <div className="mx-auto max-w-6xl space-y-8 pb-10">
-      <div className="flex flex-col justify-between gap-5 xl:flex-row xl:items-center">
-        <div>
-          <h1 className="text-[30px] font-semibold tracking-tight text-white md:text-[34px]">
-            AI Security Advisor
-          </h1>
-          <p className="mt-2 flex items-center gap-2 text-[13px] tracking-wide text-slate-400">
-            <Sparkles className="h-3.5 w-3.5 text-cyan-300" />
-            Live, action-first security intelligence from your vault
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            Last analyzed: {lastAnalyzedAt ? new Date(lastAnalyzedAt).toLocaleString() : 'Never'}
-          </p>
-        </div>
-
-        <Button
-          onClick={() => {
-            void runAnalysis();
-          }}
-          disabled={isAnalyzing}
-          className="h-11 rounded-xl bg-gradient-to-r from-emerald-500 to-cyan-500 px-6 font-semibold text-slate-950 hover:from-emerald-400 hover:to-cyan-400"
-        >
-          {isAnalyzing ? <RefreshCw className="mr-2 h-4 w-4 animate-spin" /> : <Activity className="mr-2 h-4 w-4" />}
-          {isAnalyzing ? 'Running Live Scan...' : 'Run Live Analysis'}
-        </Button>
-      </div>
-
-      {isAnalyzing && (
-        <div className="rounded-2xl border border-cyan-400/20 bg-[#0a1622]/80 p-5">
-          <div className="mb-3 flex items-center justify-between text-sm">
-            <span className="font-medium text-cyan-200">Collecting live vault risk signals...</span>
-            <span className="tabular-nums font-semibold text-cyan-300">{analysisProgress}%</span>
-          </div>
-          <div className="h-2 overflow-hidden rounded-full border border-white/5 bg-slate-800">
-            <div
-              className="h-full bg-gradient-to-r from-emerald-400 via-cyan-400 to-sky-400 transition-all duration-200"
-              style={{ width: `${analysisProgress}%` }}
-            />
-          </div>
-        </div>
-      )}
-
-      {pwnedUnavailable && (
-        <div className="rounded-xl border border-amber-400/25 bg-amber-500/10 px-4 py-3 text-sm text-amber-100">
-          {pwnedUnavailableMessage(pwnedUnavailableReason)}
-        </div>
-      )}
-
-      <div className="rounded-3xl border border-white/10 bg-[#0b1422]/75 p-7 md:p-8">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 lg:grid-cols-6">
-          {securityCards.map((card) => (
-            <div key={card.id} className={`rounded-xl border px-3 py-2 ${toneClass[card.tone]}`}>
-              <p className="text-xs uppercase tracking-widest text-slate-300/80">{card.label}</p>
-              <p className="mt-1 text-xl font-semibold">{isLoading ? '...' : card.value}</p>
-            </div>
-          ))}
-        </div>
-
-        <p className="mt-4 text-sm text-slate-300">
-          {isLoading
-            ? 'Loading live vault intelligence...'
-            : `Breach monitor: ${breachStats.monitoredIds} email(s) monitored, ${breachStats.activeLeaks} active leak record(s).`}
-        </p>
-      </div>
-
-      <div className="rounded-3xl border border-white/10 bg-[#0d1626]/70 p-7 md:p-8">
-        <div className="mb-6 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Lightbulb className="h-5 w-5 text-cyan-300" />
-            <h2 className="text-xl font-semibold tracking-tight text-white">Live Insights</h2>
-          </div>
-          <span className="text-xs uppercase tracking-[0.2em] text-slate-500">{insights.length} Signals</span>
-        </div>
-
-        <div className="space-y-4">
-          {insights.map((insight) => (
-            <div key={insight.id} className="rounded-2xl border border-white/10 bg-slate-950/35 p-5">
-              <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center">
-                <div className="min-w-0 flex-1">
-                  <div className="mb-2 flex items-center gap-2">
-                    <span className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-widest ${severityClass[insight.severity]}`}>
-                      {insight.severity}
-                    </span>
-                  </div>
-                  <h3 className="font-semibold text-white">{insight.title}</h3>
-                  <p className="mt-1 text-sm leading-relaxed text-slate-300">{insight.description}</p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    {insight.affected.slice(0, 4).map((name) => (
-                      <span
-                        key={`${insight.id}-${name}`}
-                        className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300"
-                      >
-                        {name}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                <Button
-                  onClick={() => openAction(insight.action, insight.actionLabel, 'insight')}
-                  disabled={insight.action === 'none'}
-                  className="h-10 rounded-xl bg-cyan-300 px-5 font-semibold text-slate-950 hover:bg-cyan-200 disabled:bg-slate-800 disabled:text-slate-400"
-                >
-                  {insight.actionLabel}
-                  {insight.action !== 'none' && <ChevronRight className="ml-1.5 h-4 w-4" />}
-                </Button>
-              </div>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div className="rounded-3xl border border-white/10 bg-[#0a1322]/75 p-7 md:p-8">
-        <div className="mb-6 flex items-center justify-between">
-          <div className="flex items-center gap-3">
-            <Target className="h-5 w-5 text-emerald-300" />
-            <h2 className="text-xl font-semibold tracking-tight text-white">Recommended Actions</h2>
-          </div>
-          <span className="text-xs uppercase tracking-[0.2em] text-slate-500">{recommendations.length} Tasks</span>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2">
-          {recommendations.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => openAction(item.action, item.title, 'recommendation')}
-              className="rounded-2xl border border-white/10 bg-slate-950/40 p-5 text-left transition-all hover:border-cyan-400/30 hover:bg-slate-950/55"
-            >
-              <div className="flex items-start gap-3">
-                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-cyan-400/20 bg-cyan-500/10 text-cyan-200">
-                  <item.icon className="h-4.5 w-4.5" />
-                </div>
-                <div className="min-w-0">
-                  <h3 className="font-semibold text-white">{item.title}</h3>
-                  <p className="mt-1 text-sm text-slate-300">{item.description}</p>
-                </div>
-              </div>
-              <div className="mt-4 flex items-center justify-between">
-                <div className="flex items-center gap-2 text-xs text-slate-400">
-                  <Clock3 className="h-3.5 w-3.5" />
-                  {item.time}
-                </div>
-                <span className="rounded-full border border-white/20 px-2.5 py-1 text-[10px] font-semibold uppercase tracking-widest text-slate-300">
-                  {item.difficulty}
-                </span>
-              </div>
-            </button>
-          ))}
-        </div>
-      </div>
-
-      <AboutSection
-        title="About AI Security Advisor"
-        description="Live intelligence built from your vault entries, 2FA status, and breach monitor signals."
-        bullets={[
-          'Weak and reused signals are computed from decrypted login items only.',
-          'Compromised checks use live Pwned Passwords range API integration.',
-          'Each recommendation routes directly to the page where you can fix it.',
-        ]}
-      />
-    </div>
-  );
+  return <AdvisorWorkspace
+    isUnlocked={isUnlocked} isLoading={isLoading} isAnalyzing={isAnalyzing}
+    hasData={hasData} loadError={loadError} lastAnalyzedAt={lastAnalyzedAt}
+    passwordStats={passwordStats} compromisedCount={compromisedCount}
+    pwnedUnavailable={pwnedUnavailable} pwnedMessage={pwnedUnavailableMessage(pwnedUnavailableReason)}
+    twoFactorEnabled={twoFactorEnabled} breachStats={breachAvailable ? breachStats : null}
+    insights={insights} recommendations={recommendations}
+    onAnalyze={() => { void runAnalysis(); }} onAction={openAction}
+  />;
 }
 
 

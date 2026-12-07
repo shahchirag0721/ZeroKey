@@ -1,6 +1,8 @@
 import { useCallback } from 'react';
 import { useVaultKey } from '@/contexts/VaultKeyContext';
 import type { OrganizationItemPayload } from '@/lib/organizationApi';
+import { isBoundedBase64 } from '../../../backend/lib/vaultProfileContract.mjs';
+import { ORGANIZATION_ENVELOPE_V3 as policy, hasOrganizationRuntimeProfile } from '../../../backend/org/v3/organizationEnvelopePolicy.mjs';
 
 type OrganizationEncryptedFieldV3 = {
   ct: string;
@@ -85,11 +87,6 @@ type OrganizationItemBindingInput = Partial<{
   createdByMemberId: string;
 }>;
 
-const ORGANIZATION_ITEM_ENVELOPE_V3_KIND = 'zerokey-org-item-envelope-v3';
-const ORGANIZATION_ITEM_RUNTIME_CONTEXT_KIND = 'zerokey-org-runtime-v3';
-const ORGANIZATION_ITEM_RUNTIME_EXECUTION_MODE = 'organization_ork_svk_itemkey';
-const ORGANIZATION_ITEM_CLIENT_RUNTIME = 'zerokey-web-org-runtime-v3';
-const ORG_RUNTIME_MASTER_SECRET_CACHE_KEY = 'zerokey_org_runtime_master_secret_v3';
 const ORGANIZATION_ITEM_FIELD_NAMES: OrganizationItemFieldName[] = [
   'title',
   'username',
@@ -142,75 +139,29 @@ function normalizeBase64(value: string) {
   return String(value || '').trim();
 }
 
-function bytesToBase64Url(bytes: Uint8Array) {
-  return bytesToBase64(bytes)
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/g, '');
-}
-
 function toStrictBufferSource(bytes: Uint8Array) {
-  const safe = new Uint8Array(bytes.byteLength);
-  safe.set(bytes);
-  return safe;
-}
-
-function normalizeBindingV3(input?: OrganizationItemBindingInput | null): OrganizationItemEnvelopeBindingV3 | null {
-  const organizationId = String(input?.organizationId || '').trim();
-  const vaultId = String(input?.vaultId || '').trim();
-  if (!organizationId || !vaultId) return null;
-  const itemVersion = normalizePositiveInt(input?.itemVersion, 1);
-  const vaultKeyVersion = normalizePositiveInt(input?.vaultKeyVersion ?? input?.keyVersion, 1);
-  const keyVersion = normalizePositiveInt(input?.keyVersion, itemVersion);
-  return {
-    orgId: organizationId,
-    vaultId,
-    itemId: String(input?.itemId || '').trim() || 'pending',
-    itemType: String(input?.itemType || '').trim() || 'login',
-    itemVersion,
-    vaultKeyVersion,
-    keyVersion,
-    grantVersion: normalizePositiveInt(input?.grantVersion, 1),
-    actorMemberId: String(input?.actorMemberId || '').trim() || 'unknown',
-    createdByMemberId: String(input?.createdByMemberId || '').trim() || 'unknown',
-  };
-}
-
-function buildRuntimeContextV3(
-  binding: OrganizationItemEnvelopeBindingV3,
-  input?: OrganizationItemBindingInput | null,
-): OrganizationItemRuntimeContextV3 {
-  return {
-    kind: ORGANIZATION_ITEM_RUNTIME_CONTEXT_KIND,
-    executionMode: ORGANIZATION_ITEM_RUNTIME_EXECUTION_MODE,
-    organizationId: binding.orgId,
-    vaultId: binding.vaultId,
-    hierarchySchemaVersion: normalizePositiveInt(input?.hierarchySchemaVersion, 1),
-    organizationRootKeyVersion: normalizePositiveInt(input?.organizationRootKeyVersion, 1),
-    vaultKeyVersion: binding.vaultKeyVersion,
-    grantVersion: binding.grantVersion,
-    clientRuntime: ORGANIZATION_ITEM_CLIENT_RUNTIME,
-  };
+  return bytes.buffer instanceof ArrayBuffer ? bytes as Uint8Array<ArrayBuffer> : new Uint8Array(bytes);
 }
 
 function isEncryptedFieldV3(value: unknown): value is OrganizationEncryptedFieldV3 {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const ciphertext = String((value as OrganizationEncryptedFieldV3).ct || '').trim();
-  const nonce = String((value as OrganizationEncryptedFieldV3).nonce || '').trim();
-  return Boolean(ciphertext && nonce);
+  const { ct, nonce } = value as OrganizationEncryptedFieldV3;
+  return isBoundedBase64(ct, 16, Math.floor(policy.maxItemEncodedLength * 3 / 4))
+    && isBoundedBase64(nonce, 12, 32);
 }
 
 function parseOrganizationItemEnvelopeV3(ciphertext: string): OrganizationItemCipherEnvelopeV3 | null {
+  if (ciphertext.length > policy.maxItemEncodedLength) return null;
   const decoded = decodeBase64Utf8(ciphertext);
   if (!decoded) return null;
   try {
     const parsed = JSON.parse(decoded) as Partial<OrganizationItemCipherEnvelopeV3>;
     if (
       parsed
-      && parsed.v === 3
-      && parsed.kind === ORGANIZATION_ITEM_ENVELOPE_V3_KIND
-      && parsed.scope === 'organization-item'
-      && parsed.alg === 'AES-256-GCM'
+      && parsed.v === policy.version
+      && parsed.kind === policy.itemKind
+      && parsed.scope === policy.itemScope
+      && parsed.alg === policy.algorithm
       && parsed.fields
       && typeof parsed.fields === 'object'
       && parsed.binding
@@ -225,17 +176,17 @@ function parseOrganizationItemEnvelopeV3(ciphertext: string): OrganizationItemCi
       for (const field of ORGANIZATION_ITEM_FIELD_NAMES) {
         if (!isEncryptedFieldV3(parsed.fields[field])) return null;
       }
-      const wrappedItemKey = String(parsed.itemKeyEnvelope.wrappedItemKey || '').trim();
-      const wrapNonce = String(parsed.itemKeyEnvelope.nonce || '').trim();
-      if (!wrappedItemKey || !wrapNonce) return null;
+      if (!isBoundedBase64(parsed.itemKeyEnvelope.wrappedItemKey, 48)
+        || !isBoundedBase64(parsed.itemKeyEnvelope.nonce, 12, 32)) return null;
       if (!parsed.clientSignature || typeof parsed.clientSignature !== 'string') return null;
       const sequenceNumber = normalizePositiveInt(parsed.replay.sequenceNumber, 0);
       if (!sequenceNumber) return null;
       if (sequenceNumber > 1 && !String(parsed.replay.previousEnvelopeHash || '').trim()) return null;
       const runtime = parsed.runtimeContext;
       if (
-        runtime.kind !== ORGANIZATION_ITEM_RUNTIME_CONTEXT_KIND
-        || runtime.executionMode !== ORGANIZATION_ITEM_RUNTIME_EXECUTION_MODE
+        !hasOrganizationRuntimeProfile(runtime)
+        || runtime.organizationId !== parsed.binding.orgId || runtime.vaultId !== parsed.binding.vaultId
+        || runtime.vaultKeyVersion !== parsed.binding.vaultKeyVersion || runtime.grantVersion !== parsed.binding.grantVersion
       ) {
         return null;
       }
@@ -245,11 +196,6 @@ function parseOrganizationItemEnvelopeV3(ciphertext: string): OrganizationItemCi
     return null;
   }
   return null;
-}
-
-async function sha256Base64UrlUtf8(value: string) {
-  const digest = await crypto.subtle.digest('SHA-256', toStrictBufferSource(new TextEncoder().encode(value)));
-  return bytesToBase64Url(new Uint8Array(digest));
 }
 
 function buildFieldAadV3(binding: OrganizationItemEnvelopeBindingV3, fieldName: OrganizationItemFieldName) {
@@ -294,7 +240,7 @@ function expectedBindingMatchesV3(
   envelopeBinding: OrganizationItemEnvelopeBindingV3,
   expected?: OrganizationItemBindingInput,
 ) {
-  if (!expected) return true;
+  if (!expected?.organizationId || !expected.vaultId || !expected.itemId) return false;
   const checks: Array<[keyof OrganizationItemBindingInput, string]> = [
     ['organizationId', envelopeBinding.orgId],
     ['vaultId', envelopeBinding.vaultId],
@@ -329,33 +275,6 @@ async function importAes256Key(rawKey: Uint8Array) {
   );
 }
 
-function randomBytes(length: number) {
-  const bytes = new Uint8Array(length);
-  crypto.getRandomValues(bytes);
-  return bytes;
-}
-
-async function encryptAesGcm(
-  key: CryptoKey,
-  plaintextBytes: Uint8Array,
-  aad?: string,
-): Promise<{ ciphertext: string; nonce: string }> {
-  const nonce = randomBytes(12);
-  const params: AesGcmParams = {
-    name: 'AES-GCM',
-    iv: toStrictBufferSource(nonce),
-    tagLength: 128,
-  };
-  if (aad) {
-    params.additionalData = toStrictBufferSource(new TextEncoder().encode(aad));
-  }
-  const encrypted = await crypto.subtle.encrypt(params, key, toStrictBufferSource(plaintextBytes));
-  return {
-    ciphertext: bytesToBase64(new Uint8Array(encrypted)),
-    nonce: bytesToBase64(nonce),
-  };
-}
-
 async function decryptAesGcm(
   key: CryptoKey,
   ciphertext: string,
@@ -379,39 +298,9 @@ async function decryptAesGcm(
 }
 
 export function useOrganizationItemCryptoRuntime() {
-  const { isUnlocked, getSessionMasterPassphrase } = useVaultKey();
+  const { isUnlocked, withLegacyOrganizationKey } = useVaultKey();
 
-  const resolveRuntimeMasterSecret = useCallback(async () => {
-    let cached = '';
-    try {
-      cached = String(sessionStorage.getItem(ORG_RUNTIME_MASTER_SECRET_CACHE_KEY) || '').trim();
-    } catch {
-      cached = '';
-    }
-    if (cached) return cached;
-
-    const sessionMaster = String(getSessionMasterPassphrase() || '').trim();
-    if (!sessionMaster) {
-      throw new Error('Full master unlock is required before using organization runtime encryption.');
-    }
-    const derived = await sha256Base64UrlUtf8(`zerokey:org-runtime-master:v3:${sessionMaster}`);
-    try {
-      sessionStorage.setItem(ORG_RUNTIME_MASTER_SECRET_CACHE_KEY, derived);
-    } catch {
-      // Ignore storage-restricted environments.
-    }
-    return derived;
-  }, [getSessionMasterPassphrase]);
-
-  const deriveRuntimeWrapKey = useCallback(async (runtime: OrganizationItemRuntimeContextV3) => {
-    const masterSecret = await resolveRuntimeMasterSecret();
-    const hkdfKey = await crypto.subtle.importKey(
-      'raw',
-      toStrictBufferSource(new TextEncoder().encode(masterSecret)),
-      'HKDF',
-      false,
-      ['deriveBits'],
-    );
+  const deriveRuntimeWrapKey = useCallback(async (runtime: OrganizationItemRuntimeContextV3, hkdfKey: CryptoKey) => {
     const salt = toStrictBufferSource(new TextEncoder().encode(
       `zerokey:org-runtime-v3:salt:${runtime.organizationId}:${runtime.vaultId}`,
     ));
@@ -435,160 +324,84 @@ export function useOrganizationItemCryptoRuntime() {
       hkdfKey,
       256,
     );
-    return importAes256Key(new Uint8Array(bits));
-  }, [resolveRuntimeMasterSecret]);
+    const bytes = new Uint8Array(bits);
+    try {
+      return await importAes256Key(bytes);
+    } finally {
+      bytes.fill(0);
+    }
+  }, []);
 
-  const encryptPayloadEnvelope = useCallback(async (
+  const encryptPayloadEnvelope: (
     payload: OrganizationItemPayload,
     options?: { binding?: OrganizationItemBindingInput },
-  ) => {
-    if (!isUnlocked) {
-      throw new Error('Unlock workspace security key first to encrypt organization items.');
-    }
-
-    const binding = normalizeBindingV3(options?.binding);
-    if (!binding) {
-      throw new Error('Organization and vault binding are required for organization item encryption.');
-    }
-
-    const runtimeContext = buildRuntimeContextV3(binding, options?.binding);
-    const wrapKey = await deriveRuntimeWrapKey(runtimeContext);
-    const itemKeyBytes = randomBytes(32);
-    const itemKey = await importAes256Key(itemKeyBytes);
-
-    const encryptField = async (fieldName: OrganizationItemFieldName) => {
-      const value = String(payload[fieldName] || '');
-      const encrypted = await encryptAesGcm(
-        itemKey,
-        new TextEncoder().encode(value),
-        buildFieldAadV3(binding, fieldName),
-      );
-      return {
-        ct: encrypted.ciphertext,
-        nonce: encrypted.nonce,
-      } satisfies OrganizationEncryptedFieldV3;
-    };
-
-    const [
-      title,
-      username,
-      password,
-      url,
-      notes,
-      totpSeed,
-    ] = await Promise.all([
-      encryptField('title'),
-      encryptField('username'),
-      encryptField('password'),
-      encryptField('url'),
-      encryptField('notes'),
-      encryptField('totpSeed'),
-    ]);
-
-    const wrapAad = buildItemKeyWrapAadV3(binding, runtimeContext);
-    const wrappedItemKeyResult = await encryptAesGcm(wrapKey, itemKeyBytes, wrapAad);
-    const replaySequenceNumber = normalizePositiveInt(options?.binding?.sequenceNumber, binding.itemVersion);
-    const previousEnvelopeHash = String(options?.binding?.previousEnvelopeHash || '').trim()
-      || (
-        replaySequenceNumber > 1 && String(options?.binding?.previousCiphertext || '').trim()
-          ? await sha256Base64UrlUtf8(String(options?.binding?.previousCiphertext || '').trim())
-          : ''
-      );
-
-    const envelope: OrganizationItemCipherEnvelopeV3 = {
-      v: 3,
-      kind: ORGANIZATION_ITEM_ENVELOPE_V3_KIND,
-      alg: 'AES-256-GCM',
-      scope: 'organization-item',
-      binding,
-      runtimeContext,
-      itemKeyEnvelope: {
-        wrappedItemKey: wrappedItemKeyResult.ciphertext,
-        nonce: wrappedItemKeyResult.nonce,
-        aadDigest: await sha256Base64UrlUtf8(wrapAad),
-      },
-      replay: {
-        sequenceNumber: replaySequenceNumber,
-        ...(replaySequenceNumber > 1 && previousEnvelopeHash
-          ? { previousEnvelopeHash }
-          : {}),
-      },
-      fields: {
-        title,
-        username,
-        password,
-        url,
-        notes,
-        totpSeed,
-      },
-      clientSignature: bytesToBase64(randomBytes(64)),
-      createdAt: new Date().toISOString(),
-    };
-    return encodeBase64Utf8(JSON.stringify(envelope));
-  }, [deriveRuntimeWrapKey, isUnlocked]);
+  ) => Promise<string> = useCallback(async () => {
+    throw new Error('Organization vault writes require a configured shared vault key and verified member grants.');
+  }, []);
 
   const decryptPayloadEnvelope = useCallback(async (
     ciphertext: string,
     fallback: OrganizationItemPayload,
-    options?: { expectedBinding?: OrganizationItemBindingInput },
+    options: { expectedBinding: OrganizationItemBindingInput; signal?: AbortSignal },
   ): Promise<OrganizationItemPayload> => {
-    if (!isUnlocked) return fallback;
+    if (!isUnlocked || options.signal?.aborted) return fallback;
 
     const envelopeV3 = parseOrganizationItemEnvelopeV3(ciphertext);
     if (envelopeV3) {
-      if (!expectedBindingMatchesV3(envelopeV3.binding, options?.expectedBinding)) {
+      if (!expectedBindingMatchesV3(envelopeV3.binding, options.expectedBinding)) {
         return fallback;
       }
       try {
-        const wrapAad = buildItemKeyWrapAadV3(envelopeV3.binding, envelopeV3.runtimeContext);
-        const wrapKey = await deriveRuntimeWrapKey(envelopeV3.runtimeContext);
-        const itemKeyBytes = await decryptAesGcm(
-          wrapKey,
-          envelopeV3.itemKeyEnvelope.wrappedItemKey,
-          envelopeV3.itemKeyEnvelope.nonce,
-          wrapAad,
-        );
-        const itemKey = await importAes256Key(itemKeyBytes);
-        const decryptField = async (fieldName: OrganizationItemFieldName) => {
-          const field = envelopeV3.fields[fieldName];
-          if (!field) return '';
-          const decrypted = await decryptAesGcm(
-            itemKey,
-            field.ct,
-            field.nonce,
-            buildFieldAadV3(envelopeV3.binding, fieldName),
+        return await withLegacyOrganizationKey(async (legacyKey, isCurrent) => {
+          const check = () => {
+            options.signal?.throwIfAborted();
+            if (!isCurrent()) throw new Error('Vault is locked.');
+          };
+          check();
+          const wrapKey = await deriveRuntimeWrapKey(envelopeV3.runtimeContext, legacyKey);
+          check();
+          const itemKeyBytes = await decryptAesGcm(
+            wrapKey, envelopeV3.itemKeyEnvelope.wrappedItemKey, envelopeV3.itemKeyEnvelope.nonce,
+            buildItemKeyWrapAadV3(envelopeV3.binding, envelopeV3.runtimeContext),
           );
-          return new TextDecoder().decode(decrypted);
-        };
-        const [title, username, password, url, notes, totpSeed] = await Promise.all([
-          decryptField('title'),
-          decryptField('username'),
-          decryptField('password'),
-          decryptField('url'),
-          decryptField('notes'),
-          decryptField('totpSeed'),
-        ]);
-        return {
-          title,
-          username,
-          password,
-          url,
-          notes,
-          totpSeed,
-        };
+          let itemKey: CryptoKey;
+          try {
+            check();
+            itemKey = await importAes256Key(itemKeyBytes);
+          } finally {
+            itemKeyBytes.fill(0);
+          }
+          check();
+          const entries = await Promise.all(ORGANIZATION_ITEM_FIELD_NAMES.map(async (fieldName) => {
+            const field = envelopeV3.fields[fieldName];
+            const decrypted = await decryptAesGcm(
+              itemKey, field.ct, field.nonce, buildFieldAadV3(envelopeV3.binding, fieldName),
+            );
+            try {
+              check();
+              return [fieldName, new TextDecoder().decode(decrypted)] as const;
+            } finally {
+              decrypted.fill(0);
+            }
+          }));
+          check();
+          return Object.fromEntries(entries) as OrganizationItemPayload;
+        });
       } catch {
         return fallback;
       }
     }
     return fallback;
-  }, [deriveRuntimeWrapKey, isUnlocked]);
+  }, [deriveRuntimeWrapKey, isUnlocked, withLegacyOrganizationKey]);
 
   const isV3ItemEnvelope = useCallback((ciphertext: string) => (
     parseOrganizationItemEnvelopeV3(ciphertext) !== null
   ), []);
 
   return {
-    isWorkspaceCryptoReady: isUnlocked,
+    isUnlocked,
+    // Reading compatible records and writing new shared-key records have different prerequisites.
+    canEncryptSharedItems: false,
     encryptPayloadEnvelope,
     decryptPayloadEnvelope,
     isV3ItemEnvelope,

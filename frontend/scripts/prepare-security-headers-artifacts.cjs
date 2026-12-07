@@ -16,9 +16,9 @@ const artifacts = [
     label: 'cloudflare response-header template',
   },
   {
-    source: path.join(ROOT, 'deploy', 'security-headers', 'vercel', 'vercel.json'),
+    source: path.join(ROOT, 'vercel.json'),
     target: path.join(DIST, 'vercel.json'),
-    label: 'vercel headers config',
+    label: 'vercel headers and routing config',
   },
 ];
 

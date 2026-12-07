@@ -1,20 +1,7 @@
-import { useCallback, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import ImportWorkspace from '@/components/workspace/ImportWorkspace';
+import { useCallback, useMemo, useState } from 'react';
 import axios from 'axios';
-import { argon2idAsync } from '@noble/hashes/argon2.js';
-import {
-  AlertTriangle,
-  Download,
-  FileDown,
-  FileUp,
-  Lock,
-  RefreshCw,
-  ShieldCheck,
-  Upload,
-} from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
 import { toast } from 'sonner';
-import AboutSection from '@/components/AboutSection';
 import StepUpModal from '@/components/security/StepUpModal';
 import { useVaultKey } from '@/contexts/VaultKeyContext';
 import { appendLocalActivityEvent } from '@/lib/activityLocal';
@@ -24,6 +11,8 @@ import { checkPasswordsBatch } from '@/lib/pwnedPasswords';
 import { buildVaultFieldAad, PERSONAL_VAULT_BINDING_ID } from '@/lib/vaultCrypto';
 import { buildSecurityStatusMap } from '@/lib/vaultSecurity';
 import { encodeVaultFolderEnvelope } from '@/lib/vaultFolderEnvelope';
+import { secureRandomId } from '@/lib/cryptoRandom';
+import { decryptVaultBackup, encryptVaultBackup, VaultBackupError } from '@/lib/vaultBackup';
 import {
   requestStepUpChallenge,
   verifyStepUpChallenge,
@@ -38,7 +27,7 @@ import {
 
 type ImportFormat = 'generic' | 'chrome' | 'lastpass' | 'dashlane' | 'bitwarden' | 'onepassword';
 type ImportSourceId = string;
-type SourceFileFormat = 'csv' | 'json' | 'xml' | 'txt' | 'html' | 'zip' | 'fsk' | '1pif' | '1pux';
+type SourceFileFormat = 'csv' | 'json' | 'xml' | 'txt' | 'html' | 'zip' | 'fsk' | '1pif' | '1pux' | 'zkx';
 type ExportFormat = 'json' | 'csv' | 'encrypted';
 type TransmissionStatus = 'info' | 'success' | 'warning' | 'error';
 type ImportItemType = 'login' | 'card' | 'identity' | 'note' | 'sshkey';
@@ -53,6 +42,7 @@ type ParsedImportRow = {
   itemType: ImportItemType;
   sourceIndex: number;
   warnings: string[];
+  fromEncryptedBackup?: boolean;
   folder?: string;
   favorite?: boolean;
 
@@ -173,6 +163,7 @@ const IMPORT_SOURCE_GROUPS: ImportSourceGroup[] = [
     id: 'common',
     label: 'Common Formats',
     sources: [
+      { id: 'zerokey_backup', label: 'ZeroKey backup', description: 'Encrypted ZeroKey archive (.zkx)', formats: ['zkx'], parserByFormat: { zkx: 'generic' } },
       { id: 'bitwarden', label: 'Bitwarden', description: 'Bitwarden (json/csv)', formats: ['json', 'csv'], parserByFormat: { json: 'bitwarden', csv: 'generic' } },
       { id: 'chrome', label: 'Chrome', description: 'Chrome export', formats: ['csv'], parserByFormat: { csv: 'chrome' } },
       { id: 'dashlane', label: 'Dashlane', description: 'Dashlane (csv/json)', formats: ['csv', 'json'], parserByFormat: { csv: 'dashlane', json: 'generic' } },
@@ -325,22 +316,8 @@ const buildSshMeta = (sshKey: Record<string, string | boolean | undefined>) => {
   return `${SSH_META_PREFIX}${JSON.stringify(payload)}`;
 };
 
-const EXPORT_FORMATS: Array<{ key: ExportFormat; label: string; desc: string }> = [
-  { key: 'json', label: 'JSON', desc: 'Readable structured export' },
-  { key: 'csv', label: 'CSV', desc: 'Spreadsheet-friendly export' },
-  { key: 'encrypted', label: 'Encrypted', desc: 'Password-protected AES-GCM package' },
-];
-
 function toArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-}
-
-function toBase64(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i += 1) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
 }
 
 function getAuthConfig() {
@@ -372,13 +349,35 @@ function normalizeHeader(input: string): string {
 }
 
 const IMPORT_CELL_MAX_LENGTH = 64 * 1024;
-const UNSAFE_CONTROL_CHARS_REGEX = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f\u202a-\u202e\u2066-\u2069]/g;
+const UNSAFE_CONTROL_CHARS_REGEX = [
+  [0x00, 0x08],
+  [0x0B, 0x0C],
+  [0x0E, 0x1F],
+  [0x7F, 0x7F],
+  [0x202A, 0x202E],
+  [0x2066, 0x2069],
+] as const;
+
+function isUnsafeImportedCodePoint(codePoint: number): boolean {
+  return UNSAFE_CONTROL_CHARS_REGEX.some(([start, end]) => codePoint >= start && codePoint <= end);
+}
+
+function stripUnsafeImportedCodePoints(value: string): string {
+  let clean = '';
+  for (const char of value) {
+    const codePoint = char.codePointAt(0);
+    if (codePoint === undefined || isUnsafeImportedCodePoint(codePoint)) continue;
+    clean += char;
+  }
+  return clean;
+}
 
 function sanitizeImportedText(value: string): string {
-  const normalized = String(value || '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .replace(UNSAFE_CONTROL_CHARS_REGEX, '');
+  const normalized = stripUnsafeImportedCodePoints(
+    String(value || '')
+      .replace(/\r\n/g, '\n')
+      .replace(/\r/g, '\n'),
+  );
   if (normalized.length <= IMPORT_CELL_MAX_LENGTH) return normalized;
   return normalized.slice(0, IMPORT_CELL_MAX_LENGTH);
 }
@@ -876,7 +875,19 @@ function isImportRowEmpty(row: ParsedImportRow): boolean {
   );
 }
 
+function buildBackupFingerprint(item: Pick<DecryptedVaultItem, 'itemType' | 'title' | 'username' | 'password' | 'url' | 'notes'>): string {
+  return JSON.stringify([item.itemType, item.title, item.username, item.password, item.url, item.notes]);
+}
+
 function buildImportDraft(row: ParsedImportRow, index: number): ImportDraft {
+  if (row.fromEncryptedBackup) {
+    const { itemType, title, username, password, url, notes, folder = '', favorite = false } = row;
+    return {
+      itemType, title, username, password, url, notes, folder, favorite,
+      fingerprint: buildBackupFingerprint(row),
+    };
+  }
+
   const title = cleanCell(row.title || '') || `Imported item #${index + 1}`;
   const folder = cleanCell(row.folder || '');
   const notes = cleanCell(row.notes || '');
@@ -2080,11 +2091,9 @@ async function parseImportFile(
 }
 
 function escapeCsvCell(value: string): string {
-  const safe = String(value || '');
-  if (safe.includes('"') || safe.includes(',') || safe.includes('\n')) {
-    return `"${safe.replace(/"/g, '""')}"`;
-  }
-  return safe;
+  const text = String(value ?? '');
+  const safe = /^[\t\r\n]|^\s*[=+\-@＝＋－＠]/u.test(text) ? `'${text}` : text;
+  return `"${safe.replace(/"/g, '""')}"`;
 }
 
 function buildCsvExport(
@@ -2140,63 +2149,6 @@ function downloadTextFile(
   window.setTimeout(revokeObjectUrl, expiresInMs);
 }
 
-async function encryptExportPayload(plainText: string, passphrase: string) {
-  const salt = crypto.getRandomValues(new Uint8Array(16));
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const profile = {
-    memoryKib: 32 * 1024,
-    iterations: 2,
-    parallelism: 1,
-  };
-
-  const keyBytes = await argon2idAsync(passphrase, salt, {
-    t: profile.iterations,
-    m: profile.memoryKib,
-    p: profile.parallelism,
-    dkLen: 32,
-    maxmem: 2 ** 32 - 1,
-    asyncTick: 10,
-    version: 0x13,
-  });
-
-  const key = await crypto.subtle.importKey(
-    'raw',
-    toArrayBuffer(keyBytes),
-    { name: 'AES-GCM', length: 256 },
-    false,
-    ['encrypt'],
-  );
-
-  const encrypted = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv: toArrayBuffer(iv) },
-    key,
-    new TextEncoder().encode(plainText),
-  );
-
-  return {
-    format: 'zerokey-encrypted-export',
-    version: 1,
-    algorithm: 'aes-256-gcm',
-    kdf: {
-      name: 'argon2id',
-      memoryKib: profile.memoryKib,
-      iterations: profile.iterations,
-      parallelism: profile.parallelism,
-      salt: toBase64(salt),
-    },
-    iv: toBase64(iv),
-    ciphertext: toBase64(new Uint8Array(encrypted)),
-    createdAt: new Date().toISOString(),
-  };
-}
-
-function getStatusClass(status: TransmissionStatus): string {
-  if (status === 'success') return 'text-emerald-300 border-emerald-500/20 bg-emerald-500/10';
-  if (status === 'warning') return 'text-amber-300 border-amber-500/20 bg-amber-500/10';
-  if (status === 'error') return 'text-rose-300 border-rose-500/20 bg-rose-500/10';
-  return 'text-cyan-300 border-cyan-500/20 bg-cyan-500/10';
-}
-
 function getSourceConfig(sourceId: ImportSourceId): ImportSourceConfig {
   return IMPORT_SOURCES.find((source) => source.id === sourceId) ?? IMPORT_SOURCES[0];
 }
@@ -2211,6 +2163,7 @@ function resolveParserFormat(sourceId: ImportSourceId, fileFormat: SourceFileFor
 }
 
 function getAcceptedFileExtensions(fileFormat: SourceFileFormat): string {
+  if (fileFormat === 'zkx') return '.zkx';
   if (fileFormat === 'json') return '.json,application/json,text/json';
   if (fileFormat === 'xml') return '.xml,text/xml,application/xml';
   if (fileFormat === 'txt') return '.txt,text/plain';
@@ -2224,6 +2177,7 @@ function getAcceptedFileExtensions(fileFormat: SourceFileFormat): string {
 
 function isLikelyValidForFormat(file: File, fileFormat: SourceFileFormat): boolean {
   const lower = file.name.toLowerCase();
+  if (fileFormat === 'zkx') return lower.endsWith('.zkx');
   if (fileFormat === 'json') return lower.endsWith('.json');
   if (fileFormat === 'xml') return lower.endsWith('.xml');
   if (fileFormat === 'txt') return lower.endsWith('.txt');
@@ -2238,11 +2192,11 @@ function isLikelyValidForFormat(file: File, fileFormat: SourceFileFormat): boole
 export default function ImportExport() {
   const { isUnlocked, getItemEncryptor, decryptItemSecret } = useVaultKey();
 
-  const normalizeItemEncVersion = (value: unknown): number => (
+  const normalizeItemEncVersion = useCallback((value: unknown): number => (
     Number.isInteger(value) && Number(value) > 0 ? Number(value) : 1
-  );
+  ), []);
 
-  const buildItemFieldAad = (params: {
+  const buildItemFieldAad = useCallback((params: {
     itemId: string;
     itemType: string;
     fieldName: string;
@@ -2259,7 +2213,7 @@ export default function ImportExport() {
       fieldName: params.fieldName,
       encryptionVersion: safeVersion,
     });
-  };
+  }, [normalizeItemEncVersion]);
 
   const createFieldEncryptor = (
     encryptor: Awaited<ReturnType<typeof getItemEncryptor>>,
@@ -2307,20 +2261,22 @@ export default function ImportExport() {
   const [importSource, setImportSource] = useState<ImportSourceId>('bitwarden');
   const [importFileFormat, setImportFileFormat] = useState<SourceFileFormat>('json');
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const [backupPassphrase, setBackupPassphrase] = useState('');
   const [previewRows, setPreviewRows] = useState<ParsedImportRow[]>([]);
   const [parseWarnings, setParseWarnings] = useState<string[]>([]);
   const [isParsing, setIsParsing] = useState(false);
   const [isImporting, setIsImporting] = useState(false);
   const [importProgress, setImportProgress] = useState(0);
   const [importResult, setImportResult] = useState<ImportResult | null>(null);
-  const importFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [hasAnalyzed, setHasAnalyzed] = useState(false);
+  const [analysisError, setAnalysisError] = useState('');
 
-  const [exportFormat, setExportFormat] = useState<ExportFormat>('json');
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('encrypted');
   const [includeNotes, setIncludeNotes] = useState(true);
   const [encryptionPassphrase, setEncryptionPassphrase] = useState('');
   const [plainExportAcknowledged, setPlainExportAcknowledged] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const [lastExportCount, setLastExportCount] = useState(0);
+  const [lastExportCount, setLastExportCount] = useState<number | null>(null);
   const [stepUpChallenge, setStepUpChallenge] = useState<StepUpChallenge | null>(null);
   const [stepUpCode, setStepUpCode] = useState('');
   const [stepUpRecoveryCode, setStepUpRecoveryCode] = useState('');
@@ -2330,9 +2286,15 @@ export default function ImportExport() {
 
   const [transmissionLog, setTransmissionLog] = useState<TransmissionEntry[]>([]);
 
-  const previewTopRows = useMemo(() => previewRows.slice(0, 10), [previewRows]);
+  // Presentation receives metadata only, never the imported passwords or secure-note contents.
+  const previewTopRows = useMemo(() => previewRows.slice(0, 10).map(row => ({
+    sourceIndex: row.sourceIndex, title: row.title, username: row.username, itemType: row.itemType, warnings: row.warnings,
+  })), [previewRows]);
+  const importComposition = useMemo(() => ([
+    ['login', 'Logins'], ['card', 'Cards'], ['identity', 'Identities'], ['note', 'Notes'], ['sshkey', 'SSH keys'],
+  ] as const).map(([kind, label]) => ({ label, count: previewRows.filter(row => row.itemType === kind).length })), [previewRows]);
+  const flaggedRows = useMemo(() => previewRows.filter(row => row.warnings.length > 0).length, [previewRows]);
   const previewHasRows = previewRows.length > 0;
-  const selectedSourceConfig = useMemo(() => getSourceConfig(importSource), [importSource]);
   const importFormat = useMemo(
     () => resolveParserFormat(importSource, importFileFormat),
     [importSource, importFileFormat],
@@ -2340,7 +2302,7 @@ export default function ImportExport() {
 
   const pushTransmission = useCallback((message: string, status: TransmissionStatus = 'info') => {
     const entry: TransmissionEntry = {
-      id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      id: secureRandomId('import-log'),
       message,
       status,
       createdAt: new Date().toLocaleTimeString(),
@@ -2405,11 +2367,11 @@ export default function ImportExport() {
     await handleExport();
   };
 
-  const handleVerifyStepUpCode = async () => {
+  const handleVerifyStepUpCode = async (credentials?: import('@/lib/stepUpApi').StepUpPasswordCredentials) => {
     if (!stepUpChallenge) return;
     const code = stepUpCode.trim();
     const recoveryCode = stepUpRecoveryCode.trim().toUpperCase();
-    if (!code && !recoveryCode) {
+    if (!credentials && !code && !recoveryCode) {
       toast.error('Enter TOTP code or recovery code.');
       return;
     }
@@ -2418,6 +2380,7 @@ export default function ImportExport() {
       setStepUpBusy(true);
       await verifyStepUpChallenge({
         challengeId: stepUpChallenge.challengeId,
+        password: credentials ? { challenge: stepUpChallenge, credentials } : undefined,
         code: code || undefined,
         recoveryCode: recoveryCode || undefined,
       });
@@ -2463,6 +2426,8 @@ export default function ImportExport() {
   };
 
   const clearImportPreview = useCallback(() => {
+    setHasAnalyzed(false);
+    setAnalysisError('');
     setPreviewRows([]);
     setParseWarnings([]);
     setImportResult(null);
@@ -2471,28 +2436,33 @@ export default function ImportExport() {
 
   const clearSelectedImportFileBuffer = useCallback(() => {
     setSelectedFile(null);
-    if (importFileInputRef.current) {
-      importFileInputRef.current.value = '';
-    }
+    setBackupPassphrase('');
   }, []);
 
   const handleSourceSelect = (sourceId: ImportSourceId) => {
     const source = getSourceConfig(sourceId);
     setImportSource(source.id);
     setImportFileFormat((prev) => (source.formats.includes(prev) ? prev : source.formats[0]));
-    setSelectedFile(null);
+    clearSelectedImportFileBuffer();
     clearImportPreview();
   };
 
   const handleImportFileSelect = (file: File | null) => {
     if (!file) {
       clearSelectedImportFileBuffer();
+      clearImportPreview();
       return;
     }
-    if (!isLikelyValidForFormat(file, importFileFormat)) {
+    const isBackup = isLikelyValidForFormat(file, 'zkx');
+    if (!isBackup && !isLikelyValidForFormat(file, importFileFormat)) {
       toast.error(`Invalid file type. Please choose a ${importFileFormat.toUpperCase()} file.`);
       return;
     }
+    if (isBackup) {
+      setImportSource('zerokey_backup');
+      setImportFileFormat('zkx');
+    }
+    setBackupPassphrase('');
     setSelectedFile(file);
     clearImportPreview();
     appendLocalActivityEvent({
@@ -2502,17 +2472,12 @@ export default function ImportExport() {
       targetType: 'import_export',
       targetLabel: 'Import/Export',
       metadata: {
-        source: importSource,
-        fileFormat: importFileFormat,
-        parser: importFormat,
+        source: isBackup ? 'zerokey_backup' : importSource,
+        fileFormat: isBackup ? 'zkx' : importFileFormat,
+        parser: isBackup ? 'generic' : importFormat,
         fileName: file.name,
       },
     });
-  };
-
-  const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0] ?? null;
-    handleImportFileSelect(file);
   };
 
   const handleAnalyzeImport = async () => {
@@ -2520,13 +2485,28 @@ export default function ImportExport() {
       toast.error('Select a file first.');
       return;
     }
+    const isBackup = importFileFormat === 'zkx';
+    if (isBackup && (!isUnlocked || !backupPassphrase.trim())) {
+      toast.error('Unlock the vault and enter the backup passphrase.');
+      return;
+    }
 
+    clearImportPreview();
     setIsParsing(true);
-    setImportResult(null);
-    setImportProgress(0);
 
     try {
-      const parsed = await parseImportFile(selectedFile, importFormat, importFileFormat);
+      let parsed: ParseResult;
+      if (isBackup) {
+        const passphrase = backupPassphrase.trim();
+        setBackupPassphrase('');
+        const items = await decryptVaultBackup(await selectedFile.text(), passphrase);
+        parsed = {
+          rows: items.map((item, index) => ({ ...item, sourceIndex: index + 1, warnings: [], fromEncryptedBackup: true })),
+          warnings: [],
+        };
+      } else {
+        parsed = await parseImportFile(selectedFile, importFormat, importFileFormat);
+      }
       let analyzedRows = parsed.rows;
       const analysisWarnings = [...parsed.warnings];
       let duplicateDetected = 0;
@@ -2545,8 +2525,8 @@ export default function ImportExport() {
           const existingItems = await fetchDecryptedVaultItems();
           existingItemsForSecurity = existingItems;
           existingItems.forEach((item) => {
-            existingStrict.add(buildExistingVaultFingerprint(item));
-            existingSoft.add(buildExistingVaultSoftFingerprint(item));
+            existingStrict.add(isBackup ? buildBackupFingerprint(item) : buildExistingVaultFingerprint(item));
+            if (!isBackup) existingSoft.add(buildExistingVaultSoftFingerprint(item));
           });
         } catch {
           analysisWarnings.push('Duplicate pre-check unavailable right now (could not read existing vault).');
@@ -2560,7 +2540,7 @@ export default function ImportExport() {
 
         for (let index = 0; index < analyzedRows.length; index += 1) {
           const row = analyzedRows[index];
-          if (isImportRowEmpty(row)) {
+          if (!row.fromEncryptedBackup && isImportRowEmpty(row)) {
             continue;
           }
 
@@ -2576,9 +2556,8 @@ export default function ImportExport() {
 
           const isDuplicate = (
             existingStrict.has(draft.fingerprint)
-            || existingSoft.has(soft)
             || seenStrict.has(draft.fingerprint)
-            || seenSoft.has(soft)
+            || (!row.fromEncryptedBackup && (existingSoft.has(soft) || seenSoft.has(soft)))
           );
 
           if (isDuplicate) {
@@ -2691,6 +2670,8 @@ export default function ImportExport() {
         analysisWarnings.push('Pwned breach check unavailable right now. Import can continue, but breach visibility is partial.');
       }
 
+      setHasAnalyzed(true);
+      setAnalysisError('');
       setPreviewRows(analyzedRows);
       setParseWarnings(analysisWarnings);
 
@@ -2723,7 +2704,10 @@ export default function ImportExport() {
           warningCount: analysisWarnings.length,
         },
       });
-    } catch {
+    } catch (error) {
+      setAnalysisError(error instanceof VaultBackupError
+        ? error.message
+        : 'Unable to analyze this file. Check its source and format, then try again.');
       toast.error('Unable to parse file. Please verify format and retry.');
       pushTransmission('Import analysis failed due to parsing error.', 'error');
     } finally {
@@ -2796,9 +2780,10 @@ export default function ImportExport() {
     try {
       try {
         const existingItems = await fetchDecryptedVaultItems();
+        const restoringBackup = importFileFormat === 'zkx';
         existingItems.forEach((item) => {
-          knownStrictFingerprints.add(buildExistingVaultFingerprint(item));
-          knownSoftFingerprints.add(buildExistingVaultSoftFingerprint(item));
+          knownStrictFingerprints.add(restoringBackup ? buildBackupFingerprint(item) : buildExistingVaultFingerprint(item));
+          if (!restoringBackup) knownSoftFingerprints.add(buildExistingVaultSoftFingerprint(item));
         });
         pushTransmission(`Duplicate guard loaded (${existingItems.length} existing item(s)).`, 'info');
       } catch {
@@ -2808,7 +2793,7 @@ export default function ImportExport() {
       for (let index = 0; index < previewRows.length; index += 1) {
         const row = previewRows[index];
 
-        if (isImportRowEmpty(row)) {
+        if (!row.fromEncryptedBackup && isImportRowEmpty(row)) {
           skipped += 1;
           setImportProgress(Math.round(((index + 1) / previewRows.length) * 100));
           continue;
@@ -2824,7 +2809,7 @@ export default function ImportExport() {
           notes: draft.notes,
         });
 
-        if (knownStrictFingerprints.has(draft.fingerprint) || knownSoftFingerprints.has(softFingerprint)) {
+        if (knownStrictFingerprints.has(draft.fingerprint) || (!row.fromEncryptedBackup && knownSoftFingerprints.has(softFingerprint))) {
           skipped += 1;
           duplicateSkipped += 1;
           if (duplicateSkipped <= 5) {
@@ -2863,6 +2848,7 @@ export default function ImportExport() {
             favorite: draft.favorite,
             folder: encryptedFolder,
             wrappedItemKey: encryptor.wrappedItemKey,
+              rootGeneration: encryptor.rootGeneration,
             itemKeyWrapNonce: encryptor.itemKeyWrapNonce,
             itemEncVersion: encryptor.itemEncVersion,
           };
@@ -3036,7 +3022,6 @@ export default function ImportExport() {
       pushTransmission(`Export authorized for ~${exportWindowSeconds}s.`, 'info');
       pushTransmission('Fetching vault records for export...', 'info');
       const items = await fetchDecryptedVaultItems();
-      setLastExportCount(items.length);
       if (Date.now() > effectiveExpiresAtMs) {
         throw new Error('Export authorization expired before package generation. Retry export.');
       }
@@ -3081,7 +3066,7 @@ export default function ImportExport() {
           { expiresInMs: EXPORT_DOWNLOAD_BLOB_TTL_MS },
         );
       } else {
-        const encryptedEnvelope = await encryptExportPayload(
+        const encryptedEnvelope = await encryptVaultBackup(
           JSON.stringify(payload),
           encryptionPassphrase.trim(),
         );
@@ -3108,6 +3093,7 @@ export default function ImportExport() {
         },
       });
 
+      setLastExportCount(items.length);
       pushTransmission(`Export complete (${items.length} items, format: ${exportFormat}).`, 'success');
       toast.success(`Export ready: ${items.length} item(s).`);
       if (isPlainExport) {
@@ -3135,367 +3121,22 @@ export default function ImportExport() {
     }
   };
 
-  const canRunImport = previewHasRows && !isImporting && isUnlocked;
-
   return (
-    <div className="space-y-8 max-w-6xl mx-auto pb-10">
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6 px-2">
-        <div>
-          <h1 className="text-[28px] lg:text-[32px] font-bold text-white tracking-tight">
-            Import / Export
-          </h1>
-          <p className="text-gray-400 mt-2.5 text-[13px] font-medium tracking-wide">
-            Real credential migration flow with browser-side vault encryption
-          </p>
-        </div>
-
-        <div className="grid grid-cols-3 gap-3 min-w-[320px]">
-          <div className="rounded-2xl border border-white/5 bg-[#0d1117]/40 p-4">
-            <p className="text-[10px] text-gray-500 uppercase tracking-widest font-bold">Preview Rows</p>
-            <p className="text-2xl text-white font-black mt-1">{previewRows.length}</p>
-          </div>
-          <div className="rounded-2xl border border-white/5 bg-[#0d1117]/40 p-4">
-            <p className="text-[10px] text-gray-500 uppercase tracking-widest font-bold">Warnings</p>
-            <p className="text-2xl text-amber-300 font-black mt-1">{parseWarnings.length}</p>
-          </div>
-          <div className="rounded-2xl border border-white/5 bg-[#0d1117]/40 p-4">
-            <p className="text-[10px] text-gray-500 uppercase tracking-widest font-bold">Last Export</p>
-            <p className="text-2xl text-cyan-300 font-black mt-1">{lastExportCount}</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-        <section className="rounded-3xl border border-white/5 bg-[#0d1117]/40 p-6 space-y-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-bold text-white uppercase tracking-wide flex items-center gap-3.5">
-              <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-lg bg-gradient-to-br from-blue-500 to-indigo-600 shadow-blue-500/20">
-                <FileUp className="w-5 h-5 text-white" />
-              </div>
-              Import Vault Data
-            </h2>
-            {!isUnlocked && (
-              <span className="text-[10px] uppercase tracking-wider font-bold text-amber-300 border border-amber-500/20 bg-amber-500/10 rounded-full px-2 py-1">
-                Vault Locked
-              </span>
-            )}
-          </div>
-
-          <div className="space-y-2.5">
-            <label className="text-[11px] font-bold uppercase tracking-widest text-gray-500">Select Source</label>
-            <div className="max-h-[360px] overflow-y-auto pr-1 space-y-4 rounded-xl border border-white/10 bg-black/20 p-3">
-              {IMPORT_SOURCE_GROUPS.map((group) => (
-                <div key={group.id} className="space-y-2.5">
-                  <p className="text-[10px] font-bold uppercase tracking-widest text-slate-500">{group.label}</p>
-                  <div className="grid sm:grid-cols-2 gap-2.5">
-                    {group.sources.map((source) => (
-                      <button
-                        key={source.id}
-                        type="button"
-                        onClick={() => handleSourceSelect(source.id)}
-                        className={`text-left p-3.5 rounded-xl border transition-all ${importSource === source.id
-                          ? 'border-cyan-500/35 bg-cyan-500/10'
-                          : 'border-white/10 bg-white/[0.01] hover:bg-white/[0.04]'
-                          }`}
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <p className="text-[12px] font-semibold text-white">{source.label}</p>
-                          <span className="text-[10px] uppercase tracking-widest text-cyan-300">
-                            {source.formats.join('/')}
-                          </span>
-                        </div>
-                        <p className="text-[10px] text-gray-500 mt-1">{source.description}</p>
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="rounded-xl border border-white/10 bg-black/20 p-4 space-y-2.5">
-            <div className="flex items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-[11px] uppercase tracking-widest text-gray-500 font-bold">Current Import Config</p>
-                <p className="text-[14px] font-semibold text-white mt-1">
-                  {selectedSourceConfig.label} · {importFileFormat.toUpperCase()}
-                </p>
-                <p className="text-[11px] text-gray-500 mt-1 truncate">
-                  {selectedFile ? selectedFile.name : 'No file selected yet'}
-                </p>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {selectedSourceConfig.formats.map((formatType) => (
-                <button
-                  key={formatType}
-                  type="button"
-                  onClick={() => {
-                    setImportFileFormat(formatType);
-                    setSelectedFile(null);
-                    clearImportPreview();
-                  }}
-                  className={`px-3 py-1.5 rounded-lg border text-[10px] font-bold uppercase tracking-widest transition-all ${importFileFormat === formatType
-                    ? 'border-cyan-500/40 bg-cyan-500/15 text-cyan-200'
-                    : 'border-white/10 bg-white/[0.02] text-slate-300 hover:bg-white/[0.06]'
-                    }`}
-                >
-                  {formatType}
-                </button>
-              ))}
-            </div>
-            <div
-              role="button"
-              tabIndex={0}
-              onDragOver={(event) => {
-                event.preventDefault();
-              }}
-              onDrop={(event) => {
-                event.preventDefault();
-                handleImportFileSelect(event.dataTransfer.files?.[0] ?? null);
-              }}
-              onClick={() => importFileInputRef.current?.click()}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter' || event.key === ' ') {
-                  event.preventDefault();
-                  importFileInputRef.current?.click();
-                }
-              }}
-              className="rounded-xl border border-dashed border-cyan-500/35 bg-cyan-500/10 px-4 py-4 text-center cursor-pointer hover:bg-cyan-500/15 transition-colors"
-            >
-              <Upload className="w-5 h-5 text-cyan-300 mx-auto mb-1.5" />
-              <p className="text-[12px] font-semibold text-cyan-100">Click or drop file to upload</p>
-              <p className="text-[10px] text-cyan-200/70 mt-1">
-                Allowed: {importFileFormat.toUpperCase()} ({getAcceptedFileExtensions(importFileFormat)})
-              </p>
-              <input
-                ref={importFileInputRef}
-                type="file"
-                accept={getAcceptedFileExtensions(importFileFormat)}
-                onChange={handleFileChange}
-                className="hidden"
-              />
-            </div>
-            <p className="text-[10px] text-gray-500">
-              Parser mode: <span className="text-cyan-300 font-semibold">{importFormat}</span>
-            </p>
-            <p className="text-[10px] text-gray-500">
-              Raw import files are parsed client-side and are not uploaded as plain files.
-            </p>
-          </div>
-
-          <div className="flex gap-3">
-            <Button
-              variant="outline"
-              onClick={() => void handleAnalyzeImport()}
-              disabled={!selectedFile || isParsing || isImporting}
-              className="flex-1 h-11 border-white/10 bg-black/20 hover:bg-white/[0.06]"
-            >
-              {isParsing ? <RefreshCw className="w-4 h-4 mr-2 animate-spin" /> : <Upload className="w-4 h-4 mr-2" />}
-              {isParsing ? 'Analyzing...' : 'Analyze File'}
-            </Button>
-            <Button
-              onClick={() => void handleRunImport()}
-              disabled={!canRunImport}
-              className="flex-1 h-11 bg-cyan-600 hover:bg-cyan-500 text-[#04111f] font-bold"
-            >
-              {isImporting ? <RefreshCw className="w-4 h-4 mr-2 animate-spin" /> : <FileUp className="w-4 h-4 mr-2" />}
-              {isImporting ? 'Importing...' : 'Run Import'}
-            </Button>
-          </div>
-
-          {isImporting && (
-            <div className="space-y-2">
-              <div className="h-2 rounded-full bg-black/40 border border-white/10 overflow-hidden">
-                <div className="h-full bg-cyan-500 transition-all" style={{ width: `${importProgress}%` }} />
-              </div>
-              <p className="text-[11px] text-gray-400">Progress: {importProgress}%</p>
-            </div>
-          )}
-
-          {importResult && (
-            <div className="grid grid-cols-3 gap-3">
-              <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/10 p-3">
-                <p className="text-[10px] uppercase tracking-widest text-emerald-300">Created</p>
-                <p className="text-xl font-bold text-white">{importResult.created}</p>
-              </div>
-              <div className="rounded-xl border border-rose-500/20 bg-rose-500/10 p-3">
-                <p className="text-[10px] uppercase tracking-widest text-rose-300">Failed</p>
-                <p className="text-xl font-bold text-white">{importResult.failed}</p>
-              </div>
-              <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-3">
-                <p className="text-[10px] uppercase tracking-widest text-amber-300">Skipped</p>
-                <p className="text-xl font-bold text-white">{importResult.skipped}</p>
-              </div>
-            </div>
-          )}
-
-          {parseWarnings.length > 0 && (
-            <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 p-3 space-y-1">
-              <p className="text-[11px] font-bold uppercase tracking-widest text-amber-300 flex items-center gap-2">
-                <AlertTriangle className="w-3.5 h-3.5" />
-                Parse Warnings
-              </p>
-              <ul className="space-y-1 max-h-28 overflow-y-auto pr-1 text-[11px] text-amber-100/90">
-                {parseWarnings.map((warning) => (
-                  <li key={warning}>{warning}</li>
-                ))}
-              </ul>
-            </div>
-          )}
-
-          <div className="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2">
-            <p className="text-[11px] font-bold uppercase tracking-widest text-gray-500">Preview (Top 10)</p>
-            {previewTopRows.length > 0 ? (
-              <div className="max-h-56 overflow-y-auto pr-1 space-y-2">
-                {previewTopRows.map((row) => (
-                  <div key={`${row.sourceIndex}-${row.title}-${row.username}`} className="rounded-lg border border-white/5 bg-white/[0.01] p-2.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-[12px] font-semibold text-white truncate">{row.title || 'Untitled'}</p>
-                      <span className="text-[10px] text-gray-500">Row {row.sourceIndex}</span>
-                    </div>
-                    <p className="text-[11px] text-gray-400 truncate">{row.username || 'No username'}</p>
-                    {row.url && <p className="text-[11px] text-cyan-300 truncate">{row.url}</p>}
-                    {row.warnings.length > 0 && (
-                      <p className="text-[10px] text-amber-300 mt-1">{row.warnings.join(', ')}</p>
-                    )}
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[12px] text-gray-500">No preview yet. Analyze a file first.</p>
-            )}
-          </div>
-        </section>
-
-        <section className="rounded-3xl border border-white/5 bg-[#0d1117]/40 p-6 space-y-5">
-          <div className="flex items-center justify-between">
-            <h2 className="text-[15px] font-bold text-white uppercase tracking-wide flex items-center gap-3.5">
-              <div className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 shadow-lg bg-gradient-to-br from-emerald-500 to-teal-600 shadow-emerald-500/20">
-                <FileDown className="w-5 h-5 text-white" />
-              </div>
-              Export Vault Data
-            </h2>
-            <span className="text-[10px] uppercase tracking-wider font-bold text-cyan-300 border border-cyan-500/20 bg-cyan-500/10 rounded-full px-2 py-1">
-              End-to-End Aware
-            </span>
-          </div>
-
-          <div className="space-y-2">
-            <label className="text-[11px] font-bold uppercase tracking-widest text-gray-500">Export Format</label>
-            <div className="grid grid-cols-3 gap-2">
-              {EXPORT_FORMATS.map((format) => (
-                <button
-                  key={format.key}
-                  type="button"
-                  onClick={() => setExportFormat(format.key)}
-                  className={`text-left p-3 rounded-xl border transition-all ${exportFormat === format.key
-                    ? 'border-cyan-500/30 bg-cyan-500/10'
-                    : 'border-white/10 bg-white/[0.01] hover:bg-white/[0.03]'
-                    }`}
-                >
-                  <p className="text-[12px] font-semibold text-white">{format.label}</p>
-                  <p className="text-[10px] text-gray-500 mt-1">{format.desc}</p>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between rounded-xl border border-white/10 bg-black/20 p-3">
-            <div>
-              <p className="text-[12px] font-semibold text-gray-200">Include Notes</p>
-              <p className="text-[10px] text-gray-500">Include notes field in export payload</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setIncludeNotes((prev) => !prev)}
-              className={`h-7 w-14 rounded-full border transition-colors ${includeNotes ? 'bg-cyan-500/30 border-cyan-400/40' : 'bg-black/30 border-white/20'
-                }`}
-            >
-              <span
-                className={`block h-5 w-5 rounded-full bg-white transition-transform ${includeNotes ? 'translate-x-7' : 'translate-x-1'
-                  }`}
-              />
-            </button>
-          </div>
-
-          {(exportFormat === 'json' || exportFormat === 'csv') && (
-            <button
-              type="button"
-              onClick={() => setPlainExportAcknowledged((prev) => !prev)}
-              className={`w-full text-left rounded-xl border p-3 transition-colors ${
-                plainExportAcknowledged
-                  ? 'border-amber-400/40 bg-amber-500/12 text-amber-100'
-                  : 'border-amber-500/25 bg-amber-500/8 text-amber-200'
-              }`}
-            >
-              <p className="text-[11px] font-semibold uppercase tracking-widest">Plain Export Acknowledgement</p>
-              <p className="text-[11px] mt-1">
-                {plainExportAcknowledged
-                  ? 'Confirmed: I understand plain JSON/CSV exports can expose secrets if mishandled.'
-                  : 'Click to confirm you understand plain JSON/CSV exports contain readable secrets.'}
-              </p>
-            </button>
-          )}
-
-          {exportFormat === 'encrypted' && (
-            <div className="space-y-2">
-              <label htmlFor="encryption-passphrase" className="text-[11px] font-bold uppercase tracking-widest text-gray-500">
-                Export Passphrase
-              </label>
-              <Input
-                id="encryption-passphrase"
-                type="password"
-                value={encryptionPassphrase}
-                onChange={(event) => setEncryptionPassphrase(event.target.value)}
-                placeholder="Minimum 8 characters"
-                className="bg-black/20 border-white/10"
-              />
-              <p className="text-[10px] text-gray-500">This passphrase is required to decrypt the exported package.</p>
-            </div>
-          )}
-
-          <Button
-            onClick={() => void handleExport()}
-            disabled={isExporting}
-            className="w-full h-11 bg-cyan-600 hover:bg-cyan-500 text-[#04111f] font-bold"
-          >
-            {isExporting ? <RefreshCw className="w-4 h-4 mr-2 animate-spin" /> : <Download className="w-4 h-4 mr-2" />}
-            {isExporting ? 'Preparing Export...' : 'Export Vault'}
-          </Button>
-
-          <div className="rounded-xl border border-cyan-500/20 bg-cyan-500/10 p-3 text-[11px] text-cyan-100">
-            <p className="font-semibold mb-1 flex items-center gap-2">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              Export Security Notes
-            </p>
-            <p>Data decrypts in browser first. Encrypted export wraps the whole package with Argon2id + AES-256-GCM.</p>
-          </div>
-
-          <div className="rounded-xl border border-white/10 bg-black/20 p-3 space-y-2">
-            <p className="text-[11px] font-bold uppercase tracking-widest text-gray-500">Transmission Log</p>
-            {transmissionLog.length > 0 ? (
-              <div className="max-h-56 overflow-y-auto pr-1 space-y-2">
-                {transmissionLog.map((entry) => (
-                  <div
-                    key={entry.id}
-                    className={`rounded-lg border px-2.5 py-2 text-[11px] ${getStatusClass(entry.status)}`}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-semibold uppercase tracking-wider">{entry.status}</span>
-                      <span className="text-[10px] opacity-75">{entry.createdAt}</span>
-                    </div>
-                    <p className="mt-1">{entry.message}</p>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <p className="text-[12px] text-gray-500">No transmissions yet.</p>
-            )}
-          </div>
-        </section>
-      </div>
-
+    <div>
+      <ImportWorkspace sources={IMPORT_SOURCES} sourceId={importSource} fileFormat={importFileFormat}
+        selectedFile={selectedFile} accept={importFileFormat === 'zkx' ? '.zkx' : `${getAcceptedFileExtensions(importFileFormat)},.zkx`}
+        backupPassphrase={backupPassphrase} onBackupPassphrase={setBackupPassphrase}
+        onSource={handleSourceSelect} onFileFormat={format => { setImportFileFormat(format); clearSelectedImportFileBuffer(); clearImportPreview(); }}
+        onFile={handleImportFileSelect} onClear={() => { clearSelectedImportFileBuffer(); clearImportPreview(); }}
+        unlocked={isUnlocked} parsing={isParsing} importing={isImporting} exporting={isExporting} pendingVerification={Boolean(stepUpChallenge)}
+        analyzed={hasAnalyzed} analysisError={analysisError} rowCount={previewRows.length} flaggedRows={flaggedRows}
+        composition={importComposition} preview={previewTopRows} warnings={parseWarnings} progress={importProgress} result={importResult}
+        onAnalyze={() => void handleAnalyzeImport()} onImport={() => void handleRunImport()}
+        exportFormat={exportFormat} onExportFormat={format => { setExportFormat(format); setPlainExportAcknowledged(false); }}
+        includeNotes={includeNotes} onIncludeNotes={setIncludeNotes} passphrase={encryptionPassphrase} onPassphrase={setEncryptionPassphrase}
+        acknowledged={plainExportAcknowledged} onAcknowledge={setPlainExportAcknowledged} onExport={() => void handleExport()}
+        lastExportCount={lastExportCount} log={transmissionLog}
+      />
       <StepUpModal
         challenge={stepUpChallenge}
         busy={stepUpBusy}
@@ -3506,30 +3147,10 @@ export default function ImportExport() {
         onRecoveryCodeChange={setStepUpRecoveryCode}
         onToggleRecovery={() => setUseStepUpRecovery((prev) => !prev)}
         onCancel={resetStepUpState}
-        onVerifyCode={() => void handleVerifyStepUpCode()}
+        onVerifyCode={credentials => void handleVerifyStepUpCode(credentials)}
         onVerifyPasskey={() => void handleVerifyStepUpPasskey()}
         formatDateTime={formatDateTime}
       />
-
-      <AboutSection
-        title="About Import/Export"
-        description="Move credentials in and out without breaking your encrypted vault workflow."
-        bullets={[
-          'Import encrypts each row in browser before posting to /api/vault.',
-          'JSON and CSV exports are decrypted for portability and auditing.',
-          'Encrypted export produces passphrase-protected package for safer transfer.',
-        ]}
-      />
-
-      <div className="rounded-2xl border border-amber-500/20 bg-amber-500/10 p-4 text-amber-100 text-sm">
-        <p className="font-semibold mb-1 flex items-center gap-2">
-          <Lock className="w-4 h-4" />
-          Locked vault behavior
-        </p>
-        <p>
-          Import and export both require unlocked vault state. This prevents accidental server-side plaintext handling.
-        </p>
-      </div>
     </div>
   );
 }

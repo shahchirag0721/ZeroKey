@@ -164,18 +164,18 @@ async function run() {
             },
         });
 
-        const billingMutation = await request(`/api/admin/organizations/${organizationId}/billing/subscription`, {
-            method: 'PUT',
+        const billingMutation = await request(`/api/admin/organizations/${organizationId}/billing/invoices`, {
+            method: 'POST',
             headers: actor.writeHeaders,
             body: {
-                subscription: {
-                    planId: 'enterprise',
-                    status: 'active',
-                    seatLimit: 80,
-                },
+                status: 'draft',
+                amountDueCents: 2500,
+                notes: 'Synthetic audit export fixture',
             },
         });
-        assert.equal(billingMutation.status, 200, 'billing update should pass and emit audit log');
+        assert.equal(billingMutation.status, 201, 'allowed draft invoice creation should emit an audit log');
+        assert.equal(billingMutation.body?.invoice?.status, 'draft');
+        assert.equal(billingMutation.body?.invoice?.amountPaidCents, 0);
 
         const auditList = await request(`/api/admin/organizations/${organizationId}/audit?limit=20`, {
             headers: actor.readHeaders,
@@ -183,7 +183,7 @@ async function run() {
         assert.equal(auditList.status, 200, 'audit list should be accessible');
         assert.equal(Array.isArray(auditList.body?.events), true, 'audit list should return events array');
         assert.equal(
-            auditList.body.events.some((entry) => String(entry?.actionType || '') === 'admin_billing_subscription_updated'),
+            auditList.body.events.some((entry) => String(entry?.actionType || '') === 'admin_billing_invoice_created'),
             true,
             'audit list should include billing mutation event'
         );

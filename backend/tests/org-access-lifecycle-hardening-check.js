@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict');
+const { grantFixtureActions } = require('./fixtures/scopedStepUp');
 const crypto = require('node:crypto');
 const http = require('node:http');
 
@@ -237,6 +238,8 @@ async function runMemberStatusGuardScenario(suffix, entities) {
     const ownerMember = await seedMembership(org.id, ownerActor.userId, 'owner');
     const adminMember = await seedMembership(org.id, adminActor.userId, 'admin');
     const memberRecord = await seedMembership(org.id, memberActor.userId, 'member');
+    await grantFixtureActions(prisma, ownerActor, 'org_member_status_update');
+    await grantFixtureActions(prisma, adminActor, 'org_member_status_update');
 
     const adminSuspendOwner = await request(
         `/api/orgs/${org.id}/members/${ownerMember.id}/status`,
@@ -299,6 +302,7 @@ async function runSelfLeaveGuardScenario(suffix, entities) {
     entities.organizationIds.push(org.id);
 
     const primaryMembership = await seedMembership(org.id, ownerPrimary.userId, 'owner');
+    await grantFixtureActions(prisma, ownerPrimary, 'org_member_offboard');
 
     const lastOwnerLeave = await request(`/api/orgs/${org.id}/members/leave`, {
         method: 'POST',

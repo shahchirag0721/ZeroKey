@@ -1,5 +1,10 @@
-import { RefreshCw } from 'lucide-react';
+import type { ComponentType, ReactNode } from 'react';
+import { Mail, ShieldCheck } from 'lucide-react';
 import { Button } from '@/components/ui/button';
+import SyncIndicator from '@/components/ui/SyncIndicator';
+import ProductPictogram, { type ProductPictogramKind } from './ProductPictogram';
+import { OrganizationPageIntro } from './OrganizationPageIntro';
+import '@/styles/organization-section-headers.css';
 
 type OrganizationsHeaderOption = {
   id: string;
@@ -9,8 +14,9 @@ type OrganizationsHeaderOption = {
 
 interface OrganizationsSectionHeaderPanelProps {
   sectionLabel: string;
-  sectionPillClass: string;
+  pageLabel: string;
   sectionTitle: string;
+  sectionAccent: string;
   sectionSummary: string;
   isOrganizationsLoading: boolean;
   organizationCount: number;
@@ -23,12 +29,22 @@ interface OrganizationsSectionHeaderPanelProps {
   organizations: OrganizationsHeaderOption[];
   onSelectOrganizationId: (organizationId: string) => void;
   onRefreshOrganizations: () => void;
+  selectorRef?: (select: HTMLSelectElement | null) => void;
 }
+
+const sectionTones = {
+  Access: 'violet',
+  Vaults: 'mint',
+  Security: 'amber',
+  'Identity & Lifecycle': 'blue',
+  Settings: 'slate',
+} as const;
 
 export function OrganizationsSectionHeaderPanel({
   sectionLabel,
-  sectionPillClass,
+  pageLabel,
   sectionTitle,
+  sectionAccent,
   sectionSummary,
   isOrganizationsLoading,
   organizationCount,
@@ -41,64 +57,138 @@ export function OrganizationsSectionHeaderPanel({
   organizations,
   onSelectOrganizationId,
   onRefreshOrganizations,
+  selectorRef,
 }: OrganizationsSectionHeaderPanelProps) {
+  const tone = sectionTones[sectionLabel as keyof typeof sectionTones] ?? 'blue';
+
   return (
-    <div className="mb-5 space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <div className={`inline-flex rounded-full border px-2.5 py-1 text-[11px] font-semibold tracking-[0.12em] uppercase ${sectionPillClass}`}>
-            {sectionLabel}
-          </div>
-          <h2 className="mt-2 text-2xl font-semibold tracking-tight text-white">{sectionTitle}</h2>
-          <p className="mt-1 text-sm text-slate-300">{sectionSummary}</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="rounded-lg border border-white/10 bg-black/20 px-3 py-2 text-xs text-slate-200">
-            {isOrganizationsLoading ? 'Loading organizations...' : `Organizations: ${organizationCount}`}
-          </div>
+    <header className="zk-org-section-heading">
+      <OrganizationPageIntro label={pageLabel} title={sectionTitle} accent={sectionAccent} description={sectionSummary} tone={tone} />
+
+      <div className="zk-org-heading-toolbar">
+        <label className="zk-org-heading-locator">
+          <span>
+            Organization
+            <span className="zk-org-heading-count" aria-live="polite">
+              {isOrganizationsLoading ? 'Loading…' : `${organizationCount.toLocaleString()} available`}
+            </span>
+          </span>
+          <select
+            ref={selectorRef}
+            value={selectedOrganizationId}
+            onChange={(event) => onSelectOrganizationId(event.target.value)}
+            aria-label="Organization"
+          >
+            <option value="" disabled>Select organization</option>
+            {organizations.map((org) => (
+              <option key={org.id} value={org.id}>{org.name} ({org.role})</option>
+            ))}
+          </select>
+        </label>
+        <div className="zk-org-heading-actions">
           <Button
             type="button"
             variant="outline"
-            className={`h-9 px-3 text-xs ${
-              incomingInvitesCount > 0
-                ? 'border-cyan-400/50 bg-cyan-500/15 text-cyan-100 hover:bg-cyan-500/25'
-                : 'border-white/10 bg-slate-900/60 text-slate-200 hover:bg-slate-900'
-            }`}
+            className="zk-org-section-action"
+            data-highlight={incomingInvitesCount > 0}
+            aria-label={`Incoming invites: ${incomingInvitesCount.toLocaleString()}`}
             onClick={onOpenInviteRevoke}
           >
-            Incoming Invites: {incomingInvitesCount}
+            <Mail aria-hidden="true" />
+            Incoming invites
+            <span className="zk-org-heading-action-count" aria-hidden="true">{incomingInvitesCount.toLocaleString()}</span>
           </Button>
           {canOpenAdminConsole ? (
             <Button
               type="button"
               variant="outline"
-              className="h-9 border-indigo-400/35 bg-indigo-500/10 px-3 text-xs text-indigo-100 hover:bg-indigo-500/20"
+              className="zk-org-section-action"
               onClick={onOpenAdminConsole}
             >
+              <ShieldCheck aria-hidden="true" />
               {adminConsoleLinkLabel}
             </Button>
           ) : null}
-          <select
-            value={selectedOrganizationId}
-            onChange={(event) => onSelectOrganizationId(event.target.value)}
-            className="h-9 rounded-md border border-white/10 bg-slate-950/60 px-3 text-xs text-slate-200"
-          >
-            <option value="">Select Organization</option>
-            {organizations.map((org) => (
-              <option key={org.id} value={org.id}>{org.name} ({org.role})</option>
-            ))}
-          </select>
           <Button
             type="button"
             variant="outline"
-            className="h-9 border-white/10 bg-slate-900/60 px-3 text-xs text-slate-200 hover:bg-slate-900"
+            className="zk-org-section-action"
+            disabled={isOrganizationsLoading}
             onClick={onRefreshOrganizations}
           >
-            <RefreshCw className="h-3.5 w-3.5 mr-1.5" />
-            Refresh
+            <SyncIndicator busy={isOrganizationsLoading} />
+            {isOrganizationsLoading ? 'Refreshing…' : 'Refresh'}
           </Button>
         </div>
       </div>
+    </header>
+  );
+}
+
+interface OrganizationSectionNavigationProps {
+  label: string;
+  activeTab: string;
+  tabs: { tab: string; label: string; icon: ComponentType<{ className?: string }>; focus?: string }[];
+  onNavigateToTab: (tab: string, focus?: string) => void;
+  onPrefetchTab?: (tab: string) => void;
+  children?: ReactNode;
+}
+
+export function OrganizationSectionNavigation({
+  label,
+  activeTab,
+  tabs,
+  onNavigateToTab,
+  onPrefetchTab,
+  children,
+}: OrganizationSectionNavigationProps) {
+  return (
+    <div className="zk-org-section-nav">
+      <nav aria-label={label}>
+        {tabs.map(({ tab, label: tabLabel, icon: Icon, focus }) => (
+          <button
+            key={tab}
+            type="button"
+            aria-current={tab === activeTab ? 'page' : undefined}
+            onClick={() => onNavigateToTab(tab, focus)}
+            onMouseEnter={onPrefetchTab ? () => onPrefetchTab(tab) : undefined}
+            onFocus={onPrefetchTab ? () => onPrefetchTab(tab) : undefined}
+          >
+            <Icon className="zk-org-nav-icon" />
+            {tabLabel}
+          </button>
+        ))}
+      </nav>
+      {children}
     </div>
+  );
+}
+
+interface OrganizationSectionMetric {
+  label: string;
+  value: number | string;
+  art: ProductPictogramKind;
+  tone: 'blue' | 'mint' | 'amber' | 'rose' | 'slate';
+  score?: number;
+}
+
+export function OrganizationSectionMetrics({ label, metrics }: { label: string; metrics: OrganizationSectionMetric[] }) {
+  return (
+    <dl className="zk-org-section-metrics" aria-label={label}>
+      {metrics.map((metric) => (
+        <div className="zk-org-section-metric" data-org-tone={metric.tone} key={metric.label}>
+          <dt>
+            <ProductPictogram kind={metric.art} className="zk-pictogram-compact" />
+            {metric.label}
+          </dt>
+          <dd data-text={typeof metric.value === 'string' && metric.score === undefined}>
+            <span>{typeof metric.value === 'number' ? metric.value.toLocaleString() : metric.value}</span>
+            {metric.score !== undefined ? (
+              <meter min={0} max={100} value={metric.score} aria-label={metric.label} />
+            ) : null}
+          </dd>
+        </div>
+      ))}
+    </dl>
   );
 }

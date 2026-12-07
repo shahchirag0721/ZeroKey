@@ -41,7 +41,7 @@ function normalizeIsoDate(value, fallback = '') {
 function sanitizeOrganizationId(value) {
     const safe = sanitizeText(value, 120);
     if (!safe) return '';
-    if (!/^[a-zA-Z0-9_\-:.]+$/.test(safe)) return '';
+    if (!/^[a-zA-Z0-9_-]+$/.test(safe) || /^(con|prn|aux|nul|com[0-9]|lpt[0-9])$/i.test(safe)) return '';
     return safe;
 }
 
@@ -63,6 +63,7 @@ function sanitizeAnchorRecord(rawAnchor = {}) {
         logLength: clampInt(safe.logLength, 0, 10_000, 0),
         createdAt,
         anchorHash: sanitizeText(safe.anchorHash, 256),
+        ...(safe.hashVersion === undefined ? {} : { hashVersion: safe.hashVersion }),
     };
 }
 
@@ -285,22 +286,22 @@ async function readExternalAnchorRecords(organizationId, options = {}) {
         anchors.push(anchor);
     }
 
-    const dedupedAnchors = [];
-    const seenAnchorHashes = new Set();
-    for (const entry of anchors) {
-        const anchorHash = sanitizeText(entry.anchorHash, 256);
-        if (anchorHash && seenAnchorHashes.has(anchorHash)) {
-            continue;
-        }
-        if (anchorHash) {
-            seenAnchorHashes.add(anchorHash);
-        }
-        dedupedAnchors.push(entry);
+    if (parseErrorCount > 0) {
+        return {
+            ok: false,
+            error: 'External key transparency records failed integrity verification.',
+            code: 'ORG_INTEGRITY_ERROR',
+            anchors: [],
+            recordCount: lines.length,
+            parseErrorCount,
+            filePath,
+            exists,
+        };
     }
 
     return {
         ok: true,
-        anchors: dedupedAnchors,
+        anchors,
         recordCount: lines.length,
         parseErrorCount,
         filePath,
@@ -319,10 +320,21 @@ async function loadOrganizationRootContractFromExternalStore(organizationId, opt
             storageMode: 'external_error',
         };
     }
-    const rootContract = buildRootContractFromAnchors(readResult.anchors, {
-        nowIso,
-        fallbackRootHash,
-    });
+    let rootContract;
+    try {
+        rootContract = buildRootContractFromAnchors(readResult.anchors, { nowIso, fallbackRootHash });
+    } catch (error) {
+        if (error?.code !== 'ORG_INTEGRITY_ERROR') throw error;
+        return {
+            ...readResult,
+            ok: false,
+            error: 'External key transparency anchors failed integrity verification.',
+            code: error.code,
+            anchors: [],
+            rootContract: buildRootContractFromAnchors([], { nowIso, fallbackRootHash }),
+            storageMode: 'external_error',
+        };
+    }
     return {
         ok: true,
         rootContract,
@@ -368,22 +380,27 @@ async function appendOrganizationRootAnchorToExternalStore(organizationId, ancho
         ...options,
         fallbackRootHash: anchor.rootHash,
     });
-    if (existing.ok) {
-        const alreadyExists = existing.anchors.some(
-            (entry) => sanitizeText(entry.anchorHash, 256) === sanitizeText(anchor.anchorHash, 256)
-        );
-        if (alreadyExists) {
-            return {
-                ok: true,
-                alreadyAppended: true,
-                rootContract: existing.rootContract,
-                anchor: existing.anchors.find(
-                    (entry) => sanitizeText(entry.anchorHash, 256) === sanitizeText(anchor.anchorHash, 256)
-                ) || null,
-                storageMode: existing.storageMode,
-                filePath: existing.filePath,
-            };
-        }
+    if (!existing.ok) return existing;
+    const existingAnchor = existing.anchors.find((entry) => entry.anchorHash === anchor.anchorHash);
+    if (existingAnchor) {
+        return {
+            ok: true,
+            alreadyAppended: true,
+            rootContract: existing.rootContract,
+            anchor: existingAnchor,
+            storageMode: existing.storageMode,
+            filePath: existing.filePath,
+        };
+    }
+    try {
+        buildRootContractFromAnchors([...existing.anchors, anchor], { fallbackRootHash: anchor.rootHash });
+    } catch (error) {
+        if (error?.code !== 'ORG_INTEGRITY_ERROR') throw error;
+        return {
+            ok: false,
+            error: 'External key transparency append requires the next verified anchor.',
+            code: error.code,
+        };
     }
 
     const nowIso = normalizeIsoDate(options.nowIso, new Date().toISOString()) || new Date().toISOString();

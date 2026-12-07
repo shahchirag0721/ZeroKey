@@ -1,0 +1,65 @@
+.auth-visual.auth-story { padding: 22px 28px; }
+.auth-story .auth-visual-heading { margin-top: 0; animation: auth-story-enter .45s ease both; }
+.auth-story .auth-visual-heading h2 { min-height: 2.3em; margin-top: 12px; font-size: clamp(28px, 2.4vw, 34px); line-height: 1.15; font-weight: 400; }
+.auth-story .auth-visual-heading > p:last-child { max-width: 470px; min-height: 3em; margin-top: 10px; font-size: 14px; }
+.auth-visual.auth-story .auth-illustration { flex: 1 0 238px; height: 238px; min-height: 238px; max-height: 330px; margin: 12px 0; animation: auth-story-enter .5s ease both; }
+.auth-story .auth-feature { width: 100%; max-width: none; padding-top: 6px; margin-top: auto; }
+.auth-story .auth-feature-copy { min-height: 91px; }
+.auth-story .auth-feature h3 { font-weight: 500; font-size: 16px; margin-top: 6px; }
+.auth-story .auth-feature-copy > p { margin-top: 6px; line-height: 1.5; font-size: 12px; }
+.auth-story .auth-feature-dots { margin-top: 0; }
+.auth-story .auth-feature-controls { margin-top: 8px; }
+.auth-story .auth-visual-footer { margin-top: 10px; padding-top: 10px; }
+.auth-story-playback { display: flex; gap: 8px; }
+.auth-story-art { position: relative; width: min(100%, 470px); height: 100%; margin: auto; color: #233957; font-weight: 500; }
+.auth-story-halo { position: absolute; inset: 3% 9% 5%; border: 1px solid #bdd4ee; border-radius: 48%; background: #cfe2fd66; transform: rotate(-12deg); }
+.auth-story-art--login .auth-story-halo { background: #447aa32b; border-color: #76b4c759; }
+.auth-story-dot { position: absolute; top: 8%; right: 12%; width: 26px; height: 26px; border-radius: 50%; background: #7bcdd0; }
+.auth-story-spark { position: absolute; bottom: 22%; left: 2%; font-size: 28px; color: #568bbf; }
+.auth-story-card { position: absolute; background: #fff; border: 1px solid #c4d8ed; border-radius: 16px; box-shadow: 0 10px 20px #24446a0c; }
+.auth-story-main { width: 274px; min-height: 182px; padding: 18px; left: 50%; top: 45%; transform: translate(-57%, -50%) rotate(-3deg); z-index: 1; }
+.auth-story-card-heading { display: flex; align-items: center; gap: 9px; margin-bottom: 14px; }
+.auth-story-card-heading strong { font-size: 13px; }
+.auth-story-card svg { width: 20px; height: 20px; color: #2262b4; flex-shrink: 0; }
+.auth-story-icon { width: 34px; height: 34px; display: grid; place-items: center; background: #e7f0ff; border-radius: 10px; }
+.auth-story-entry { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-top: 1px solid #e9eef6; font-size: 12px; }
+.auth-story-entry > svg { width: 16px; height: 16px; }
+.auth-story-entry > svg:last-child, .auth-story-entry i { margin-left: auto; color: #237a63; font-style: normal; }
+.auth-story-float { right: 0; top: 47%; width: 138px; padding: 15px; z-index: 2; transform: rotate(6deg); animation: auth-story-float 6.5s ease-in-out infinite; }
+.auth-story-float span { display: block; margin-top: 8px; font-size: 11px; }
+.auth-story-payment { background: #e9f5f0; border-color: #b3d7c7; }
+.auth-story-payment strong { display: block; margin-top: 12px; font-size: 14px; letter-spacing: .06em; }
+.auth-story-note { background: #fff5db; border-color: #e9d9ad; }
+.auth-story-note i { display: block; height: 4px; border-radius: 3px; background: #decba0; margin-top: 9px; }
+.auth-story-note i:last-child { width: 65%; }
+.auth-story-key { background: #e3f2ee; border-color: #b1d3c9; text-align: center; }
+.auth-story-key svg { width: 34px; height: 34px; margin: auto; color: #22755f; }
+.auth-story-pill { position: absolute; z-index: 3; bottom: 0; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; padding: 8px 13px; border: 1px solid #d3e1ef; border-radius: 999px; background: #f7fbff; white-space: nowrap; font-size: 11px; color: #335576; }
+.auth-story-pill svg { width: 15px; height: 15px; }
+.auth-story-encryption > strong, .auth-story-recovery > strong { display: block; font-size: 15px; margin-top: 8px; }
+.auth-story-cipher { display: flex; align-items: center; justify-content: space-between; gap: 6px; background: #eff5fc; border-radius: 9px; padding: 14px 8px; margin-block: 12px; font: 10px/1.4 ui-monospace, monospace; }
+.auth-story-cipher svg { color: #22755f; }
+.auth-story-subtitle { display: block; font-size: 11px; color: #60728a; margin-top: 8px; }
+.auth-story-check { display: flex; align-items: center; gap: 7px; font-size: 11px; margin-top: 13px; }
+.auth-story-check svg { width: 14px; height: 14px; color: #237a63; }
+.auth-story-vault-door { margin: 12px auto; width: 108px; height: 88px; border: 6px double #9bbde7; border-radius: 14px; display: grid; place-items: center; background: #e7f0ff; }
+.auth-story-vault-door svg { width: 38px; height: 38px; }
+.auth-story-vault > .auth-story-subtitle, .auth-story-backup > .auth-story-subtitle { text-align: center; }
+.auth-story-phone { width: 92px; right: 3%; top: 30%; text-align: center; background: #e5f3f3; }
+.auth-story-phone > svg:first-child { width: 52px; height: 70px; margin: auto; }
+.auth-story-phone > svg:nth-child(2) { position: absolute; top: 38px; left: 34px; width: 21px; color: #22755f; }
+.auth-story-backup-path { display: flex; align-items: center; justify-content: center; gap: 15px; margin: 28px 0; color: #87add5; }
+.auth-story-backup-path svg { width: 40px; height: 40px; }
+@keyframes auth-story-enter { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes auth-story-float { 0%, 100% { transform: translateY(0) rotate(6deg); } 50% { transform: translateY(-6px) rotate(3deg); } }
+@media (min-width: 1024px) and (max-height: 800px) {
+  .auth-visual.auth-story { padding: 18px 26px; }
+  .auth-story .auth-visual-heading h2 { font-size: 28px; }
+  .auth-visual.auth-story .auth-illustration { flex-basis: 212px; height: 212px; min-height: 212px; margin-block: 8px; }
+  .auth-story .auth-feature-copy { min-height: 82px; }
+}
+@media (min-width: 1024px) and (max-height: 700px) {
+  .auth-story .auth-visual-heading > p:last-child { font-size: 13px; }
+  .auth-story .auth-visual-footer { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .auth-story *, .auth-story-art * { animation: none !important; transition: none !important; } }

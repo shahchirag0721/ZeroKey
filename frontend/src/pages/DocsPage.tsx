@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowUpRight,
@@ -212,6 +212,7 @@ export default function DocsPage() {
   const location = useLocation();
   const navigate = useNavigate();
   const [query, setQuery] = useState('');
+  const searchInput = useRef<HTMLInputElement>(null);
   const activeSlug = slug || DOCS_DEFAULT_SLUG;
   const article = getDocsArticle(activeSlug) || getDocsArticle(DOCS_DEFAULT_SLUG);
 
@@ -244,65 +245,81 @@ export default function DocsPage() {
   };
 
   useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey) return;
+      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      searchInput.current?.focus();
+    };
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
+
+  useEffect(() => {
     if (!location.hash) return;
     const sectionId = decodeURIComponent(location.hash.slice(1));
     const handle = window.requestAnimationFrame(() => {
       const element = document.getElementById(sectionId);
       if (!element) return;
-      element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      element.scrollIntoView({ behavior: reduceMotion ? 'instant' : 'smooth', block: 'start' });
     });
     return () => window.cancelAnimationFrame(handle);
   }, [activeSlug, location.hash]);
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-[#040b18] pt-24 text-slate-100">
+    <main className="relative min-h-screen overflow-hidden bg-card pt-24 text-foreground">
       <div className="pointer-events-none absolute -top-32 left-1/3 h-72 w-72 rounded-full bg-cyan-500/25 blur-[120px]" />
       <div className="pointer-events-none absolute top-40 -right-16 h-96 w-96 rounded-full bg-blue-600/20 blur-[130px]" />
 
       <div className="relative mx-auto max-w-[1600px] px-3 pb-16 sm:px-4 lg:px-6">
-        <div className="rounded-2xl border border-white/10 bg-[#061124]/88 shadow-[0_24px_100px_rgba(0,0,0,0.45)] backdrop-blur-xl">
-          <header className="border-b border-white/10 px-4 py-4 sm:px-6">
+        <div className="rounded-2xl border border-border bg-card shadow-sm backdrop-blur-xl">
+          <header className="border-b border-border px-4 py-4 sm:px-6">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-4">
                 <Link to="/" className="inline-flex">
                   <BrandLogo
                     size="sm"
                     text="ZeroKey Docs"
-                    textClassName="text-xl font-bold text-white bg-none bg-clip-border"
+                    textClassName="text-xl font-bold text-foreground bg-none bg-clip-border"
                   />
                 </Link>
-                <div className="hidden items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-[0.72rem] font-bold uppercase tracking-[0.14em] text-cyan-300 sm:inline-flex">
+                <div className="hidden items-center gap-2 rounded-full border border-border bg-muted px-3 py-1.5 text-[0.72rem] font-bold uppercase tracking-[0.14em] text-cyan-700 sm:inline-flex">
                   <BookOpen className="h-3.5 w-3.5" />
                   Knowledge Base
                 </div>
               </div>
 
               <div className="relative w-full max-w-xl sm:w-auto sm:min-w-[420px]">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
                 <input
+                  ref={searchInput}
+                  type="search"
+                  aria-label="Search ZeroKey documentation"
+                  aria-keyshortcuts="Control+K Meta+K"
                   value={query}
                   onChange={(event) => setQuery(event.target.value)}
                   placeholder="Search docs, flows, security controls..."
-                  className="h-11 w-full rounded-xl border border-white/15 bg-[#0a162e]/90 pl-10 pr-24 text-sm text-slate-100 outline-none ring-cyan-400/40 placeholder:text-slate-400 focus:ring-2"
+                  className="h-11 w-full rounded-xl border border-border bg-card pl-10 pr-24 text-sm text-foreground outline-none ring-cyan-400/40 placeholder:text-muted-foreground focus:ring-2"
                 />
-                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md border border-white/15 px-2 py-0.5 text-[0.63rem] font-bold uppercase tracking-[0.12em] text-slate-400">
-                  Ctrl + K
+                <span className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 rounded-md border border-border px-2 py-0.5 text-[0.63rem] font-bold uppercase tracking-[0.12em] text-muted-foreground">
+                  Ctrl / Cmd + K
                 </span>
 
                 {searchResults.length > 0 && (
-                  <div className="absolute left-0 right-0 z-30 mt-2 overflow-hidden rounded-xl border border-white/15 bg-[#08142a]/98 shadow-2xl">
+                  <div className="absolute left-0 right-0 z-30 mt-2 overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
                     {searchResults.map((result) => (
                       <button
                         key={result.slug}
                         type="button"
-                        className="flex w-full items-start justify-between gap-3 border-b border-white/5 px-3 py-3 text-left hover:bg-cyan-500/10"
+                        className="flex w-full items-start justify-between gap-3 border-b border-border px-3 py-3 text-left hover:bg-cyan-500/10"
                         onClick={() => handleSearchSelect(result.slug)}
                       >
                         <div>
-                          <p className="text-sm font-semibold text-slate-100">{result.title}</p>
-                          <p className="mt-1 text-xs text-slate-400">{result.summary}</p>
+                          <p className="text-sm font-semibold text-foreground">{result.title}</p>
+                          <p className="mt-1 text-xs text-muted-foreground">{result.summary}</p>
                         </div>
-                        <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-slate-400" />
+                        <ChevronRight className="mt-1 h-4 w-4 shrink-0 text-muted-foreground" />
                       </button>
                     ))}
                   </div>
@@ -312,24 +329,8 @@ export default function DocsPage() {
           </header>
 
           <div className="grid min-h-[calc(100vh-150px)] grid-cols-1 lg:grid-cols-[300px_1fr] xl:grid-cols-[300px_1fr_280px]">
-            <aside className="border-r border-white/10 bg-[#081225]/70 p-4 lg:sticky lg:top-24 lg:h-[calc(100vh-120px)] lg:overflow-auto">
-              <div className="mb-3 inline-flex rounded-xl border border-white/10 bg-white/[0.03] p-1">
-                <button
-                  type="button"
-                  className="rounded-lg bg-cyan-500/20 px-3 py-1.5 text-xs font-bold uppercase tracking-[0.12em] text-cyan-300"
-                >
-                  Docs
-                </button>
-                <button
-                  type="button"
-                  className="rounded-lg px-3 py-1.5 text-xs font-bold uppercase tracking-[0.12em] text-slate-400 hover:bg-white/[0.06] hover:text-slate-200"
-                  onClick={() => toast.info('Courses module can be added next as dedicated learning tracks.')}
-                >
-                  Courses
-                </button>
-              </div>
-
-              <div className="mb-4 flex items-center gap-2 rounded-xl border border-cyan-400/20 bg-cyan-500/10 px-3 py-2 text-xs font-bold uppercase tracking-[0.14em] text-cyan-300">
+            <aside className="border-r border-border bg-card p-4 lg:sticky lg:top-24 lg:h-[calc(100vh-120px)] lg:overflow-auto">
+              <div className="mb-4 flex items-center gap-2 rounded-xl border border-cyan-400/20 bg-cyan-500/10 px-3 py-2 text-xs font-bold uppercase tracking-[0.14em] text-cyan-700">
                 <Compass className="h-3.5 w-3.5" />
                 Docs Navigation
               </div>
@@ -338,9 +339,9 @@ export default function DocsPage() {
                 {DOCS_CATEGORIES.map((category) => {
                   const docs = getDocsArticlesByCategory(category.id);
                   return (
-                    <section key={category.id} className="rounded-xl border border-white/10 bg-white/[0.02] p-3">
-                      <h3 className="text-sm font-bold text-white">{category.title}</h3>
-                      <p className="mt-1 text-[0.72rem] leading-relaxed text-slate-400">{category.description}</p>
+                    <section key={category.id} className="rounded-xl border border-border bg-muted p-3">
+                      <h3 className="text-sm font-bold text-foreground">{category.title}</h3>
+                      <p className="mt-1 text-[0.72rem] leading-relaxed text-muted-foreground">{category.description}</p>
                       <div className="mt-3 space-y-1.5">
                         {docs.map((doc) => {
                           const active = doc.slug === activeSlug;
@@ -350,8 +351,8 @@ export default function DocsPage() {
                               to={`/docs/${doc.slug}`}
                               className={`block rounded-lg px-2.5 py-2 text-sm transition-colors ${
                                 active
-                                  ? 'border border-cyan-400/30 bg-cyan-500/15 text-cyan-200'
-                                  : 'text-slate-300 hover:bg-white/8 hover:text-white'
+                                  ? 'border border-cyan-400/30 bg-cyan-500/15 text-cyan-700'
+                                  : 'text-muted-foreground hover:bg-muted hover:text-foreground'
                               }`}
                             >
                               {doc.title}
@@ -365,33 +366,33 @@ export default function DocsPage() {
               </div>
             </aside>
 
-            <article className="border-r border-white/10 p-5 sm:p-8 lg:p-10">
+            <article className="border-r border-border p-5 sm:p-8 lg:p-10">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="rounded-full border border-emerald-400/25 bg-emerald-500/12 px-3 py-1 text-[0.66rem] font-bold uppercase tracking-[0.14em] text-emerald-300">
+                <span className="rounded-full border border-emerald-400/25 bg-emerald-500/12 px-3 py-1 text-[0.66rem] font-bold uppercase tracking-[0.14em] text-emerald-700">
                   Detailed Guide
                 </span>
                 {article && (
-                  <span className="rounded-full border border-white/15 bg-white/[0.05] px-3 py-1 text-[0.66rem] font-bold uppercase tracking-[0.14em] text-slate-300">
+                  <span className="rounded-full border border-border bg-muted px-3 py-1 text-[0.66rem] font-bold uppercase tracking-[0.14em] text-muted-foreground">
                     Updated {article.updatedAt}
                   </span>
                 )}
               </div>
 
-              <h1 className="mt-5 text-3xl font-extrabold leading-tight text-white sm:text-5xl">
+              <h1 className="mt-5 text-3xl font-extrabold leading-tight text-foreground sm:text-5xl">
                 {pageTitle}
               </h1>
 
               {article && (
                 <>
-                  <p className="mt-5 max-w-4xl text-base leading-relaxed text-slate-300 sm:text-lg">
+                  <p className="mt-5 max-w-4xl text-base leading-relaxed text-muted-foreground sm:text-lg">
                     {article.summary}
                   </p>
 
-                  <div className="mt-4 rounded-xl border border-white/10 bg-white/[0.03] px-4 py-3 text-sm text-slate-300">
-                    <span className="font-semibold text-white">Audience:</span> {article.audience}
+                  <div className="mt-4 rounded-xl border border-border bg-muted px-4 py-3 text-sm text-muted-foreground">
+                    <span className="font-semibold text-foreground">Audience:</span> {article.audience}
                   </div>
 
-                  <figure className="mt-6 overflow-hidden rounded-2xl border border-cyan-400/20 bg-[#0a1529]">
+                  <figure className="mt-6 overflow-hidden rounded-2xl border border-cyan-400/20 bg-card">
                     <div className="relative">
                       <img
                         src={currentVisual.src}
@@ -401,14 +402,14 @@ export default function DocsPage() {
                       />
                       <div className="pointer-events-none absolute inset-x-0 bottom-0 h-16 bg-gradient-to-t from-[#061124] to-transparent" />
                     </div>
-                    <figcaption className="px-4 pt-3 text-sm text-slate-300">
+                    <figcaption className="px-4 pt-3 text-sm text-muted-foreground">
                       {currentVisual.caption}
                     </figcaption>
                     <div className="flex flex-wrap gap-2 px-4 pb-4 pt-2">
                       {currentVisual.tags.map((tag) => (
                         <span
                           key={tag}
-                          className="rounded-full border border-cyan-400/20 bg-cyan-500/10 px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.1em] text-cyan-200"
+                          className="rounded-full border border-cyan-400/20 bg-cyan-500/10 px-2.5 py-1 text-[0.68rem] font-semibold uppercase tracking-[0.1em] text-cyan-700"
                         >
                           {tag}
                         </span>
@@ -417,8 +418,8 @@ export default function DocsPage() {
                   </figure>
 
                   {currentVisual.screenshotSrc && (
-                    <figure className="mt-5 overflow-hidden rounded-2xl border border-emerald-400/20 bg-[#091625]">
-                      <div className="border-b border-white/10 bg-emerald-500/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.12em] text-emerald-200">
+                    <figure className="mt-5 overflow-hidden rounded-2xl border border-emerald-400/20 bg-card">
+                      <div className="border-b border-border bg-emerald-500/10 px-4 py-2 text-xs font-semibold uppercase tracking-[0.12em] text-emerald-700">
                         Live Product Screen
                       </div>
                       <img
@@ -427,7 +428,7 @@ export default function DocsPage() {
                         loading="lazy"
                         className="h-auto w-full object-cover"
                       />
-                      <figcaption className="px-4 py-3 text-sm text-slate-300">
+                      <figcaption className="px-4 py-3 text-sm text-muted-foreground">
                         {currentVisual.screenshotCaption || 'Real UI capture for this topic.'}
                       </figcaption>
                     </figure>
@@ -438,18 +439,18 @@ export default function DocsPage() {
               <div className="mt-10 space-y-10">
                 {currentSections.map((section) => (
                   <section id={section.id} key={section.id} className="scroll-mt-28">
-                    <h2 className="text-2xl font-bold text-white">{section.title}</h2>
+                    <h2 className="text-2xl font-bold text-foreground">{section.title}</h2>
                     <div className="mt-4 space-y-4">
                       {section.paragraphs.map((paragraph) => (
-                        <p key={paragraph} className="text-[1.02rem] leading-relaxed text-slate-200">
+                        <p key={paragraph} className="text-[1.02rem] leading-relaxed text-foreground">
                           {paragraph}
                         </p>
                       ))}
                     </div>
                     {section.bullets && section.bullets.length > 0 && (
-                      <ul className="mt-4 space-y-2 rounded-xl border border-white/10 bg-[#0a1429]/90 p-4">
+                      <ul className="mt-4 space-y-2 rounded-xl border border-border bg-card p-4">
                         {section.bullets.map((bullet) => (
-                          <li key={bullet} className="flex items-start gap-2 text-sm text-slate-200">
+                          <li key={bullet} className="flex items-start gap-2 text-sm text-foreground">
                             <span className="mt-1 inline-flex h-1.5 w-1.5 shrink-0 rounded-full bg-cyan-300" />
                             <span>{bullet}</span>
                           </li>
@@ -465,20 +466,20 @@ export default function DocsPage() {
               <button
                 type="button"
                 onClick={handleCopyPageLink}
-                className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-white/15 bg-white/[0.03] px-3 py-2.5 text-sm font-semibold text-slate-100 hover:bg-white/[0.08]"
+                className="mb-4 flex w-full items-center justify-center gap-2 rounded-xl border border-border bg-muted px-3 py-2.5 text-sm font-semibold text-foreground hover:bg-muted"
               >
                 <Clipboard className="h-4 w-4" />
                 Copy page link
               </button>
 
-              <section className="rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-                <h3 className="text-sm font-bold uppercase tracking-[0.12em] text-cyan-300">On This Page</h3>
+              <section className="rounded-2xl border border-border bg-muted p-4">
+                <h3 className="text-sm font-bold uppercase tracking-[0.12em] text-cyan-700">On This Page</h3>
                 <div className="mt-3 space-y-2">
                   {currentSections.map((section) => (
                     <a
                       key={section.id}
                       href={`#${section.id}`}
-                      className="block rounded-lg px-2 py-1.5 text-sm text-slate-300 hover:bg-white/[0.08] hover:text-white"
+                      className="block rounded-lg px-2 py-1.5 text-sm text-muted-foreground hover:bg-muted hover:text-foreground"
                     >
                       {section.title}
                     </a>
@@ -486,27 +487,27 @@ export default function DocsPage() {
                 </div>
               </section>
 
-              <section className="mt-4 rounded-2xl border border-white/10 bg-white/[0.03] p-4">
-                <h3 className="text-sm font-bold uppercase tracking-[0.12em] text-cyan-300">Quick Actions</h3>
+              <section className="mt-4 rounded-2xl border border-border bg-muted p-4">
+                <h3 className="text-sm font-bold uppercase tracking-[0.12em] text-cyan-700">Quick Actions</h3>
                 <div className="mt-3 space-y-2 text-sm">
-                  <Link to="/signup" className="flex items-center justify-between rounded-lg px-2 py-1.5 text-slate-200 hover:bg-white/[0.08]">
+                  <Link to="/signup" className="flex items-center justify-between rounded-lg px-2 py-1.5 text-foreground hover:bg-muted">
                     Create account
-                    <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
+                    <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
                   </Link>
-                  <Link to="/login" className="flex items-center justify-between rounded-lg px-2 py-1.5 text-slate-200 hover:bg-white/[0.08]">
+                  <Link to="/login" className="flex items-center justify-between rounded-lg px-2 py-1.5 text-foreground hover:bg-muted">
                     Open login
-                    <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
+                    <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
                   </Link>
-                  <a href="/#pricing" className="flex items-center justify-between rounded-lg px-2 py-1.5 text-slate-200 hover:bg-white/[0.08]">
+                  <a href="/#pricing" className="flex items-center justify-between rounded-lg px-2 py-1.5 text-foreground hover:bg-muted">
                     See plans
-                    <ArrowUpRight className="h-3.5 w-3.5 text-slate-400" />
+                    <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground" />
                   </a>
                 </div>
               </section>
 
               <section className="mt-4 rounded-2xl border border-emerald-400/20 bg-emerald-500/10 p-4">
-                <h3 className="text-sm font-bold uppercase tracking-[0.12em] text-emerald-300">Docs Scope</h3>
-                <p className="mt-2 text-xs leading-relaxed text-emerald-200/90">
+                <h3 className="text-sm font-bold uppercase tracking-[0.12em] text-emerald-700">Docs Scope</h3>
+                <p className="mt-2 text-xs leading-relaxed text-emerald-700">
                   This docs center describes implemented product behavior, user flows, and security controls so users can understand the platform deeply.
                 </p>
               </section>
@@ -516,7 +517,7 @@ export default function DocsPage() {
       </div>
 
       {DOCS_ARTICLES.length === 0 && (
-        <div className="px-6 py-20 text-center text-slate-300">No docs available.</div>
+        <div className="px-6 py-20 text-center text-muted-foreground">No docs available.</div>
       )}
     </main>
   );

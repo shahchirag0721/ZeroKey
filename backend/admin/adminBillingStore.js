@@ -1,3 +1,6 @@
+const { usesPostgresql, queryStore, executeStore } = require('../prisma/storeSql');
+const { createHash } = require('node:crypto');
+
 const ADMIN_BILLING_SUBSCRIPTION_TABLE_NAME = 'AdminBillingSubscription';
 const ADMIN_BILLING_INVOICE_TABLE_NAME = 'AdminBillingInvoice';
 const ADMIN_BILLING_WEBHOOK_EVENT_TABLE_NAME = 'AdminBillingWebhookEvent';
@@ -20,6 +23,7 @@ function clampInt(value, min, max, fallback = min) {
 }
 
 function normalizeIsoDateOrEmpty(value) {
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString();
     const safe = String(value || '').trim();
     if (!safe) return '';
     const date = new Date(safe);
@@ -48,6 +52,27 @@ function safeJsonString(value, fallback = '[]') {
     } catch {
         return fallback;
     }
+}
+
+function scopedStorageId(prefix, organizationId, externalId) {
+    const digest = createHash('sha256').update(JSON.stringify([organizationId, externalId])).digest('base64url');
+    return `${prefix}_${digest}`;
+}
+
+function normalizePaymentMethods(value) {
+    if (!Array.isArray(value)) return [];
+    return value.slice(0, 25).map((entry, index) => {
+        const row = toObjectOrEmpty(entry);
+        return {
+            id: sanitizeText(row.id, 120) || `pm_${index + 1}`,
+            brand: sanitizeText(row.brand, 40).toLowerCase() || 'card',
+            last4: /^[0-9]{4}$/.test(row.last4) ? row.last4 : '',
+            expMonth: clampInt(row.expMonth, 1, 12, 12),
+            expYear: clampInt(row.expYear, 2024, 2100, new Date().getFullYear() + 1),
+            isDefault: row.isDefault === true,
+            status: sanitizeText(row.status, 20).toLowerCase() || 'active',
+        };
+    });
 }
 
 function normalizeCurrencyCode(value) {
@@ -145,7 +170,7 @@ function normalizeBillingState(value = {}) {
     return {
         subscription: normalizeSubscription(payload.subscription),
         invoices: invoices.map((row, index) => normalizeInvoice(row, index)).slice(0, 200),
-        paymentMethods: Array.isArray(payload.paymentMethods) ? payload.paymentMethods.slice(0, 25) : [],
+        paymentMethods: normalizePaymentMethods(payload.paymentMethods),
         webhookEvents: webhookEvents.map((row, index) => normalizeWebhookEvent(row, index)).slice(0, 250),
         providerSync: normalizeProviderSync(payload.providerSync),
         reconciliationHistory: reconciliationHistory.map((row, index) => normalizeReconciliationRun(row, index)).slice(0, 30),
@@ -173,7 +198,7 @@ function normalizeSubscriptionFromSqlRow(row) {
 function normalizeInvoiceFromSqlRow(row, index = 0) {
     const safe = toObjectOrEmpty(row);
     return normalizeInvoice({
-        id: safe.id,
+        id: safe.externalId ?? safe.id,
         number: safe.number,
         status: safe.status,
         amountDueCents: safe.amountDueCents,
@@ -205,7 +230,7 @@ function normalizeWebhookEventFromSqlRow(row, index = 0) {
 function normalizeReconciliationRunFromSqlRow(row, index = 0) {
     const safe = toObjectOrEmpty(row);
     return normalizeReconciliationRun({
-        runId: safe.id,
+        runId: safe.externalId ?? safe.id,
         mode: safe.mode,
         status: safe.status,
         generatedAt: safe.generatedAt,
@@ -234,6 +259,7 @@ function normalizeProviderSyncFromSqlRow(row) {
 }
 
 async function ensureAdminBillingTables(tx) {
+    if (usesPostgresql()) return;
     await tx.$executeRawUnsafe(`
 CREATE TABLE IF NOT EXISTS "${ADMIN_BILLING_SUBSCRIPTION_TABLE_NAME}" (
   "organizationId" TEXT PRIMARY KEY,
@@ -247,6 +273,7 @@ CREATE TABLE IF NOT EXISTS "${ADMIN_BILLING_SUBSCRIPTION_TABLE_NAME}" (
   "currentPeriodStart" DATETIME,
   "currentPeriodEnd" DATETIME,
   "trialEndsAt" DATETIME,
+  "paymentMethodsJson" TEXT,
   "createdAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   "updatedAt" DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
   FOREIGN KEY ("organizationId") REFERENCES "Organization"("id") ON DELETE CASCADE
@@ -255,6 +282,7 @@ CREATE TABLE IF NOT EXISTS "${ADMIN_BILLING_SUBSCRIPTION_TABLE_NAME}" (
 CREATE TABLE IF NOT EXISTS "${ADMIN_BILLING_INVOICE_TABLE_NAME}" (
   "id" TEXT PRIMARY KEY,
   "organizationId" TEXT NOT NULL,
+  "externalId" TEXT,
   "number" TEXT NOT NULL,
   "status" TEXT NOT NULL DEFAULT 'open',
   "amountDueCents" INTEGER NOT NULL DEFAULT 0,
@@ -289,6 +317,7 @@ CREATE TABLE IF NOT EXISTS "${ADMIN_BILLING_WEBHOOK_EVENT_TABLE_NAME}" (
 CREATE TABLE IF NOT EXISTS "${ADMIN_BILLING_RECONCILIATION_RUN_TABLE_NAME}" (
   "id" TEXT PRIMARY KEY,
   "organizationId" TEXT NOT NULL,
+  "externalId" TEXT,
   "mode" TEXT NOT NULL DEFAULT 'preview',
   "status" TEXT NOT NULL DEFAULT 'healthy',
   "generatedAt" DATETIME,
@@ -333,28 +362,50 @@ CREATE TABLE IF NOT EXISTS "${ADMIN_BILLING_PROVIDER_SYNC_TABLE_NAME}" (
     );
 }
 
+async function ensureBillingWriteColumns(tx) {
+    if (usesPostgresql()) return;
+    for (const [tableName, columnName] of [
+        [ADMIN_BILLING_SUBSCRIPTION_TABLE_NAME, 'paymentMethodsJson'],
+        [ADMIN_BILLING_INVOICE_TABLE_NAME, 'externalId'],
+        [ADMIN_BILLING_RECONCILIATION_RUN_TABLE_NAME, 'externalId'],
+    ]) {
+        const columns = await tx.$queryRawUnsafe(`PRAGMA table_info("${tableName}")`);
+        if (!columns.some((column) => column.name === columnName)) {
+            await tx.$executeRawUnsafe(`ALTER TABLE "${tableName}" ADD COLUMN "${columnName}" TEXT`);
+        }
+    }
+    await tx.$executeRawUnsafe(
+        `CREATE UNIQUE INDEX IF NOT EXISTS "AdminBillingInvoice_organizationId_externalId_key"
+         ON "${ADMIN_BILLING_INVOICE_TABLE_NAME}" ("organizationId", "externalId")`
+    );
+    await tx.$executeRawUnsafe(
+        `CREATE UNIQUE INDEX IF NOT EXISTS "AdminBillingReconciliationRun_organizationId_externalId_key"
+         ON "${ADMIN_BILLING_RECONCILIATION_RUN_TABLE_NAME}" ("organizationId", "externalId")`
+    );
+}
+
 async function getAdminBillingStateFromStore(tx, organizationId) {
     const orgId = sanitizeText(organizationId, 120);
     if (!orgId) return null;
     await ensureAdminBillingTables(tx);
     const [subscriptionRows, invoiceRows, webhookRows, reconciliationRows, providerSyncRows] = await Promise.all([
-        tx.$queryRawUnsafe(
+        queryStore(tx,
             `SELECT * FROM "${ADMIN_BILLING_SUBSCRIPTION_TABLE_NAME}" WHERE "organizationId" = ? LIMIT 1`,
             orgId
         ),
-        tx.$queryRawUnsafe(
-            `SELECT * FROM "${ADMIN_BILLING_INVOICE_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "issuedAt" DESC, "createdAt" DESC, "id" DESC LIMIT 200`,
+        queryStore(tx,
+            `SELECT * FROM "${ADMIN_BILLING_INVOICE_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "issuedAt" DESC NULLS LAST, "createdAt" DESC, "id" DESC LIMIT 200`,
             orgId
         ),
-        tx.$queryRawUnsafe(
-            `SELECT * FROM "${ADMIN_BILLING_WEBHOOK_EVENT_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "processedAt" DESC, "createdAt" DESC, "id" DESC LIMIT 250`,
+        queryStore(tx,
+            `SELECT * FROM "${ADMIN_BILLING_WEBHOOK_EVENT_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "processedAt" DESC NULLS LAST, "createdAt" DESC, "id" DESC LIMIT 250`,
             orgId
         ),
-        tx.$queryRawUnsafe(
-            `SELECT * FROM "${ADMIN_BILLING_RECONCILIATION_RUN_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "generatedAt" DESC, "createdAt" DESC, "id" DESC LIMIT 30`,
+        queryStore(tx,
+            `SELECT * FROM "${ADMIN_BILLING_RECONCILIATION_RUN_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "generatedAt" DESC NULLS LAST, "createdAt" DESC, "id" DESC LIMIT 30`,
             orgId
         ),
-        tx.$queryRawUnsafe(
+        queryStore(tx,
             `SELECT * FROM "${ADMIN_BILLING_PROVIDER_SYNC_TABLE_NAME}" WHERE "organizationId" = ? LIMIT 1`,
             orgId
         ),
@@ -371,6 +422,7 @@ async function getAdminBillingStateFromStore(tx, organizationId) {
     }
     return normalizeBillingState({
         subscription: subscriptionRow ? normalizeSubscriptionFromSqlRow(subscriptionRow) : {},
+        paymentMethods: safeJsonParseArray(subscriptionRow?.paymentMethodsJson),
         invoices,
         webhookEvents,
         providerSync: providerSyncRow ? normalizeProviderSyncFromSqlRow(providerSyncRow) : {},
@@ -379,18 +431,204 @@ async function getAdminBillingStateFromStore(tx, organizationId) {
     });
 }
 
+async function findInvoiceRow(tx, orgId, invoiceId) {
+    const storageId = scopedStorageId('abiv', orgId, invoiceId);
+    const rows = await queryStore(tx,
+        `SELECT * FROM "${ADMIN_BILLING_INVOICE_TABLE_NAME}" WHERE "organizationId" = ? AND "id" IN (?, ?)`,
+        orgId, storageId, invoiceId
+    );
+    return rows.find((row) => row.id === storageId && row.externalId === invoiceId)
+        || rows.find((row) => row.id === invoiceId && (!row.externalId || row.externalId === invoiceId))
+        || null;
+}
+
+async function getAdminBillingInvoice(tx, organizationId, invoiceId) {
+    const orgId = sanitizeText(organizationId, 120);
+    const id = sanitizeText(invoiceId, 120);
+    if (!orgId || !id) return null;
+    const row = await findInvoiceRow(tx, orgId, id);
+    return row ? normalizeInvoiceFromSqlRow(row) : null;
+}
+
+function billingConflict(code) {
+    return Object.assign(new Error('Billing data changed or conflicts with an existing record.'), { code });
+}
+
+async function upsertInvoice(tx, orgId, invoice, nowIso) {
+    const legacy = await findInvoiceRow(tx, orgId, invoice.id);
+    const changes = await executeStore(tx,
+        `INSERT INTO "${ADMIN_BILLING_INVOICE_TABLE_NAME}" (
+            "id", "organizationId", "externalId", "number", "status", "amountDueCents", "amountPaidCents",
+            "currencyCode", "issuedAt", "dueAt", "paidAt", "periodStart", "periodEnd",
+            "notes", "lineItemsJson", "updatedAt"
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT("id") DO UPDATE SET
+            "externalId" = excluded."externalId",
+            "number" = excluded."number",
+            "status" = excluded."status",
+            "amountDueCents" = excluded."amountDueCents",
+            "amountPaidCents" = excluded."amountPaidCents",
+            "currencyCode" = excluded."currencyCode",
+            "issuedAt" = excluded."issuedAt",
+            "dueAt" = excluded."dueAt",
+            "paidAt" = excluded."paidAt",
+            "periodStart" = excluded."periodStart",
+            "periodEnd" = excluded."periodEnd",
+            "notes" = excluded."notes",
+            "lineItemsJson" = excluded."lineItemsJson",
+            "updatedAt" = excluded."updatedAt"
+        WHERE "${ADMIN_BILLING_INVOICE_TABLE_NAME}"."organizationId" = excluded."organizationId"
+          AND ("${ADMIN_BILLING_INVOICE_TABLE_NAME}"."externalId" IS NULL
+               OR "${ADMIN_BILLING_INVOICE_TABLE_NAME}"."externalId" = excluded."externalId")`,
+        legacy?.id || scopedStorageId('abiv', orgId, invoice.id),
+        orgId,
+        invoice.id,
+        invoice.number,
+        invoice.status,
+        invoice.amountDueCents,
+        invoice.amountPaidCents,
+        invoice.currencyCode,
+        normalizeIsoDateOrNull(invoice.issuedAt),
+        normalizeIsoDateOrNull(invoice.dueAt),
+        normalizeIsoDateOrNull(invoice.paidAt),
+        normalizeIsoDateOrNull(invoice.periodStart),
+        normalizeIsoDateOrNull(invoice.periodEnd),
+        invoice.notes || null,
+        safeJsonString(invoice.lineItems),
+        nowIso
+    );
+    if (changes !== 1) throw billingConflict('BILLING_INVOICE_CONFLICT');
+}
+
+async function nextAdminBillingInvoiceNumber(tx, organizationId) {
+    const orgId = sanitizeText(organizationId, 120);
+    if (!orgId) throw new Error('Organization is required');
+    await ensureAdminBillingTables(tx);
+    const postgres = usesPostgresql();
+    const validNumber = postgres
+        ? '"number" ~ \'^ZK-INV-[0-9]+$\''
+        : '"number" GLOB \'ZK-INV-[0-9]*\' AND SUBSTR("number", 8) NOT GLOB \'*[^0-9]*\'';
+    const [row] = await queryStore(tx,
+        `SELECT MAX(CAST(SUBSTR("number", 8) AS ${postgres ? 'NUMERIC' : 'INTEGER'})) AS "maxNumber"
+         FROM "${ADMIN_BILLING_INVOICE_TABLE_NAME}"
+         WHERE "organizationId" = ? AND ${validNumber}`,
+        orgId
+    );
+    const next = Number(row?.maxNumber ?? 0) + 1;
+    if (!Number.isSafeInteger(next)) throw new Error('Billing invoice number limit exceeded');
+    return `ZK-INV-${String(next).padStart(5, '0')}`;
+}
+
+async function insertWebhookReceipt(tx, orgId, event) {
+    return executeStore(tx,
+        `INSERT INTO "${ADMIN_BILLING_WEBHOOK_EVENT_TABLE_NAME}" (
+            "id", "organizationId", "eventId", "eventType", "invoiceId", "processedAt",
+            "result", "provider", "payloadDigest"
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT("organizationId", "eventId") DO NOTHING`,
+        scopedStorageId('abwe', orgId, event.eventId),
+        orgId,
+        event.eventId,
+        event.eventType,
+        event.invoiceId || null,
+        normalizeIsoDateOrNull(event.processedAt),
+        event.result,
+        event.provider || null,
+        event.payloadDigest || null
+    );
+}
+
+async function getAdminBillingWebhookEvent(tx, organizationId, provider, eventId) {
+    const orgId = sanitizeText(organizationId, 120);
+    const id = sanitizeText(eventId, 180);
+    const providerId = sanitizeText(provider, 80).toLowerCase();
+    if (!orgId || !id || !providerId) return null;
+    const [row] = await queryStore(tx,
+        `SELECT * FROM "${ADMIN_BILLING_WEBHOOK_EVENT_TABLE_NAME}" WHERE "organizationId" = ? AND "eventId" = ?`,
+        orgId, id
+    );
+    if (!row) return null;
+    const event = normalizeWebhookEventFromSqlRow(row);
+    if (event.provider && event.provider !== providerId) throw billingConflict('BILLING_EVENT_CONFLICT');
+    return event;
+}
+
+function assertMatchingBillingWebhookReceipt(existing, event) {
+    if (!existing || existing.invoiceId !== event.invoiceId || existing.eventType !== event.eventType
+        || (existing.provider && existing.provider !== event.provider)
+        || (existing.payloadDigest && existing.payloadDigest !== event.payloadDigest)) {
+        throw billingConflict('BILLING_EVENT_CONFLICT');
+    }
+    return existing;
+}
+
+async function hasAdminBillingRefundForInvoice(tx, organizationId, invoiceId) {
+    await ensureAdminBillingTables(tx);
+    const [row] = await queryStore(tx,
+        `SELECT 1 FROM "${ADMIN_BILLING_WEBHOOK_EVENT_TABLE_NAME}"
+         WHERE "organizationId" = ? AND "invoiceId" = ? AND "eventType" = 'billing.lifecycle.refund_invoice' LIMIT 1`,
+        organizationId, invoiceId
+    );
+    return Boolean(row);
+}
+
+async function settleAdminBillingWebhook(tx, organizationId, { invoice, event, providerSync }) {
+    if (typeof tx.$transaction === 'function') {
+        return tx.$transaction((transaction) => settleAdminBillingWebhook(transaction, organizationId, { invoice, event, providerSync }));
+    }
+    const orgId = sanitizeText(organizationId, 120);
+    if (!orgId || !event?.eventId || !event.provider || !event.invoiceId) throw billingConflict('BILLING_EVENT_INVALID');
+    await ensureAdminBillingTables(tx);
+    const receipt = normalizeWebhookEvent(event);
+    const storedInvoice = await findInvoiceRow(tx, orgId, receipt.invoiceId);
+    if (!storedInvoice) throw billingConflict('BILLING_INVOICE_MISSING');
+    const inserted = await insertWebhookReceipt(tx, orgId, receipt);
+    if (inserted === 0) {
+        const existing = await getAdminBillingWebhookEvent(tx, orgId, receipt.provider, receipt.eventId);
+        return { duplicate: true, receipt: assertMatchingBillingWebhookReceipt(existing, receipt) };
+    }
+    if (inserted !== 1) throw billingConflict('BILLING_EVENT_CONFLICT');
+
+    const nowIso = receipt.processedAt || new Date().toISOString();
+    if (invoice) {
+        const updatedInvoice = normalizeInvoice(invoice);
+        if (updatedInvoice.id !== receipt.invoiceId) throw billingConflict('BILLING_INVOICE_CONFLICT');
+        const changed = await executeStore(tx,
+            `UPDATE "${ADMIN_BILLING_INVOICE_TABLE_NAME}"
+             SET "status" = ?, "amountPaidCents" = ?, "paidAt" = ?, "updatedAt" = ?
+             WHERE "organizationId" = ? AND "id" = ? AND "amountDueCents" = ? AND "currencyCode" = ?`,
+            updatedInvoice.status, updatedInvoice.amountPaidCents, normalizeIsoDateOrNull(updatedInvoice.paidAt),
+            nowIso, orgId, storedInvoice.id, updatedInvoice.amountDueCents, updatedInvoice.currencyCode
+        );
+        if (changed !== 1) throw billingConflict('BILLING_INVOICE_CONFLICT');
+    }
+    if (providerSync) {
+        const [currentSync] = await queryStore(tx,
+            `SELECT * FROM "${ADMIN_BILLING_PROVIDER_SYNC_TABLE_NAME}" WHERE "organizationId" = ?`,
+            orgId
+        );
+        const savedSync = currentSync ? normalizeProviderSyncFromSqlRow(currentSync) : {};
+        await upsertProviderSync(tx, orgId, normalizeProviderSync({ ...savedSync, ...providerSync }), nowIso);
+    }
+    return { duplicate: false, receipt };
+}
+
 async function upsertAdminBillingStateInStore(tx, organizationId, state) {
+    if (typeof tx.$transaction === 'function') {
+        return tx.$transaction((transaction) => upsertAdminBillingStateInStore(transaction, organizationId, state));
+    }
     const orgId = sanitizeText(organizationId, 120);
     if (!orgId) return null;
     const normalized = normalizeBillingState(state);
     await ensureAdminBillingTables(tx);
+    await ensureBillingWriteColumns(tx);
     const subscription = normalized.subscription;
     const nowIso = new Date().toISOString();
-    await tx.$executeRawUnsafe(
+    await executeStore(tx,
         `INSERT INTO "${ADMIN_BILLING_SUBSCRIPTION_TABLE_NAME}" (
             "organizationId", "planId", "status", "billingCycle", "seatLimit", "unitAmountCents",
-            "currencyCode", "autoRenew", "currentPeriodStart", "currentPeriodEnd", "trialEndsAt", "updatedAt"
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            "currencyCode", "autoRenew", "currentPeriodStart", "currentPeriodEnd", "trialEndsAt", "paymentMethodsJson", "updatedAt"
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT("organizationId") DO UPDATE SET
             "planId" = excluded."planId",
             "status" = excluded."status",
@@ -402,6 +640,7 @@ async function upsertAdminBillingStateInStore(tx, organizationId, state) {
             "currentPeriodStart" = excluded."currentPeriodStart",
             "currentPeriodEnd" = excluded."currentPeriodEnd",
             "trialEndsAt" = excluded."trialEndsAt",
+            "paymentMethodsJson" = excluded."paymentMethodsJson",
             "updatedAt" = excluded."updatedAt"`,
         orgId,
         subscription.planId,
@@ -410,82 +649,55 @@ async function upsertAdminBillingStateInStore(tx, organizationId, state) {
         subscription.seatLimit,
         subscription.unitAmountCents,
         subscription.currencyCode,
-        subscription.autoRenew ? 1 : 0,
+        usesPostgresql() ? subscription.autoRenew : Number(subscription.autoRenew),
         normalizeIsoDateOrNull(subscription.currentPeriodStart),
         normalizeIsoDateOrNull(subscription.currentPeriodEnd),
         normalizeIsoDateOrNull(subscription.trialEndsAt),
+        safeJsonString(normalized.paymentMethods),
         normalizeIsoDateOrNull(subscription.updatedAt) || nowIso
     );
 
-    await tx.$executeRawUnsafe(`DELETE FROM "${ADMIN_BILLING_INVOICE_TABLE_NAME}" WHERE "organizationId" = ?`, orgId);
     for (const invoice of normalized.invoices) {
-        await tx.$executeRawUnsafe(
-            `INSERT INTO "${ADMIN_BILLING_INVOICE_TABLE_NAME}" (
-                "id", "organizationId", "number", "status", "amountDueCents", "amountPaidCents",
-                "currencyCode", "issuedAt", "dueAt", "paidAt", "periodStart", "periodEnd",
-                "notes", "lineItemsJson", "updatedAt"
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            invoice.id,
-            orgId,
-            invoice.number,
-            invoice.status,
-            invoice.amountDueCents,
-            invoice.amountPaidCents,
-            invoice.currencyCode,
-            normalizeIsoDateOrNull(invoice.issuedAt),
-            normalizeIsoDateOrNull(invoice.dueAt),
-            normalizeIsoDateOrNull(invoice.paidAt),
-            normalizeIsoDateOrNull(invoice.periodStart),
-            normalizeIsoDateOrNull(invoice.periodEnd),
-            invoice.notes || null,
-            safeJsonString(invoice.lineItems),
-            nowIso
-        );
+        await upsertInvoice(tx, orgId, invoice, nowIso);
     }
 
-    await tx.$executeRawUnsafe(`DELETE FROM "${ADMIN_BILLING_WEBHOOK_EVENT_TABLE_NAME}" WHERE "organizationId" = ?`, orgId);
     for (const event of normalized.webhookEvents) {
-        const rowId = `abwe_${Buffer.from(`${orgId}:${event.eventId}`).toString('base64url').slice(0, 96)}`;
-        await tx.$executeRawUnsafe(
-            `INSERT INTO "${ADMIN_BILLING_WEBHOOK_EVENT_TABLE_NAME}" (
-                "id", "organizationId", "eventId", "eventType", "invoiceId", "processedAt",
-                "result", "provider", "payloadDigest"
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            rowId,
-            orgId,
-            event.eventId,
-            event.eventType,
-            event.invoiceId || null,
-            normalizeIsoDateOrNull(event.processedAt),
-            event.result,
-            event.provider || null,
-            event.payloadDigest || null
-        );
+        await insertWebhookReceipt(tx, orgId, event);
     }
 
-    await tx.$executeRawUnsafe(`DELETE FROM "${ADMIN_BILLING_RECONCILIATION_RUN_TABLE_NAME}" WHERE "organizationId" = ?`, orgId);
     for (const run of normalized.reconciliationHistory) {
-        await tx.$executeRawUnsafe(
+        await executeStore(tx,
+            `UPDATE "${ADMIN_BILLING_RECONCILIATION_RUN_TABLE_NAME}" SET "externalId" = ?
+             WHERE "organizationId" = ? AND "id" = ? AND "externalId" IS NULL`,
+            run.runId, orgId, run.runId
+        );
+        await executeStore(tx,
             `INSERT INTO "${ADMIN_BILLING_RECONCILIATION_RUN_TABLE_NAME}" (
-                "id", "organizationId", "mode", "status", "generatedAt", "seatLimit",
+                "id", "organizationId", "externalId", "mode", "status", "generatedAt", "seatLimit",
                 "occupiedSeats", "overdueInvoices", "staleWebhook", "autoActionsJson", "findingsJson"
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            run.runId,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT("organizationId", "externalId") DO NOTHING`,
+            scopedStorageId('abbr', orgId, run.runId),
             orgId,
+            run.runId,
             run.mode,
             run.status,
             normalizeIsoDateOrNull(run.generatedAt),
             run.seatLimit,
             run.occupiedSeats,
             run.overdueInvoices,
-            run.staleWebhook ? 1 : 0,
+            usesPostgresql() ? run.staleWebhook : Number(run.staleWebhook),
             safeJsonString(run.autoActions),
             safeJsonString(run.findings)
         );
     }
 
-    const providerSync = normalized.providerSync;
-    await tx.$executeRawUnsafe(
+    await upsertProviderSync(tx, orgId, normalized.providerSync, nowIso);
+    return getAdminBillingStateFromStore(tx, orgId);
+}
+
+async function upsertProviderSync(tx, orgId, providerSync, nowIso) {
+    await executeStore(tx,
         `INSERT INTO "${ADMIN_BILLING_PROVIDER_SYNC_TABLE_NAME}" (
             "organizationId", "provider", "lastWebhookAt", "lastEventId", "lastEventType", "lastResult",
             "importedAt", "lastReconciliationAt", "lastReconciliationStatus", "lastReconciliationRunId", "updatedAt"
@@ -514,7 +726,6 @@ async function upsertAdminBillingStateInStore(tx, organizationId, state) {
         nowIso
     );
 
-    return getAdminBillingStateFromStore(tx, orgId);
 }
 
 async function migrateMetadataBillingStateToStore(tx, options = {}) {
@@ -532,6 +743,12 @@ module.exports = {
     normalizeBillingState,
     ensureAdminBillingTables,
     getAdminBillingStateFromStore,
+    getAdminBillingInvoice,
+    getAdminBillingWebhookEvent,
+    hasAdminBillingRefundForInvoice,
+    nextAdminBillingInvoiceNumber,
+    settleAdminBillingWebhook,
+    assertMatchingBillingWebhookReceipt,
     upsertAdminBillingStateInStore,
     migrateMetadataBillingStateToStore,
 };

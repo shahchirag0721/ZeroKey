@@ -1,8 +1,12 @@
 const express = require('express');
 const crypto = require('node:crypto');
 const prisma = require('../prisma/client');
-const auth = require('../middleware/auth');
+const authenticate = require('../middleware/auth');
+const { requireOrganizationSession } = require('../middleware/organizationSession');
+const auth = requireOrganizationSession(authenticate, prisma);
 const { decryptAtRest, encryptAtRest } = require('../lib/security');
+const { readLimitedResponseText } = require('../lib/responseBodyLimit');
+const { parseOrganizationPrivateMetadata } = require('../org/privateMetadataStore');
 const adminAccessResolver = require('../admin/adminAccessResolver');
 const { requireAdminStepUp } = require('../admin/adminStepUp');
 const {
@@ -17,13 +21,12 @@ const adminIncidentService = require('../admin/adminIncidentService');
 const adminAccessReviewService = require('../admin/adminAccessReviewService');
 const { redactAdminSensitivePayload } = require('../admin/adminRedaction');
 const adminAuditExportService = require('../admin/adminAuditExportService');
-const adminSiemSequenceService = require('../admin/adminSiemSequenceService');
 const adminBillingProviderAdapter = require('../admin/adminBillingProviderAdapter');
 const adminBillingStore = require('../admin/adminBillingStore');
 const adminBillingLifecycleService = require('../admin/adminBillingLifecycleService');
 const {
+    appendOrganizationAuditEvent,
     buildAuditChainPayload,
-    extractChainHashFromMetadata,
 } = require('../org/v3/auditLedger');
 
 const router = express.Router();
@@ -221,8 +224,8 @@ const ADMIN_DUAL_CONTROL_ACTION_TABS = Object.freeze({
     [ADMIN_DUAL_CONTROL_ACTIONS.BILLING_PROVIDER_SYNC_IMPORT]: 'billing',
 });
 
-function errorResponse(res, status, error, code) {
-    return res.status(status).json({ error, code });
+function errorResponse(res, status, error, code, fields) {
+    return res.status(status).json({ ...fields, error, code });
 }
 
 function toObjectOrEmpty(value) {
@@ -843,24 +846,23 @@ function canReadAdminAuditLogs(membership) {
     return capabilities.includes('audit_read') && allowedTabs.includes('audit-logs');
 }
 
-function normalizeInternalApiBaseUrl(value) {
-    return String(value || '')
-        .trim()
-        .replace(/\/+$/g, '');
-}
-
 function resolveInternalApiBaseUrl(req) {
-    const explicit = normalizeInternalApiBaseUrl(process.env.ADMIN_INTERNAL_ORG_API_BASE_URL);
-    if (explicit) return explicit;
+    const explicit = String(process.env.ADMIN_INTERNAL_ORG_API_BASE_URL || '').trim();
+    if (explicit) {
+        try {
+            const url = new URL(explicit);
+            const loopback = ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
+            return loopback && ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password
+                && url.pathname === '/' && !url.search && !url.hash ? url.origin : '';
+        } catch {
+            return '';
+        }
+    }
     const localPort = Number(req?.socket?.localPort || 0);
     if (Number.isFinite(localPort) && localPort > 0) {
         return `http://127.0.0.1:${localPort}`;
     }
-    const host = sanitizeText(req?.headers?.host, 255);
-    if (host) {
-        return `http://${host}`;
-    }
-    return 'http://127.0.0.1';
+    return '';
 }
 
 function setProxyForwardHeader(headers, key, value, maxLength = 8192) {
@@ -870,25 +872,8 @@ function setProxyForwardHeader(headers, key, value, maxLength = 8192) {
 }
 
 async function parseProxyResponseBody(response) {
-    let rawBody = '';
-    try {
-        rawBody = await response.text();
-    } catch {
-        rawBody = '';
-    }
-    const contentType = String(response.headers.get('content-type') || '').toLowerCase();
-    if (contentType.includes('application/json')) {
-        try {
-            return JSON.parse(rawBody || '{}');
-        } catch {
-            return {};
-        }
-    }
-    try {
-        return JSON.parse(rawBody || '{}');
-    } catch {
-        return { raw: rawBody };
-    }
+    const rawBody = await readLimitedResponseText(response, 8 * 1024 * 1024);
+    return JSON.parse(rawBody || '{}');
 }
 
 async function proxyOrgIntegrationsApiRequest(req, options = {}) {
@@ -910,6 +895,16 @@ async function proxyOrgIntegrationsApiRequest(req, options = {}) {
     }
 
     const baseUrl = resolveInternalApiBaseUrl(req);
+    if (!baseUrl) {
+        return {
+            ok: false,
+            status: 502,
+            body: {
+                error: 'Organization integration service is unavailable.',
+                code: 'ADMIN_SIEM_PROXY_FAILED',
+            },
+        };
+    }
     const targetUrl = `${baseUrl}/api/orgs/${encodeURIComponent(organizationId)}${safeBasePath}${safePath}`;
     const headers = {
         Accept: 'application/json',
@@ -926,6 +921,8 @@ async function proxyOrgIntegrationsApiRequest(req, options = {}) {
             method,
             headers,
             body: hasBody ? safeJsonString(options.body) : undefined,
+            redirect: 'error',
+            signal: AbortSignal.timeout(15_000),
         });
         const body = await parseProxyResponseBody(upstream);
         return {
@@ -951,15 +948,6 @@ function parseAuditMetadataJson(value) {
         return parsed;
     }
     return {};
-}
-
-function resolvePreviousSiemEventFromMetadata(metadataJson) {
-    const metadata = parseAuditMetadataJson(metadataJson);
-    const siemEvent = toObjectOrEmpty(metadata.siemEvent);
-    return {
-        sequence: clampInt(siemEvent.sequence, 0, 2147483646, 0),
-        eventDigest: sanitizeText(siemEvent.eventDigest, 400),
-    };
 }
 
 function toAdminAuditLogResponse(row) {
@@ -1425,6 +1413,24 @@ async function persistBillingStateToStore(tx, organizationId, state) {
     return adminBillingStore.upsertAdminBillingStateInStore(tx, organizationId, state);
 }
 
+const BILLING_PROVIDER_SUBSCRIPTION_FIELDS = [
+    'planId', 'status', 'seatLimit', 'billingCycle', 'currencyCode',
+    'unitAmountCents', 'currentPeriodStart', 'currentPeriodEnd', 'trialEndsAt', 'autoRenew',
+];
+
+function changesProviderBillingRecords(currentState, nextState) {
+    if (BILLING_PROVIDER_SUBSCRIPTION_FIELDS.some((field) => (
+        nextState.subscription[field] !== currentState.subscription[field]
+    ))) return true;
+
+    const currentInvoices = new Map(currentState.invoices.map((invoice) => [invoice.id, invoice]));
+    return nextState.invoices.length !== currentInvoices.size || nextState.invoices.some((invoice) => {
+        const previous = currentInvoices.get(invoice.id);
+        return !previous || ['status', 'amountDueCents', 'amountPaidCents', 'currencyCode', 'paidAt']
+            .some((field) => previous[field] !== invoice[field]);
+    });
+}
+
 function deriveBillingReconciliationReport(state, seatUsage, options = {}) {
     const safeState = toObjectOrEmpty(state);
     const safeSubscription = toObjectOrEmpty(safeState.subscription);
@@ -1842,21 +1848,6 @@ function protectAtRest(value, context) {
     return encryptAtRest(raw, `orgs.${context}`);
 }
 
-function parseOrganizationPrivateMetadata(rawMetadata) {
-    const revealed = revealAtRest(rawMetadata, 'organization_private_metadata');
-    const parsed = safeJsonParse(revealed);
-    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-        return parsed;
-    }
-    const legacy = String(revealed || '').trim();
-    if (legacy) {
-        return {
-            encryptedOrgMetadata: legacy,
-        };
-    }
-    return {};
-}
-
 function normalizeRole(role) {
     const safe = String(role || '').trim().toLowerCase();
     if (
@@ -2271,79 +2262,8 @@ async function resolveAdminMembership(orgId, userId) {
     });
 }
 
-async function logAdminActivity(tx, {
-    organizationId,
-    actorMemberId = null,
-    actionType,
-    targetType = null,
-    targetId = null,
-    metadata = null,
-}) {
-    const baseMetadata = toObjectOrEmpty(metadata);
-    const metadataForHash = {
-        ...baseMetadata,
-    };
-    delete metadataForHash.auditChain;
-    delete metadataForHash.siemEvent;
-
-    const previousEntry = await tx.organizationActivityLog.findFirst({
-        where: { organizationId },
-        orderBy: [
-            { createdAt: 'desc' },
-            { id: 'desc' },
-        ],
-        select: {
-            metadataJson: true,
-        },
-    });
-    const previousChainHash = extractChainHashFromMetadata(previousEntry?.metadataJson);
-    const previousSiemEvent = resolvePreviousSiemEventFromMetadata(previousEntry?.metadataJson);
-    const siemResult = adminSiemSequenceService.buildAdminSiemSequenceEnvelope({
-        organizationId,
-        actorMemberId,
-        actionType,
-        targetType,
-        targetId,
-        metadata: metadataForHash,
-        previousSequence: previousSiemEvent.sequence,
-        previousEventDigest: previousSiemEvent.eventDigest,
-    });
-    if (!siemResult.ok) {
-        if (siemResult.enforce) {
-            throw new Error(siemResult.error || 'Admin SIEM signing is required.');
-        }
-    } else if (siemResult.envelope) {
-        metadataForHash.siemEvent = siemResult.envelope;
-    }
-
-    const auditChain = buildAuditChainPayload({
-        organizationId,
-        actorMemberId,
-        actionType,
-        targetType,
-        targetId,
-        metadata: metadataForHash,
-        previousChainHash,
-    });
-    const mergedMetadata = {
-        ...metadataForHash,
-        auditChain: {
-            v: 1,
-            previousChainHash: auditChain.previousChainHash,
-            eventHash: auditChain.eventHash,
-            chainHash: auditChain.chainHash,
-        },
-    };
-    await tx.organizationActivityLog.create({
-        data: {
-            organizationId,
-            actorMemberId,
-            actionType,
-            targetType,
-            targetId,
-            metadataJson: safeJsonString(mergedMetadata),
-        },
-    });
+function logAdminActivity(tx, event) {
+    return appendOrganizationAuditEvent(tx, event, { signForSiem: true });
 }
 
 router.get('/organizations', auth, async (req, res) => {
@@ -2412,7 +2332,7 @@ router.get('/organizations', auth, async (req, res) => {
 
         return res.json({ organizations });
     } catch (error) {
-        console.error('admin organizations list failed', error);
+        console.error('admin organizations list failed');
         return errorResponse(res, 500, 'Unable to load admin organizations.', 'ADMIN_ORGANIZATIONS_FAILED');
     }
 });
@@ -2571,7 +2491,7 @@ router.get('/organizations/:orgId/overview', auth, async (req, res) => {
             generatedAt: new Date().toISOString(),
         });
     } catch (error) {
-        console.error('admin overview failed', error);
+        console.error('admin overview failed');
         return errorResponse(res, 500, 'Unable to load admin overview.', 'ADMIN_OVERVIEW_FAILED');
     }
 });
@@ -2648,7 +2568,7 @@ router.get('/organizations/:orgId/audit', auth, async (req, res) => {
             events,
         });
     } catch (error) {
-        console.error('admin audit list failed', error);
+        console.error('admin audit list failed');
         return errorResponse(res, 500, 'Unable to load audit events.', 'ADMIN_AUDIT_LIST_FAILED');
     }
 });
@@ -2778,7 +2698,7 @@ router.get(
             signedExport: signResult.signedExport,
         });
     } catch (error) {
-        console.error('admin audit export failed', error);
+        console.error('admin audit export failed');
         return errorResponse(res, 500, 'Unable to export audit events.', 'ADMIN_AUDIT_EXPORT_FAILED');
     }
 });
@@ -2829,7 +2749,7 @@ router.post('/organizations/:orgId/audit/verify', auth, async (req, res) => {
             verification,
         });
     } catch (error) {
-        console.error('admin audit export verify failed', error);
+        console.error('admin audit export verify failed');
         return errorResponse(res, 500, 'Unable to verify audit export signature.', 'ADMIN_AUDIT_VERIFY_FAILED');
     }
 });
@@ -2880,7 +2800,7 @@ router.get('/organizations/:orgId/approvals', auth, async (req, res) => {
             updatedAt: organization.updatedAt.toISOString(),
         });
     } catch (error) {
-        console.error('admin approvals list failed', error);
+        console.error('admin approvals list failed');
         return errorResponse(res, 500, 'Unable to load admin approvals.', 'ADMIN_APPROVAL_LIST_FAILED');
     }
 });
@@ -3055,7 +2975,7 @@ router.post(
             approval: toAdminDualControlApprovalResponse(persistedApproval),
         });
     } catch (error) {
-        console.error('admin approval create failed', error);
+        console.error('admin approval create failed');
         return errorResponse(res, 500, 'Unable to create dual-control approval.', 'ADMIN_APPROVAL_CREATE_FAILED');
     }
 });
@@ -3160,7 +3080,7 @@ router.post(
             approval: toAdminDualControlApprovalResponse(approveResult.approval || {}),
         });
     } catch (error) {
-        console.error('admin approval approve failed', error);
+        console.error('admin approval approve failed');
         return errorResponse(res, 500, 'Unable to approve dual-control request.', 'ADMIN_APPROVAL_APPROVE_FAILED');
     }
 });
@@ -3189,7 +3109,7 @@ router.get('/organizations/:orgId/policies', auth, async (req, res) => {
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin policy read failed', error);
+        console.error('admin policy read failed');
         return errorResponse(res, 500, 'Unable to load policy settings.', 'ADMIN_POLICY_READ_FAILED');
     }
 });
@@ -3224,7 +3144,7 @@ router.put(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin policy update failed', error);
+        console.error('admin policy update failed');
         return errorResponse(res, 500, 'Unable to update policy settings.', 'ADMIN_POLICY_UPDATE_FAILED');
     }
 });
@@ -3261,7 +3181,7 @@ router.post('/organizations/:orgId/policies/evaluate', auth, async (req, res) =>
             evaluatedAt: new Date().toISOString(),
         });
     } catch (error) {
-        console.error('admin policy evaluate failed', error);
+        console.error('admin policy evaluate failed');
         return errorResponse(res, 500, 'Unable to evaluate policy requirements.', 'ADMIN_POLICY_EVALUATE_FAILED');
     }
 });
@@ -3299,7 +3219,7 @@ router.get('/organizations/:orgId/reports/evidence-packs', auth, async (req, res
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report evidence-pack list failed', error);
+        console.error('admin report evidence-pack list failed');
         return errorResponse(res, 500, 'Unable to load evidence packs.', 'ADMIN_REPORT_EVIDENCE_LIST_FAILED');
     }
 });
@@ -3334,7 +3254,7 @@ router.get(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report evidence-pack export failed', error);
+        console.error('admin report evidence-pack export failed');
         return errorResponse(res, 500, 'Unable to export evidence pack.', 'ADMIN_REPORT_EVIDENCE_EXPORT_FAILED');
     }
 });
@@ -3364,7 +3284,7 @@ router.post('/organizations/:orgId/reports/evidence-packs/export/verify', auth, 
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report evidence-pack export verify failed', error);
+        console.error('admin report evidence-pack export verify failed');
         return errorResponse(res, 500, 'Unable to verify evidence-pack export signature.', 'ADMIN_REPORT_EVIDENCE_EXPORT_VERIFY_FAILED');
     }
 });
@@ -3395,7 +3315,7 @@ router.get('/organizations/:orgId/reports/evidence-packs/automation', auth, asyn
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report evidence-pack automation read failed', error);
+        console.error('admin report evidence-pack automation read failed');
         return errorResponse(res, 500, 'Unable to load evidence-pack automation settings.', 'ADMIN_REPORT_EVIDENCE_AUTOMATION_READ_FAILED');
     }
 });
@@ -3430,7 +3350,7 @@ router.put(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report evidence-pack automation update failed', error);
+        console.error('admin report evidence-pack automation update failed');
         return errorResponse(res, 500, 'Unable to update evidence-pack automation settings.', 'ADMIN_REPORT_EVIDENCE_AUTOMATION_UPDATE_FAILED');
     }
 });
@@ -3467,7 +3387,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report evidence-pack generate failed', error);
+        console.error('admin report evidence-pack generate failed');
         return errorResponse(res, 500, 'Unable to generate evidence pack.', 'ADMIN_REPORT_EVIDENCE_GENERATE_FAILED');
     }
 });
@@ -3504,7 +3424,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report generate failed', error);
+        console.error('admin report generate failed');
         return errorResponse(res, 500, 'Unable to generate report.', 'ADMIN_REPORT_GENERATE_FAILED');
     }
 });
@@ -3540,7 +3460,7 @@ router.get('/organizations/:orgId/reports/compliance', auth, async (req, res) =>
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report compliance read failed', error);
+        console.error('admin report compliance read failed');
         return errorResponse(res, 500, 'Unable to load compliance report state.', 'ADMIN_REPORT_COMPLIANCE_READ_FAILED');
     }
 });
@@ -3663,7 +3583,7 @@ router.get(
             signedExport: signResult.signedExport,
         });
     } catch (error) {
-        console.error('admin report compliance export failed', error);
+        console.error('admin report compliance export failed');
         return errorResponse(res, 500, 'Unable to export compliance workflow.', 'ADMIN_REPORT_COMPLIANCE_EXPORT_FAILED');
     }
 });
@@ -3718,7 +3638,7 @@ router.post('/organizations/:orgId/reports/compliance/export/verify', auth, asyn
             verification,
         });
     } catch (error) {
-        console.error('admin report compliance export verify failed', error);
+        console.error('admin report compliance export verify failed');
         return errorResponse(res, 500, 'Unable to verify compliance export signature.', 'ADMIN_REPORT_COMPLIANCE_EXPORT_VERIFY_FAILED');
     }
 });
@@ -3765,7 +3685,7 @@ router.get('/organizations/:orgId/reports/compliance/control-mappings', auth, as
             updatedAt: proxyResult.body?.updatedAt || '',
         });
     } catch (error) {
-        console.error('admin report compliance control-mappings read failed', error);
+        console.error('admin report compliance control-mappings read failed');
         return errorResponse(res, 500, 'Unable to load compliance control mappings.', 'ADMIN_REPORT_COMPLIANCE_CONTROL_MAPPINGS_READ_FAILED');
     }
 });
@@ -3800,7 +3720,7 @@ router.put(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report compliance control-mappings update failed', error);
+        console.error('admin report compliance control-mappings update failed');
         return errorResponse(res, 500, 'Unable to update compliance control mappings.', 'ADMIN_REPORT_COMPLIANCE_CONTROL_MAPPINGS_UPDATE_FAILED');
     }
 });
@@ -3829,7 +3749,7 @@ router.get('/organizations/:orgId/reports/compliance/review-workflow', auth, asy
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report compliance review-workflow read failed', error);
+        console.error('admin report compliance review-workflow read failed');
         return errorResponse(res, 500, 'Unable to load compliance review workflow.', 'ADMIN_REPORT_COMPLIANCE_REVIEW_WORKFLOW_READ_FAILED');
     }
 });
@@ -3864,7 +3784,7 @@ router.put(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report compliance review-workflow update failed', error);
+        console.error('admin report compliance review-workflow update failed');
         return errorResponse(res, 500, 'Unable to update compliance review workflow.', 'ADMIN_REPORT_COMPLIANCE_REVIEW_WORKFLOW_UPDATE_FAILED');
     }
 });
@@ -3919,7 +3839,7 @@ router.get('/organizations/:orgId/reports/compliance/attestations', auth, async 
             updatedAt: proxyResult.body?.updatedAt || '',
         });
     } catch (error) {
-        console.error('admin report compliance attestations read failed', error);
+        console.error('admin report compliance attestations read failed');
         return errorResponse(res, 500, 'Unable to load compliance attestations.', 'ADMIN_REPORT_COMPLIANCE_ATTESTATIONS_READ_FAILED');
     }
 });
@@ -3964,7 +3884,7 @@ router.get('/organizations/:orgId/reports/compliance/attestations/:attestationId
             updatedAt: proxyResult.body?.updatedAt || '',
         });
     } catch (error) {
-        console.error('admin report compliance attestation detail read failed', error);
+        console.error('admin report compliance attestation detail read failed');
         return errorResponse(res, 500, 'Unable to load compliance attestation.', 'ADMIN_REPORT_COMPLIANCE_ATTESTATION_READ_FAILED');
     }
 });
@@ -3999,7 +3919,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report compliance attestation create failed', error);
+        console.error('admin report compliance attestation create failed');
         return errorResponse(res, 500, 'Unable to create compliance attestation.', 'ADMIN_REPORT_COMPLIANCE_ATTESTATION_CREATE_FAILED');
     }
 });
@@ -4035,7 +3955,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin report compliance attestation decision failed', error);
+        console.error('admin report compliance attestation decision failed');
         return errorResponse(res, 500, 'Unable to submit compliance attestation decision.', 'ADMIN_REPORT_COMPLIANCE_ATTESTATION_DECISION_FAILED');
     }
 });
@@ -4064,7 +3984,7 @@ router.get('/organizations/:orgId/identity', auth, async (req, res) => {
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin identity read failed', error);
+        console.error('admin identity read failed');
         return errorResponse(res, 500, 'Unable to load identity settings.', 'ADMIN_IDENTITY_READ_FAILED');
     }
 });
@@ -4099,7 +4019,7 @@ router.put(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin identity update failed', error);
+        console.error('admin identity update failed');
         return errorResponse(res, 500, 'Unable to update identity settings.', 'ADMIN_IDENTITY_UPDATE_FAILED');
     }
 });
@@ -4134,7 +4054,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin scim sync failed', error);
+        console.error('admin scim sync failed');
         return errorResponse(res, 500, 'Unable to run SCIM sync.', 'ADMIN_SCIM_SYNC_FAILED');
     }
 });
@@ -4169,7 +4089,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin identity provider test failed', error);
+        console.error('admin identity provider test failed');
         return errorResponse(res, 500, 'Unable to run identity provider test.', 'ADMIN_IDENTITY_TEST_FAILED');
     }
 });
@@ -4205,7 +4125,7 @@ router.get('/organizations/:orgId/continuity', auth, async (req, res) => {
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin continuity read failed', error);
+        console.error('admin continuity read failed');
         return errorResponse(res, 500, 'Unable to load continuity packages.', 'ADMIN_CONTINUITY_READ_FAILED');
     }
 });
@@ -4240,7 +4160,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin continuity create failed', error);
+        console.error('admin continuity create failed');
         return errorResponse(res, 500, 'Unable to create continuity package.', 'ADMIN_CONTINUITY_CREATE_FAILED');
     }
 });
@@ -4276,7 +4196,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin continuity status update failed', error);
+        console.error('admin continuity status update failed');
         return errorResponse(res, 500, 'Unable to update continuity package status.', 'ADMIN_CONTINUITY_STATUS_UPDATE_FAILED');
     }
 });
@@ -4358,7 +4278,7 @@ router.post(
                 ],
         });
     } catch (error) {
-        console.error('admin break-glass test failed', error);
+        console.error('admin break-glass test failed');
         return errorResponse(res, 500, 'Unable to run break-glass readiness test.', 'ADMIN_BREAK_GLASS_TEST_FAILED');
     }
 });
@@ -4441,7 +4361,7 @@ router.get('/organizations/:orgId/incidents', auth, async (req, res) => {
             updatedAt: organization.updatedAt.toISOString(),
         });
     } catch (error) {
-        console.error('admin incident list failed', error);
+        console.error('admin incident list failed');
         return errorResponse(res, 500, 'Unable to load incident cases.', 'ADMIN_INCIDENT_LIST_FAILED');
     }
 });
@@ -4571,7 +4491,7 @@ router.get(
             signedExport: signResult.signedExport,
         });
     } catch (error) {
-        console.error('admin incident export failed', error);
+        console.error('admin incident export failed');
         return errorResponse(res, 500, 'Unable to export incident cases.', 'ADMIN_INCIDENT_EXPORT_FAILED');
     }
 });
@@ -4628,7 +4548,7 @@ router.post('/organizations/:orgId/incidents/export/verify', auth, async (req, r
             verification,
         });
     } catch (error) {
-        console.error('admin incident export verify failed', error);
+        console.error('admin incident export verify failed');
         return errorResponse(res, 500, 'Unable to verify incident export signature.', 'ADMIN_INCIDENT_EXPORT_VERIFY_FAILED');
     }
 });
@@ -4724,7 +4644,7 @@ router.get('/organizations/:orgId/incidents/:incidentId/siem-correlation', auth,
             events,
         });
     } catch (error) {
-        console.error('admin incident SIEM correlation read failed', error);
+        console.error('admin incident SIEM correlation read failed');
         return errorResponse(res, 500, 'Unable to load incident SIEM correlation bundle.', 'ADMIN_INCIDENT_SIEM_CORRELATION_READ_FAILED');
     }
 });
@@ -4773,6 +4693,15 @@ router.post(
             );
         }
 
+        const missingMemberIds = await findMissingActiveIncidentMemberIds(orgId, [
+            created.incident.ownerMemberId,
+            ...created.incident.responderMemberIds,
+        ]);
+        if (missingMemberIds.length > 0) {
+            return errorResponse(res, 400, 'Incident assignees must be active organization members.',
+                'ADMIN_VALIDATION_FAILED', { missingMemberIds });
+        }
+
         const metadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         let savedIncident = {
             ...created.incident,
@@ -4810,7 +4739,7 @@ router.post(
             incident: savedIncident,
         });
     } catch (error) {
-        console.error('admin incident create failed', error);
+        console.error('admin incident create failed');
         return errorResponse(res, 500, 'Unable to create incident case.', 'ADMIN_INCIDENT_CREATE_FAILED');
     }
 });
@@ -4923,7 +4852,7 @@ router.post(
             incident: savedIncident,
         });
     } catch (error) {
-        console.error('admin incident assignment update failed', error);
+        console.error('admin incident assignment update failed');
         return errorResponse(res, 500, 'Unable to update incident assignment.', 'ADMIN_INCIDENT_ASSIGNMENT_UPDATE_FAILED');
     }
 });
@@ -5017,7 +4946,7 @@ router.post(
             event: timelineEvent,
         });
     } catch (error) {
-        console.error('admin incident timeline append failed', error);
+        console.error('admin incident timeline append failed');
         return errorResponse(res, 500, 'Unable to append incident timeline event.', 'ADMIN_INCIDENT_TIMELINE_APPEND_FAILED');
     }
 });
@@ -5108,7 +5037,7 @@ router.post(
             incident: savedIncident,
         });
     } catch (error) {
-        console.error('admin incident status update failed', error);
+        console.error('admin incident status update failed');
         return errorResponse(res, 500, 'Unable to update incident status.', 'ADMIN_INCIDENT_STATUS_UPDATE_FAILED');
     }
 });
@@ -5143,7 +5072,7 @@ router.get('/organizations/:orgId/siem/providers/:provider/onboarding-contract',
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin siem provider onboarding contract read failed', error);
+        console.error('admin siem provider onboarding contract read failed');
         return errorResponse(res, 500, 'Unable to load SIEM provider onboarding contract.', 'ADMIN_SIEM_PROVIDER_CONTRACT_READ_FAILED');
     }
 });
@@ -5173,7 +5102,7 @@ router.get('/organizations/:orgId/siem', auth, async (req, res) => {
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin siem settings read failed', error);
+        console.error('admin siem settings read failed');
         return errorResponse(res, 500, 'Unable to load SIEM settings.', 'ADMIN_SIEM_READ_FAILED');
     }
 });
@@ -5212,7 +5141,7 @@ router.get('/organizations/:orgId/siem/deliveries', auth, async (req, res) => {
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin siem deliveries read failed', error);
+        console.error('admin siem deliveries read failed');
         return errorResponse(res, 500, 'Unable to load SIEM deliveries.', 'ADMIN_SIEM_DELIVERIES_READ_FAILED');
     }
 });
@@ -5249,7 +5178,7 @@ router.get('/organizations/:orgId/siem/dead-letter', auth, async (req, res) => {
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin siem dead-letter read failed', error);
+        console.error('admin siem dead-letter read failed');
         return errorResponse(res, 500, 'Unable to load SIEM dead-letter entries.', 'ADMIN_SIEM_DEAD_LETTER_READ_FAILED');
     }
 });
@@ -5333,7 +5262,7 @@ router.put(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin siem destination update failed', error);
+        console.error('admin siem destination update failed');
         return errorResponse(res, 500, 'Unable to update SIEM destination.', 'ADMIN_SIEM_DESTINATION_UPDATE_FAILED');
     }
 });
@@ -5376,7 +5305,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin siem delivery test failed', error);
+        console.error('admin siem delivery test failed');
         return errorResponse(res, 500, 'Unable to run SIEM delivery test.', 'ADMIN_SIEM_TEST_FAILED');
     }
 });
@@ -5410,7 +5339,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin siem queue process failed', error);
+        console.error('admin siem queue process failed');
         return errorResponse(res, 500, 'Unable to process SIEM delivery queue.', 'ADMIN_SIEM_QUEUE_PROCESS_FAILED');
     }
 });
@@ -5456,7 +5385,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin siem dead-letter replay failed', error);
+        console.error('admin siem dead-letter replay failed');
         return errorResponse(res, 500, 'Unable to replay SIEM dead-letter entry.', 'ADMIN_SIEM_DEAD_LETTER_REPLAY_FAILED');
     }
 });
@@ -5502,7 +5431,7 @@ router.post(
         });
         return res.status(proxyResult.status).json(proxyResult.body);
     } catch (error) {
-        console.error('admin siem delivery replay failed', error);
+        console.error('admin siem delivery replay failed');
         return errorResponse(res, 500, 'Unable to replay SIEM delivery.', 'ADMIN_SIEM_REPLAY_FAILED');
     }
 });
@@ -5553,7 +5482,7 @@ router.get('/organizations/:orgId/secrets', auth, async (req, res) => {
             updatedAt: organization.updatedAt.toISOString(),
         });
     } catch (error) {
-        console.error('admin secret-reference list failed', error);
+        console.error('admin secret-reference list failed');
         return errorResponse(res, 500, 'Unable to load admin secret references.', 'ADMIN_SECRET_LIST_FAILED');
     }
 });
@@ -5673,7 +5602,7 @@ router.post(
             replacedSecretId,
         });
     } catch (error) {
-        console.error('admin secret-reference upsert failed', error);
+        console.error('admin secret-reference upsert failed');
         return errorResponse(res, 500, 'Unable to store admin secret reference.', 'ADMIN_SECRET_UPSERT_FAILED');
     }
 });
@@ -5769,7 +5698,7 @@ router.delete(
             revoked: true,
         });
     } catch (error) {
-        console.error('admin secret-reference revoke failed', error);
+        console.error('admin secret-reference revoke failed');
         return errorResponse(res, 500, 'Unable to revoke admin secret reference.', 'ADMIN_SECRET_REVOKE_FAILED');
     }
 });
@@ -5801,7 +5730,7 @@ router.get('/organizations/:orgId/access-reviews', auth, async (req, res) => {
             reviews,
         });
     } catch (error) {
-        console.error('admin access-review list failed', error);
+        console.error('admin access-review list failed');
         return errorResponse(res, 500, 'Unable to load admin access reviews.', 'ADMIN_ACCESS_REVIEW_LIST_FAILED');
     }
 });
@@ -5856,7 +5785,7 @@ router.post(
         }
         let savedReview = null;
         await prisma.$transaction(async (tx) => {
-            savedReview = await adminAccessReviewService.upsertAdminAccessReviewInStore(tx, createResult.review);
+            savedReview = await adminAccessReviewService.createAdminAccessReviewInStore(tx, createResult.review);
             await logAdminActivity(tx, {
                 organizationId: orgId,
                 actorMemberId: actorMembership.memberId,
@@ -5877,7 +5806,7 @@ router.post(
             review: savedReview,
         });
     } catch (error) {
-        console.error('admin access-review create failed', error);
+        console.error('admin access-review create failed');
         return errorResponse(res, 500, 'Unable to create admin access review.', 'ADMIN_ACCESS_REVIEW_CREATE_FAILED');
     }
 });
@@ -5906,7 +5835,7 @@ router.get('/organizations/:orgId/access-reviews/:reviewId', auth, async (req, r
             review,
         });
     } catch (error) {
-        console.error('admin access-review detail failed', error);
+        console.error('admin access-review detail failed');
         return errorResponse(res, 500, 'Unable to load admin access review.', 'ADMIN_ACCESS_REVIEW_READ_FAILED');
     }
 });
@@ -5983,7 +5912,7 @@ router.get(
             signedExport: signResult.signedExport,
         });
     } catch (error) {
-        console.error('admin access-review export failed', error);
+        console.error('admin access-review export failed');
         return errorResponse(res, 500, 'Unable to export admin access review.', 'ADMIN_ACCESS_REVIEW_EXPORT_FAILED');
     }
 });
@@ -6037,7 +5966,7 @@ router.post('/organizations/:orgId/access-reviews/export/verify', auth, async (r
             verification,
         });
     } catch (error) {
-        console.error('admin access-review export verify failed', error);
+        console.error('admin access-review export verify failed');
         return errorResponse(res, 500, 'Unable to verify admin access review export.', 'ADMIN_ACCESS_REVIEW_EXPORT_VERIFY_FAILED');
     }
 });
@@ -6081,7 +6010,8 @@ router.post(
         }
         let savedReview = null;
         await prisma.$transaction(async (tx) => {
-            savedReview = await adminAccessReviewService.upsertAdminAccessReviewInStore(tx, decisionResult.review);
+            savedReview = await adminAccessReviewService.updateAdminAccessReviewInStore(tx, currentReview, decisionResult.review);
+            if (!savedReview) return;
             await logAdminActivity(tx, {
                 organizationId: orgId,
                 actorMemberId: actorMembership.memberId,
@@ -6097,13 +6027,14 @@ router.post(
                 },
             });
         });
+        if (!savedReview) return errorResponse(res, 409, 'Access review changed. Refresh and try again.', 'ADMIN_ACCESS_REVIEW_CHANGED');
         return res.json({
             organizationId: orgId,
             review: savedReview,
             decision: decisionResult.decision,
         });
     } catch (error) {
-        console.error('admin access-review decision failed', error);
+        console.error('admin access-review decision failed');
         return errorResponse(res, 500, 'Unable to record admin access review decision.', 'ADMIN_ACCESS_REVIEW_DECISION_FAILED');
     }
 });
@@ -6145,7 +6076,8 @@ router.post(
         }
         let savedReview = null;
         await prisma.$transaction(async (tx) => {
-            savedReview = await adminAccessReviewService.upsertAdminAccessReviewInStore(tx, closeResult.review);
+            savedReview = await adminAccessReviewService.updateAdminAccessReviewInStore(tx, currentReview, closeResult.review);
+            if (!savedReview) return;
             await logAdminActivity(tx, {
                 organizationId: orgId,
                 actorMemberId: actorMembership.memberId,
@@ -6162,12 +6094,13 @@ router.post(
                 },
             });
         });
+        if (!savedReview) return errorResponse(res, 409, 'Access review changed. Refresh and try again.', 'ADMIN_ACCESS_REVIEW_CHANGED');
         return res.json({
             organizationId: orgId,
             review: savedReview,
         });
     } catch (error) {
-        console.error('admin access-review close failed', error);
+        console.error('admin access-review close failed');
         return errorResponse(res, 500, 'Unable to close admin access review.', 'ADMIN_ACCESS_REVIEW_CLOSE_FAILED');
     }
 });
@@ -6242,7 +6175,7 @@ router.get('/organizations/:orgId/delegated-personas', auth, async (req, res) =>
             assignments,
         });
     } catch (error) {
-        console.error('admin delegated persona list failed', error);
+        console.error('admin delegated persona list failed');
         return errorResponse(res, 500, 'Unable to load delegated persona assignments.', 'ADMIN_PERSONA_LIST_FAILED');
     }
 });
@@ -6319,19 +6252,6 @@ router.put(
             return errorResponse(res, 404, 'Target member not found in organization.', 'ORG_NOT_FOUND');
         }
 
-        if (targetMembership.id === actorMembership.memberId) {
-            const actorPersonas = new Set(normalizeDelegatedPersonaList(actorMembership.delegatedPersonas));
-            const attemptedAdds = requestedPersonas.filter((persona) => !actorPersonas.has(persona));
-            if (attemptedAdds.length > 0) {
-                return errorResponse(
-                    res,
-                    403,
-                    'Self-upgrade of delegated personas is not allowed.',
-                    'ADMIN_FORBIDDEN'
-                );
-            }
-        }
-
         const metadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
         const metadataHasLegacyAssignments = Boolean(
             toObjectOrEmpty(metadata)[ADMIN_PERSONA_METADATA_KEY]
@@ -6365,6 +6285,13 @@ router.put(
             metadata,
             { includeExpired: true, limit: adminAccessReviewService.ADMIN_ACCESS_REVIEW_MAX_SNAPSHOT_ENTRIES }
         );
+        if (!adminAccessResolver.canChangeDelegatedPersonaAssignment(actorMembership, targetMembership, {
+            currentPersonas: currentAssignmentRecords[targetMembership.id]?.personas,
+            nextPersonas: requestedPersonas,
+            expiresAt: assignmentExpiresAt,
+        })) {
+            return errorResponse(res, 403, 'Delegated persona assignment exceeds the actor’s authority.', 'ADMIN_FORBIDDEN');
+        }
         const nextAssignments = {
             ...currentAssignmentRecords,
         };
@@ -6509,7 +6436,7 @@ router.put(
             updatedAt: saved.updatedAt.toISOString(),
         });
     } catch (error) {
-        console.error('admin delegated persona update failed', error);
+        console.error('admin delegated persona update failed');
         return errorResponse(res, 500, 'Unable to update delegated persona assignments.', 'ADMIN_PERSONA_UPDATE_FAILED');
     }
 });
@@ -6564,7 +6491,7 @@ router.get('/organizations/:orgId/delegated-persona-templates', auth, async (req
             templates,
         });
     } catch (error) {
-        console.error('admin delegated persona template list failed', error);
+        console.error('admin delegated persona template list failed');
         return errorResponse(res, 500, 'Unable to load delegated persona templates.', 'ADMIN_PERSONA_TEMPLATE_LIST_FAILED');
     }
 });
@@ -6627,6 +6554,9 @@ router.put(
         );
         const nowIso = new Date().toISOString();
         const previousTemplate = currentTemplates.find((row) => row.id === templateId) || null;
+        if (!adminAccessResolver.canDelegatePersonaSet(actorMembership, [...requestedPersonas, ...(previousTemplate?.personas || [])])) {
+            return errorResponse(res, 403, 'Delegated persona template exceeds the actor’s authority.', 'ADMIN_FORBIDDEN');
+        }
         const normalizedTemplate = normalizeDelegatedPersonaTemplateRecord(
             {
                 id: templateId,
@@ -6718,7 +6648,7 @@ router.put(
             updatedAt: saved.updatedAt.toISOString(),
         });
     } catch (error) {
-        console.error('admin delegated persona template save failed', error);
+        console.error('admin delegated persona template save failed');
         return errorResponse(res, 500, 'Unable to save delegated persona template.', 'ADMIN_PERSONA_TEMPLATE_SAVE_FAILED');
     }
 });
@@ -6773,6 +6703,9 @@ router.delete(
         if (!targetTemplate) {
             return errorResponse(res, 404, 'Delegated persona template not found.', 'ORG_NOT_FOUND');
         }
+        if (!adminAccessResolver.canDelegatePersonaSet(actorMembership, targetTemplate.personas)) {
+            return errorResponse(res, 403, 'Delegated persona template exceeds the actor’s authority.', 'ADMIN_FORBIDDEN');
+        }
         const nextTemplates = currentTemplates.filter((row) => row.id !== templateId);
         const nextMetadata = {
             ...metadata,
@@ -6819,7 +6752,7 @@ router.delete(
             deleted: true,
         });
     } catch (error) {
-        console.error('admin delegated persona template delete failed', error);
+        console.error('admin delegated persona template delete failed');
         return errorResponse(res, 500, 'Unable to delete delegated persona template.', 'ADMIN_PERSONA_TEMPLATE_DELETE_FAILED');
     }
 });
@@ -6920,19 +6853,6 @@ router.post(
             return errorResponse(res, 404, 'Delegated persona template not found.', 'ORG_NOT_FOUND');
         }
 
-        if (targetMembership.id === actorMembership.memberId) {
-            const actorPersonas = new Set(normalizeDelegatedPersonaList(actorMembership.delegatedPersonas));
-            const attemptedAdds = targetTemplate.personas.filter((persona) => !actorPersonas.has(persona));
-            if (attemptedAdds.length > 0) {
-                return errorResponse(
-                    res,
-                    403,
-                    'Self-upgrade of delegated personas is not allowed.',
-                    'ADMIN_FORBIDDEN'
-                );
-            }
-        }
-
         const approvalId = resolveAdminDualControlApprovalIdFromRequest(req);
         const requiresDualControl = requiresDualControlForDelegatedPersonaUpdate(targetTemplate.personas) && isAdminDualControlEnforced();
         let dualControlSubjectDigest = '';
@@ -6955,6 +6875,13 @@ router.post(
             metadata,
             { includeExpired: true, limit: adminAccessReviewService.ADMIN_ACCESS_REVIEW_MAX_SNAPSHOT_ENTRIES }
         );
+        if (!adminAccessResolver.canChangeDelegatedPersonaAssignment(actorMembership, targetMembership, {
+            currentPersonas: currentAssignmentRecords[targetMembership.id]?.personas,
+            nextPersonas: targetTemplate.personas,
+            expiresAt: assignmentExpiresAt,
+        })) {
+            return errorResponse(res, 403, 'Delegated persona assignment exceeds the actor’s authority.', 'ADMIN_FORBIDDEN');
+        }
         const nextAssignments = {
             ...currentAssignmentRecords,
             [targetMembership.id]: {
@@ -7087,7 +7014,7 @@ router.post(
             updatedAt: saved.updatedAt.toISOString(),
         });
     } catch (error) {
-        console.error('admin delegated persona template apply failed', error);
+        console.error('admin delegated persona template apply failed');
         return errorResponse(res, 500, 'Unable to apply delegated persona template.', 'ADMIN_PERSONA_TEMPLATE_APPLY_FAILED');
     }
 });
@@ -7141,7 +7068,7 @@ router.get('/organizations/:orgId/billing', auth, async (req, res) => {
             generatedAt: new Date().toISOString(),
         });
     } catch (error) {
-        console.error('admin billing fetch failed', error);
+        console.error('admin billing fetch failed');
         return errorResponse(res, 500, 'Unable to load billing state.', 'ADMIN_BILLING_FETCH_FAILED');
     }
 });
@@ -7172,6 +7099,7 @@ router.put(
             select: {
                 id: true,
                 encryptedPrivateMetadata: true,
+                updatedAt: true,
                 createdAt: true,
             },
         });
@@ -7183,9 +7111,14 @@ router.put(
         const currentState = await resolveBillingStateForOrganization(organization, metadata, {
             createdAt: organization.createdAt,
         });
-        const requestedSubscription = sanitizeBillingSubscription(req.body?.subscription || req.body, {
+        const subscriptionInput = toObjectOrEmpty(req.body?.subscription || req.body);
+        const requestedSubscription = sanitizeBillingSubscription({
             ...currentState.subscription,
-        });
+            ...subscriptionInput,
+        }, currentState.subscription);
+        if (BILLING_PROVIDER_SUBSCRIPTION_FIELDS.some((field) => requestedSubscription[field] !== currentState.subscription[field])) {
+            return errorResponse(res, 409, 'Subscription changes require verified billing provider authorization.', 'ADMIN_BILLING_PROVIDER_REQUIRED');
+        }
         const members = await prisma.organizationMember.findMany({
             where: { organizationId },
             select: { status: true },
@@ -7215,7 +7148,7 @@ router.put(
 
         await prisma.$transaction(async (tx) => {
             await tx.organization.update({
-                where: { id: organizationId },
+                where: { id: organizationId, updatedAt: organization.updatedAt, encryptedPrivateMetadata: organization.encryptedPrivateMetadata },
                 data: {
                     encryptedPrivateMetadata: protectAtRest(
                         safeJsonString(nextMetadata),
@@ -7247,7 +7180,10 @@ router.put(
             ...response,
         });
     } catch (error) {
-        console.error('admin billing subscription update failed', error);
+        if (['P2025', 'P2034', 'BILLING_INVOICE_CONFLICT'].includes(error?.code)) {
+            return errorResponse(res, 409, 'Billing changed. Refresh and retry.', 'ADMIN_BILLING_STATE_CONFLICT');
+        }
+        console.error('admin billing subscription update failed');
         return errorResponse(res, 500, 'Unable to update billing subscription.', 'ADMIN_BILLING_SUBSCRIPTION_UPDATE_FAILED');
     }
 });
@@ -7278,6 +7214,7 @@ router.post(
             select: {
                 id: true,
                 encryptedPrivateMetadata: true,
+                updatedAt: true,
                 createdAt: true,
             },
         });
@@ -7306,19 +7243,21 @@ router.post(
                 : currentState.subscription.unitAmountCents * Math.max(1, seatUsage.occupiedSeats)
         );
         const nextStatus = normalizeBillingInvoiceStatus(req.body?.status, 'open');
-        const invoiceId = sanitizeText(req.body?.id, 120) || `inv_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
-        const invoiceNumber = sanitizeText(req.body?.number, 40)
-            || createBillingInvoiceNumber((currentState.invoices || []).length + 1);
+        if (!['draft', 'open'].includes(nextStatus) || Number(req.body?.amountPaidCents || 0) !== 0) {
+            return errorResponse(res, 409, 'Payment and finalized invoice status require a verified billing provider event.', 'ADMIN_BILLING_PROVIDER_REQUIRED');
+        }
+        const invoiceId = crypto.randomUUID();
+        const invoiceNumber = await adminBillingStore.nextAdminBillingInvoiceNumber(prisma, organizationId);
         const invoice = sanitizeBillingInvoiceEntry({
             id: invoiceId,
             number: invoiceNumber,
             status: nextStatus,
             amountDueCents: computedAmountDue,
-            amountPaidCents: nextStatus === 'paid' ? computedAmountDue : clampInt(req.body?.amountPaidCents, 0, computedAmountDue, 0),
-            currencyCode: req.body?.currencyCode || currentState.subscription.currencyCode,
+            amountPaidCents: 0,
+            currencyCode: currentState.subscription.currencyCode,
             issuedAt: req.body?.issuedAt || nowIso,
             dueAt: req.body?.dueAt || new Date(Date.now() + (15 * 24 * 60 * 60 * 1000)).toISOString(),
-            paidAt: nextStatus === 'paid' ? (req.body?.paidAt || nowIso) : '',
+            paidAt: '',
             periodStart: req.body?.periodStart || currentState.subscription.currentPeriodStart,
             periodEnd: req.body?.periodEnd || currentState.subscription.currentPeriodEnd,
             notes: req.body?.notes,
@@ -7340,7 +7279,7 @@ router.post(
 
         await prisma.$transaction(async (tx) => {
             await tx.organization.update({
-                where: { id: organizationId },
+                where: { id: organizationId, updatedAt: organization.updatedAt, encryptedPrivateMetadata: organization.encryptedPrivateMetadata },
                 data: {
                     encryptedPrivateMetadata: protectAtRest(
                         safeJsonString(nextMetadata),
@@ -7372,7 +7311,10 @@ router.post(
             ...response,
         });
     } catch (error) {
-        console.error('admin billing invoice create failed', error);
+        if (['P2025', 'P2034', 'BILLING_INVOICE_CONFLICT'].includes(error?.code)) {
+            return errorResponse(res, 409, 'Billing changed. Refresh and retry.', 'ADMIN_BILLING_STATE_CONFLICT');
+        }
+        console.error('admin billing invoice create failed');
         return errorResponse(res, 500, 'Unable to create billing invoice.', 'ADMIN_BILLING_INVOICE_CREATE_FAILED');
     }
 });
@@ -7404,6 +7346,7 @@ router.post(
             select: {
                 id: true,
                 encryptedPrivateMetadata: true,
+                updatedAt: true,
                 createdAt: true,
             },
         });
@@ -7426,22 +7369,14 @@ router.post(
             return errorResponse(res, 400, 'Valid invoice status is required.', 'ADMIN_VALIDATION_FAILED');
         }
         const currentStatus = normalizeBillingInvoiceStatus(currentInvoice.status, 'open');
-        if (currentStatus === 'void' && nextStatus !== 'void') {
-            return errorResponse(res, 409, 'Voided invoice cannot transition to another status.', 'ADMIN_BILLING_INVOICE_CONFLICT');
+        const finalStatus = ['paid', 'void', 'uncollectible'];
+        if (finalStatus.includes(nextStatus) || finalStatus.includes(currentStatus) || req.body?.amountPaidCents !== undefined) {
+            return errorResponse(res, 409, 'Payment and finalized invoice status require a verified billing provider event.', 'ADMIN_BILLING_PROVIDER_REQUIRED');
         }
-
         const nowIso = new Date().toISOString();
         const updatedInvoice = sanitizeBillingInvoiceEntry({
             ...currentInvoice,
             status: nextStatus,
-            amountPaidCents: nextStatus === 'paid'
-                ? currentInvoice.amountDueCents
-                : (nextStatus === 'open' || nextStatus === 'draft'
-                    ? clampInt(req.body?.amountPaidCents, 0, currentInvoice.amountDueCents, 0)
-                    : currentInvoice.amountPaidCents),
-            paidAt: nextStatus === 'paid'
-                ? (req.body?.paidAt || nowIso)
-                : '',
         }, 0);
 
         const nextInvoices = currentInvoices.map((row) => (
@@ -7464,7 +7399,7 @@ router.post(
 
         await prisma.$transaction(async (tx) => {
             await tx.organization.update({
-                where: { id: organizationId },
+                where: { id: organizationId, updatedAt: organization.updatedAt, encryptedPrivateMetadata: organization.encryptedPrivateMetadata },
                 data: {
                     encryptedPrivateMetadata: protectAtRest(
                         safeJsonString(nextMetadata),
@@ -7497,7 +7432,10 @@ router.post(
             ...response,
         });
     } catch (error) {
-        console.error('admin billing invoice status update failed', error);
+        if (['P2025', 'P2034', 'BILLING_INVOICE_CONFLICT'].includes(error?.code)) {
+            return errorResponse(res, 409, 'Billing changed. Refresh and retry.', 'ADMIN_BILLING_STATE_CONFLICT');
+        }
+        console.error('admin billing invoice status update failed');
         return errorResponse(res, 500, 'Unable to update invoice status.', 'ADMIN_BILLING_INVOICE_STATUS_UPDATE_FAILED');
     }
 });
@@ -7549,7 +7487,10 @@ router.get('/organizations/:orgId/billing/reconciliation', auth, async (req, res
             history: sanitizeBillingReconciliationHistory(billingState.reconciliationHistory),
         });
     } catch (error) {
-        console.error('admin billing reconciliation preview failed', error);
+        if (['P2025', 'P2034', 'BILLING_INVOICE_CONFLICT'].includes(error?.code)) {
+            return errorResponse(res, 409, 'Billing changed. Refresh and retry.', 'ADMIN_BILLING_STATE_CONFLICT');
+        }
+        console.error('admin billing reconciliation preview failed');
         return errorResponse(res, 500, 'Unable to generate billing reconciliation preview.', 'ADMIN_BILLING_RECON_PREVIEW_FAILED');
     }
 });
@@ -7613,7 +7554,10 @@ router.post(
             seatUsage,
         });
     } catch (error) {
-        console.error('admin billing lifecycle preview failed', error);
+        if (['P2025', 'P2034', 'BILLING_INVOICE_CONFLICT'].includes(error?.code)) {
+            return errorResponse(res, 409, 'Billing changed. Refresh and retry.', 'ADMIN_BILLING_STATE_CONFLICT');
+        }
+        console.error('admin billing lifecycle preview failed');
         return errorResponse(res, 500, 'Unable to preview billing lifecycle change.', 'ADMIN_BILLING_LIFECYCLE_PREVIEW_FAILED');
     }
 });
@@ -7648,6 +7592,7 @@ router.post(
                 select: {
                     id: true,
                     encryptedPrivateMetadata: true,
+                    updatedAt: true,
                     createdAt: true,
                 },
             }),
@@ -7666,6 +7611,18 @@ router.post(
             seatBaseline: Math.max(25, seatUsage.occupiedSeats, members.length),
             createdAt: organization.createdAt,
         });
+        const actionType = sanitizeText(req.body?.actionType || req.body?.action, 64).toLowerCase();
+        if (['seat_change', 'plan_change', 'reactivate', 'cancel_immediate', 'cancel_at_period_end'].includes(actionType)) {
+            return errorResponse(res, 409, 'Subscription changes require verified billing provider authorization.', 'ADMIN_BILLING_PROVIDER_REQUIRED');
+        }
+        if (actionType === 'refund_invoice') {
+            const invoiceId = sanitizeText(req.body?.invoiceId, 120);
+            if (invoiceId && (currentState.webhookEvents.some((event) => (
+                event.eventType === 'billing.lifecycle.refund_invoice' && event.invoiceId === invoiceId
+            )) || await adminBillingStore.hasAdminBillingRefundForInvoice(prisma, organizationId, invoiceId))) {
+                return errorResponse(res, 409, 'A refund request already exists for this invoice.', 'ADMIN_BILLING_REFUND_EXISTS');
+            }
+        }
         const applied = adminBillingLifecycleService.applyBillingLifecycleChange(
             currentState,
             seatUsage,
@@ -7682,7 +7639,7 @@ router.post(
 
         await prisma.$transaction(async (tx) => {
             await tx.organization.update({
-                where: { id: organizationId },
+                where: { id: organizationId, updatedAt: organization.updatedAt, encryptedPrivateMetadata: organization.encryptedPrivateMetadata },
                 data: {
                     encryptedPrivateMetadata: protectAtRest(
                         safeJsonString(nextMetadata),
@@ -7718,7 +7675,10 @@ router.post(
             ...response,
         });
     } catch (error) {
-        console.error('admin billing lifecycle apply failed', error);
+        if (['P2025', 'P2034', 'BILLING_INVOICE_CONFLICT'].includes(error?.code)) {
+            return errorResponse(res, 409, 'Billing changed. Refresh and retry.', 'ADMIN_BILLING_STATE_CONFLICT');
+        }
+        console.error('admin billing lifecycle apply failed');
         return errorResponse(res, 500, 'Unable to apply billing lifecycle change.', 'ADMIN_BILLING_LIFECYCLE_APPLY_FAILED');
     }
 });
@@ -7774,7 +7734,10 @@ router.get('/organizations/:orgId/billing/provider-actions', auth, async (req, r
             generatedAt: new Date().toISOString(),
         });
     } catch (error) {
-        console.error('admin billing provider actions load failed', error);
+        if (['P2025', 'P2034', 'BILLING_INVOICE_CONFLICT'].includes(error?.code)) {
+            return errorResponse(res, 409, 'Billing changed. Refresh and retry.', 'ADMIN_BILLING_STATE_CONFLICT');
+        }
+        console.error('admin billing provider actions load failed');
         return errorResponse(res, 500, 'Unable to load billing provider actions.', 'ADMIN_BILLING_PROVIDER_ACTIONS_FETCH_FAILED');
     }
 });
@@ -7813,6 +7776,7 @@ router.post(
                 select: {
                     id: true,
                     encryptedPrivateMetadata: true,
+                    updatedAt: true,
                     createdAt: true,
                 },
             }),
@@ -7847,7 +7811,7 @@ router.post(
 
         await prisma.$transaction(async (tx) => {
             await tx.organization.update({
-                where: { id: organizationId },
+                where: { id: organizationId, updatedAt: organization.updatedAt, encryptedPrivateMetadata: organization.encryptedPrivateMetadata },
                 data: {
                     encryptedPrivateMetadata: protectAtRest(
                         safeJsonString(nextMetadata),
@@ -7882,7 +7846,10 @@ router.post(
             ...response,
         });
     } catch (error) {
-        console.error('admin billing provider action status update failed', error);
+        if (['P2025', 'P2034', 'BILLING_INVOICE_CONFLICT'].includes(error?.code)) {
+            return errorResponse(res, 409, 'Billing changed. Refresh and retry.', 'ADMIN_BILLING_STATE_CONFLICT');
+        }
+        console.error('admin billing provider action status update failed');
         return errorResponse(res, 500, 'Unable to update billing provider action status.', 'ADMIN_BILLING_PROVIDER_ACTION_STATUS_UPDATE_FAILED');
     }
 });
@@ -7917,6 +7884,7 @@ router.post(
                 select: {
                     id: true,
                     encryptedPrivateMetadata: true,
+                    updatedAt: true,
                     createdAt: true,
                 },
             }),
@@ -7993,6 +7961,9 @@ router.post(
             autoSyncSeatLimit: Boolean(req.body?.autoSyncSeatLimit),
             autoMarkOverdue: Boolean(req.body?.autoMarkOverdue),
         });
+        if (changesProviderBillingRecords(currentState, nextState)) {
+            return errorResponse(res, 409, 'Financial changes in a provider snapshot require verified provider authorization.', 'ADMIN_BILLING_PROVIDER_REQUIRED');
+        }
         let consumedDualControl = null;
         const txResult = await prisma.$transaction(async (tx) => {
             if (metadataHasLegacyApprovals) {
@@ -8027,7 +7998,7 @@ router.post(
                 delete nextMetadata[ADMIN_DUAL_CONTROL_METADATA_KEY];
             }
             await tx.organization.update({
-                where: { id: organizationId },
+                where: { id: organizationId, updatedAt: organization.updatedAt, encryptedPrivateMetadata: organization.encryptedPrivateMetadata },
                 data: {
                     encryptedPrivateMetadata: protectAtRest(
                         safeJsonString(nextMetadata),
@@ -8074,7 +8045,10 @@ router.post(
             ...response,
         });
     } catch (error) {
-        console.error('admin billing provider snapshot import failed', error);
+        if (['P2025', 'P2034', 'BILLING_INVOICE_CONFLICT'].includes(error?.code)) {
+            return errorResponse(res, 409, 'Billing changed. Refresh and retry.', 'ADMIN_BILLING_STATE_CONFLICT');
+        }
+        console.error('admin billing provider snapshot import failed');
         return errorResponse(res, 500, 'Unable to import provider billing snapshot.', 'ADMIN_BILLING_PROVIDER_IMPORT_FAILED');
     }
 });
@@ -8109,6 +8083,7 @@ router.post(
                 select: {
                     id: true,
                     encryptedPrivateMetadata: true,
+                    updatedAt: true,
                     createdAt: true,
                 },
             }),
@@ -8131,6 +8106,9 @@ router.post(
             autoSyncSeatLimit: Boolean(req.body?.autoSyncSeatLimit),
             autoMarkOverdue: Boolean(req.body?.autoMarkOverdue),
         });
+        if (changesProviderBillingRecords(currentState, nextState)) {
+            return errorResponse(res, 409, 'Financial reconciliation changes require verified provider authorization.', 'ADMIN_BILLING_PROVIDER_REQUIRED');
+        }
         const nextMetadata = {
             ...metadata,
             [ADMIN_BILLING_METADATA_KEY]: nextState,
@@ -8138,7 +8116,7 @@ router.post(
 
         await prisma.$transaction(async (tx) => {
             await tx.organization.update({
-                where: { id: organizationId },
+                where: { id: organizationId, updatedAt: organization.updatedAt, encryptedPrivateMetadata: organization.encryptedPrivateMetadata },
                 data: {
                     encryptedPrivateMetadata: protectAtRest(
                         safeJsonString(nextMetadata),
@@ -8171,7 +8149,10 @@ router.post(
             ...response,
         });
     } catch (error) {
-        console.error('admin billing reconciliation run failed', error);
+        if (['P2025', 'P2034', 'BILLING_INVOICE_CONFLICT'].includes(error?.code)) {
+            return errorResponse(res, 409, 'Billing changed. Refresh and retry.', 'ADMIN_BILLING_STATE_CONFLICT');
+        }
+        console.error('admin billing reconciliation run failed');
         return errorResponse(res, 500, 'Unable to run billing reconciliation.', 'ADMIN_BILLING_RECON_RUN_FAILED');
     }
 });

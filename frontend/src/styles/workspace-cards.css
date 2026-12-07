@@ -1,0 +1,30 @@
+.zk-workspace-art { display: block; width: 180px; max-width: 100%; height: auto; }
+.zk-art-object { transition: transform .25s ease; transform-origin: center; }
+.zk-feature-section > header { margin-bottom: 16px; }
+.zk-feature-section > header p { margin: 0 0 6px; color: #526079; font-size: 12px; }
+.zk-feature-section > header h2 { margin: 0; color: #202a3b; font-size: 22px; }
+.zk-feature-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+.zk-feature-card { display: flex; flex-direction: column; align-items: flex-start; padding: 22px; border: 1px solid #d4dfee; border-radius: 18px; background: #fff; transition: border-color .2s, transform .2s; }
+.zk-feature-card:nth-child(2) { --art-wash: #e4f2eb; }
+.zk-feature-card:nth-child(3) { --art-wash: #fff3db; }
+.zk-feature-card > .zk-workspace-art { width: 150px; height: 108px; margin-bottom: 16px; }
+.zk-feature-card h3, .zk-status-card h3 { margin: 0 0 8px; color: #202a3b; font-size: 17px; font-weight: 600; line-height: 1.3; }
+.zk-feature-card > p, .zk-status-card > p { margin: 0; color: #526079; font-size: 13px; line-height: 1.65; }
+.zk-feature-card > span { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; margin-top: auto; padding-top: 22px; color: #174fa6; font-size: 13px; font-weight: 600; }
+.zk-feature-card:hover { border-color: #87aee3; transform: translateY(-2px); }
+.zk-feature-card:hover .zk-art-object, .zk-feature-card:focus-visible .zk-art-object { transform: translateY(-3px); }
+.zk-security-status-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
+.zk-status-card { display: flex; flex-direction: column; min-width: 0; padding: 18px; border: 1px solid #d3dfee; border-radius: 16px; background: #f8fbff; --status-ink: #405674; }
+.zk-status-card[data-state='attention'] { background: #fff5ee; border-color: #efd5c2; --status-ink: #944d1f; --art-wash: #f9e6d8; }
+.zk-status-card[data-state='clear'] { background: #eef8f3; border-color: #cbe2d5; --status-ink: #206b50; --art-wash: #d7eee2; }
+.zk-status-card-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 92px; margin-bottom: 8px; }
+.zk-status-card-top > div { min-width: 0; }
+.zk-status-card .zk-workspace-art { width: 82px; flex-shrink: 0; }
+.zk-status-label { display: block; color: var(--status-ink); font-size: 11px; line-height: 1.4; font-weight: 500; }
+.zk-status-number { display: block; margin-top: 8px; color: #202a3b; font-size: 36px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+.zk-status-card > a { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: auto; padding-top: 18px; color: #174fa6; font-size: 13px; font-weight: 600; }
+.zk-status-card > p { padding-bottom: 18px; }
+.zk-status-card > a:hover { text-decoration: underline; text-underline-offset: 4px; }
+.zk-feature-card:focus-visible, .zk-status-card a:focus-visible { outline: 3px solid #145fe4; outline-offset: 4px; }
+@media (max-width: 700px) { .zk-feature-cards, .zk-security-status-cards { grid-template-columns: 1fr; } .zk-feature-card > .zk-workspace-art { width: 130px; height: 94px; } }
+@media (prefers-reduced-motion: reduce) { .zk-art-object, .zk-feature-card { transition: none; transform: none !important; } }

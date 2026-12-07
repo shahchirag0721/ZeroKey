@@ -9,6 +9,7 @@ process.env.DATA_AT_REST_KEY = process.env.DATA_AT_REST_KEY || 'atresttestkey-01
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
 const adminBillingStore = require('../admin/adminBillingStore');
+const { seedBillingState, assertBillingUnchanged, assertProviderRequired } = require('./billing-state-fixture');
 const { encryptEmail, hashEmailLookup } = require('../lib/security');
 const { hashAuthVerifier, hashRecoveryVerifier } = require('../lib/secretHash');
 const { createCsrfToken, createSessionToken, hashSessionToken } = require('../lib/session');
@@ -202,6 +203,9 @@ async function run() {
         });
         assert.equal(ownerBillingRead.status, 200, 'owner should read billing state');
         assert.equal(String(ownerBillingRead.body?.subscription?.planId || ''), 'business', 'default billing plan should be business');
+        const baseline = await seedBillingState(prisma, fixture.organizationId, {
+            subscription: ownerBillingRead.body.subscription,
+        });
 
         const ownerSubscriptionUpdate = await request(`/api/admin/organizations/${fixture.organizationId}/billing/subscription`, {
             method: 'PUT',
@@ -217,9 +221,8 @@ async function run() {
                 },
             },
         });
-        assert.equal(ownerSubscriptionUpdate.status, 200, 'owner should update billing subscription');
-        assert.equal(String(ownerSubscriptionUpdate.body?.subscription?.planId || ''), 'enterprise');
-        assert.equal(Number(ownerSubscriptionUpdate.body?.subscription?.seatLimit || 0), 40);
+        assertProviderRequired(ownerSubscriptionUpdate, 'owner cannot authorize a paid plan, price, or seat change');
+        await assertBillingUnchanged(prisma, fixture.organizationId, baseline, 'denied subscription change must not alter stored billing');
 
         const managerSubscriptionUpdate = await request(`/api/admin/organizations/${fixture.organizationId}/billing/subscription`, {
             method: 'PUT',
@@ -238,14 +241,24 @@ async function run() {
             headers: ownerActor.writeHeaders,
             body: {
                 amountDueCents: 49900,
-                status: 'open',
+                status: 'draft',
                 notes: 'Governance billing invoice check',
             },
         });
         assert.equal(createInvoice.status, 201, 'owner should create billing invoice');
         const createdInvoice = createInvoice.body?.invoice || null;
         assert.ok(createdInvoice?.id, 'invoice id should be present');
-        assert.equal(String(createdInvoice?.status || ''), 'open');
+        assert.equal(String(createdInvoice?.status || ''), 'draft');
+        assert.equal(createdInvoice.amountPaidCents, 0);
+
+        const openInvoice = await request(
+            `/api/admin/organizations/${fixture.organizationId}/billing/invoices/${createdInvoice.id}/status`,
+            { method: 'POST', headers: ownerActor.writeHeaders, body: { status: 'open' } }
+        );
+        assert.equal(openInvoice.status, 200, 'owner may open an unpaid draft invoice');
+        assert.equal(openInvoice.body?.invoice?.status, 'open');
+        assert.equal(openInvoice.body?.invoice?.amountPaidCents, 0);
+        const beforePaidOverride = await adminBillingStore.getAdminBillingStateFromStore(prisma, fixture.organizationId);
 
         const markPaid = await request(
             `/api/admin/organizations/${fixture.organizationId}/billing/invoices/${createdInvoice.id}/status`,
@@ -257,19 +270,24 @@ async function run() {
                 },
             }
         );
-        assert.equal(markPaid.status, 200, 'owner should mark invoice paid');
-        assert.equal(String(markPaid.body?.invoice?.status || ''), 'paid');
-        assert.equal(Number(markPaid.body?.invoice?.amountPaidCents || 0), Number(createdInvoice.amountDueCents));
-        assert.equal(Number(markPaid.body?.invoiceSummary?.paid || 0), 1, 'invoice summary should reflect paid invoice');
+        assertProviderRequired(markPaid, 'owner cannot mark an invoice paid without a verified provider event');
+        await assertBillingUnchanged(prisma, fixture.organizationId, beforePaidOverride, 'denied paid override must not alter stored billing');
+
+        const createPaidInvoice = await request(`/api/admin/organizations/${fixture.organizationId}/billing/invoices`, {
+            method: 'POST', headers: ownerActor.writeHeaders,
+            body: { amountDueCents: 49900, status: 'paid', amountPaidCents: 49900 },
+        });
+        assertProviderRequired(createPaidInvoice, 'owner cannot create a pre-paid invoice');
+        await assertBillingUnchanged(prisma, fixture.organizationId, beforePaidOverride, 'denied paid creation must not add an invoice');
 
         const storedBillingState = await adminBillingStore.getAdminBillingStateFromStore(prisma, fixture.organizationId);
         assert.ok(storedBillingState, 'normalized admin billing state should persist to store');
-        assert.equal(String(storedBillingState.subscription?.planId || ''), 'enterprise');
-        assert.equal(Number(storedBillingState.subscription?.seatLimit || 0), 40);
+        assert.deepEqual(storedBillingState.subscription, baseline.subscription);
         const storedInvoice = (storedBillingState.invoices || [])
             .find((entry) => String(entry?.id || '') === createdInvoice.id);
         assert.ok(storedInvoice, 'normalized admin billing invoice should persist to store');
-        assert.equal(String(storedInvoice.status || ''), 'paid');
+        assert.equal(String(storedInvoice.status || ''), 'open');
+        assert.equal(storedInvoice.amountPaidCents, 0);
 
         console.log('PASS: admin billing governance owner-scope checks');
     } finally {

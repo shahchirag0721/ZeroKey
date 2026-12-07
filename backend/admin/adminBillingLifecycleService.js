@@ -89,10 +89,7 @@ function resolveTaxRegion(value) {
     return safe || 'US';
 }
 
-function resolveTaxRateBps(request, taxRegion) {
-    if (request.taxRateBps !== undefined && request.taxRateBps !== null && request.taxRateBps !== '') {
-        return clampInt(request.taxRateBps, 0, 10000, 0);
-    }
+function resolveTaxRateBps(taxRegion) {
     return clampInt(TAX_REGION_RATE_BPS[taxRegion] ?? 0, 0, 10000, 0);
 }
 
@@ -289,7 +286,7 @@ function buildBillingLifecyclePreview(state, seatUsage, input = {}, options = {}
     const nowIso = normalizeIsoDateOrEmpty(options.now) || new Date().toISOString();
     const remainingPeriodBps = resolveRemainingPeriodBps(subscription, new Date(nowIso).getTime());
     const taxRegion = resolveTaxRegion(request.taxRegion || request.countryCode || request.billingCountry);
-    const taxRateBps = resolveTaxRateBps(request, taxRegion);
+    const taxRateBps = resolveTaxRateBps(taxRegion);
     const warnings = [];
     let targetSubscription = { ...subscription };
     let prorationDeltaCents = 0;
@@ -309,12 +306,9 @@ function buildBillingLifecyclePreview(state, seatUsage, input = {}, options = {}
             100000,
             subscription.seatLimit
         );
-        const nextUnitAmountCents = clampInt(
-            request.unitAmountCents,
-            100,
-            100000000,
-            defaultUnitAmountCentsForPlan(nextPlanId)
-        );
+        const nextUnitAmountCents = nextPlanId === subscription.planId
+            ? subscription.unitAmountCents
+            : defaultUnitAmountCentsForPlan(nextPlanId);
         const currentRunRateCents = subscription.seatLimit * subscription.unitAmountCents;
         const nextRunRateCents = nextSeatLimit * nextUnitAmountCents;
         prorationDeltaCents = Math.round((nextRunRateCents - currentRunRateCents) * remainingPeriodBps / 10000);
@@ -415,7 +409,9 @@ function applyBillingLifecycleChange(state, seatUsage, input = {}, options = {})
     const webhookEvents = Array.isArray(state?.webhookEvents) ? state.webhookEvents : [];
     const nowIso = quote.generatedAt || new Date().toISOString();
     const lifecycleEvent = {
-        eventId: buildLifecycleEventId(quote.actionType),
+        eventId: quote.actionType === 'refund_invoice'
+            ? `refund_${crypto.createHash('sha256').update(sanitizeText(request.invoiceId, 120)).digest('hex')}`
+            : buildLifecycleEventId(quote.actionType),
         eventType: `billing.lifecycle.${quote.actionType}`,
         invoiceId: sanitizeText(request.invoiceId, 120),
         processedAt: nowIso,

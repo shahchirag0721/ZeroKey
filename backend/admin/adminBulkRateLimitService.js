@@ -162,7 +162,7 @@ function requireAdminBulkActionRateLimit(actionIdOrKey, options = {}) {
         ? normalizeAdminBulkRateLimitMode(options.mode)
         : '';
 
-    return async (req, res, next) => {
+    return describeApiGuard(async (req, res, next) => {
         try {
             const mode = explicitMode || getAdminBulkRateLimitMode();
             const limiterConfig = resolveLimiterConfig(options);
@@ -217,7 +217,7 @@ function requireAdminBulkActionRateLimit(actionIdOrKey, options = {}) {
                 code: 'ADMIN_BULK_ACTION_RATE_LIMITER_FAILED',
             });
         }
-    };
+    }, 'requireAdminBulkActionRateLimit', actionIdOrKey);
 }
 
 module.exports = {
@@ -228,4 +228,6 @@ module.exports = {
     resolveAdminBulkRateLimitAction,
     requireAdminBulkActionRateLimit,
 };
+
+const { describeApiGuard } = require('../lib/apiGuardMetadata');
 

@@ -1,21 +1,26 @@
+import { SecurityAdditionalSignals, SecurityReviewHeading, SecurityReviewItem, SecurityPracticeArtwork } from '@/components/workspace/SecurityReview';
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import axios from 'axios';
-import { AlertTriangle, RefreshCw, Lock, Globe, ArrowRight, Download, Activity, Check, ShieldCheck, Fingerprint } from 'lucide-react';
+import { AlertTriangle, Lock, Globe, ArrowRight, Download, Activity, Check, ShieldCheck, Fingerprint } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button } from '@/components/ui/button';
 import { toast } from 'sonner';
 import AboutSection from '@/components/AboutSection';
+import '@/styles/workspace-tools.css';
+import { HealthMeter, PasswordHealthBreakdown } from '@/components/workspace/VaultInsights';
+import SecurityStatusCards from '@/components/workspace/SecurityStatusCards';
+import { getPasswordHealth } from '@/lib/vaultInsights';
 import { getAuthToken } from '@/lib/authToken';
 import { apiUrl } from '@/lib/apiBase';
 import { checkPasswordsBatch, type PwnedUnavailableReason } from '@/lib/pwnedPasswords';
 import { fetchTwoFactorStatus } from '@/lib/twoFactorApi';
 import { appendLocalActivityEvent } from '@/lib/activityLocal';
 import { createLockedPdf } from '@/lib/pdf/securePdf';
+import { ReportPasswordDialog } from '@/components/security/ReportPasswordDialog';
 import { buildVaultFieldAad, PERSONAL_VAULT_BINDING_ID } from '@/lib/vaultCrypto';
 import {
-  buildSecurityStatusMap,
   extractDomain,
-  summarizeSecurityStats,
   type VaultSecurityItem,
   type VaultSecurityStats,
 } from '@/lib/vaultSecurity';
@@ -165,7 +170,7 @@ function rgb(r: number, g: number, b: number): [number, number, number] {
   return [r, g, b];
 }
 
-function ensurePdfSpace(doc: ReturnType<typeof createLockedPdf>, y: number, minimumHeight: number) {
+function ensurePdfSpace(doc: Awaited<ReturnType<typeof createLockedPdf>>, y: number, minimumHeight: number) {
   const margin = 42;
   const pageHeight = doc.internal.pageSize.getHeight();
   if (y + minimumHeight <= pageHeight - margin) {
@@ -176,7 +181,7 @@ function ensurePdfSpace(doc: ReturnType<typeof createLockedPdf>, y: number, mini
 }
 
 function writeWrappedText(
-  doc: ReturnType<typeof createLockedPdf>,
+  doc: Awaited<ReturnType<typeof createLockedPdf>>,
   text: string,
   x: number,
   y: number,
@@ -282,7 +287,7 @@ function computeRiskDashboardScore(
   return clamp(Math.round(baseScore - penalty), 0, 100);
 }
 
-function buildSecurityReportPdf(params: {
+async function buildSecurityReportPdf(params: {
   userPassword: string;
   generatedAt: Date;
   securityScore: number;
@@ -295,7 +300,7 @@ function buildSecurityReportPdf(params: {
   pwnedUnavailableReason: PwnedUnavailableReason;
   actionItems: SecurityIssueExport[];
 }) {
-  const doc = createLockedPdf({
+  const doc = await createLockedPdf({
     userPassword: params.userPassword,
     title: 'ZeroKey Watchtower Security Report',
     subject: 'Vault security posture snapshot',
@@ -552,7 +557,8 @@ function buildSecurityReportPdf(params: {
 
 export default function SecurityReport() {
   const navigate = useNavigate();
-  const { isUnlocked, decryptItemSecret, getSessionMasterPassphrase } = useVaultKey();
+  const { isUnlocked, decryptItemSecret } = useVaultKey();
+  const [exportDialogOpen, setExportDialogOpen] = useState(false);
   const initialCacheRef = useRef<SecurityReportCache | null>(readSecurityReportCache());
   const hasWarmCacheRef = useRef(Boolean(initialCacheRef.current));
   const loadSequenceRef = useRef(0);
@@ -684,9 +690,8 @@ export default function SecurityReport() {
         return true;
       }
 
-      const loginItems = decryptedItems.filter((item) => (item.itemType || 'login') === 'login');
-      const statusMap = buildSecurityStatusMap(loginItems);
-      const nextPasswordStats = summarizeSecurityStats(loginItems, statusMap);
+      const loginItems = decryptedItems.filter((item) => (item.itemType || 'login') === 'login' && !item.decryptError);
+      const nextPasswordStats = getPasswordHealth(loginItems).stats;
       const nextRiskSignals = buildRiskDashboardSignals(
         loginItems as SecurityReportLoginItem[],
         Boolean(twoFactorStatus.enabled),
@@ -885,7 +890,7 @@ export default function SecurityReport() {
           : 'No weak login passwords detected right now.',
         action: 'Update Password',
         icon: weakDetected ? AlertTriangle : ShieldCheck,
-        color: weakDetected ? 'text-amber-400' : 'text-emerald-400',
+        color: weakDetected ? 'text-amber-700' : 'text-emerald-700',
         bgColor: weakDetected ? 'bg-amber-500/10' : 'bg-emerald-500/10',
       },
       {
@@ -896,7 +901,7 @@ export default function SecurityReport() {
           : 'No reused login passwords detected right now.',
         action: 'Fix Now',
         icon: reusedDetected ? Lock : ShieldCheck,
-        color: reusedDetected ? 'text-orange-400' : 'text-emerald-400',
+        color: reusedDetected ? 'text-orange-700' : 'text-emerald-700',
         bgColor: reusedDetected ? 'bg-orange-500/10' : 'bg-emerald-500/10',
       },
       {
@@ -905,7 +910,7 @@ export default function SecurityReport() {
         description: compromisedDescription,
         action: 'Replace Now',
         icon: compromisedDetected ? AlertTriangle : ShieldCheck,
-        color: compromisedDetected ? 'text-rose-400' : 'text-emerald-400',
+        color: compromisedDetected ? 'text-rose-700' : 'text-emerald-700',
         bgColor: compromisedDetected ? 'bg-rose-500/10' : 'bg-emerald-500/10',
       },
       {
@@ -916,7 +921,7 @@ export default function SecurityReport() {
           : `No stale passwords older than ${OLD_PASSWORD_THRESHOLD_DAYS} days detected.`,
         action: 'Rotate Stale',
         icon: oldPasswordDetected ? AlertTriangle : ShieldCheck,
-        color: oldPasswordDetected ? 'text-amber-400' : 'text-emerald-400',
+        color: oldPasswordDetected ? 'text-amber-700' : 'text-emerald-700',
         bgColor: oldPasswordDetected ? 'bg-amber-500/10' : 'bg-emerald-500/10',
       },
       {
@@ -925,7 +930,7 @@ export default function SecurityReport() {
         description: twoFactorDescription,
         action: !twoFactorEnabled ? 'Enable 2FA' : 'Improve Coverage',
         icon: missingTwoFactorDetected ? Fingerprint : ShieldCheck,
-        color: missingTwoFactorDetected ? 'text-cyan-400' : 'text-emerald-400',
+        color: missingTwoFactorDetected ? 'text-cyan-700' : 'text-emerald-700',
         bgColor: missingTwoFactorDetected ? 'bg-cyan-500/10' : 'bg-emerald-500/10',
       },
       {
@@ -936,7 +941,7 @@ export default function SecurityReport() {
           : `No inactive accounts older than ${INACTIVE_ACCOUNT_THRESHOLD_DAYS} days detected.`,
         action: 'Review Accounts',
         icon: inactiveDetected ? Globe : ShieldCheck,
-        color: inactiveDetected ? 'text-indigo-400' : 'text-emerald-400',
+        color: inactiveDetected ? 'text-indigo-700' : 'text-emerald-700',
         bgColor: inactiveDetected ? 'bg-indigo-500/10' : 'bg-emerald-500/10',
       },
       {
@@ -947,7 +952,7 @@ export default function SecurityReport() {
           : 'No duplicate login-domain clusters detected.',
         action: 'Review Domains',
         icon: duplicateDomainDetected ? Lock : ShieldCheck,
-        color: duplicateDomainDetected ? 'text-orange-400' : 'text-emerald-400',
+        color: duplicateDomainDetected ? 'text-orange-700' : 'text-emerald-700',
         bgColor: duplicateDomainDetected ? 'bg-orange-500/10' : 'bg-emerald-500/10',
       },
       {
@@ -958,7 +963,7 @@ export default function SecurityReport() {
           : 'No HTTP-only login URLs detected.',
         action: 'Fix URLs',
         icon: unsecuredUrlDetected ? AlertTriangle : ShieldCheck,
-        color: unsecuredUrlDetected ? 'text-rose-400' : 'text-emerald-400',
+        color: unsecuredUrlDetected ? 'text-rose-700' : 'text-emerald-700',
         bgColor: unsecuredUrlDetected ? 'bg-rose-500/10' : 'bg-emerald-500/10',
       },
     ];
@@ -1018,10 +1023,9 @@ export default function SecurityReport() {
   const evaluatedTotal = passwordStats.strong + passwordStats.medium + passwordStats.weak + passwordStats.reused;
   const securityScore = computeRiskDashboardScore(passwordStats, compromisedCount, riskSignals);
 
-  const exportSecurityReport = useCallback(() => {
-    const pdfPassword = (getSessionMasterPassphrase() || '').trim();
-    if (!pdfPassword) {
-      toast.error('Unlock vault once with master passphrase, then export locked PDF.');
+  const exportSecurityReport = useCallback(async (pdfPassword: string) => {
+    if (!isUnlocked) {
+      toast.error('Unlock your vault before exporting a report.');
       return;
     }
 
@@ -1033,7 +1037,7 @@ export default function SecurityReport() {
         action: issue.action,
         description: issue.description,
       }));
-      const doc = buildSecurityReportPdf({
+      const doc = await buildSecurityReportPdf({
         userPassword: pdfPassword,
         generatedAt,
         securityScore,
@@ -1088,28 +1092,31 @@ export default function SecurityReport() {
     securityIssues,
     securityScore,
     twoFactorEnabled,
-    getSessionMasterPassphrase,
+    isUnlocked,
   ]);
 
+  const reviewAvailable = !isStatsLoading && isUnlocked;
+  const reviewCounts: Record<string, number> = {weak:passwordStats.weak,reused:passwordStats.reused,pwned:compromisedCount,old:riskSignals.oldPasswords,'2fa':riskSignals.missingTwoFactor,inactive:riskSignals.inactiveAccounts,duplicate_domain:riskSignals.duplicateDomains,http_url:riskSignals.unsecuredHttpUrls};
   return (
-    <div className="max-w-6xl mx-auto animate-in fade-in slide-in-from-bottom-4 duration-500">
+    <div className="zk-tools zk-tools--watchtower">
 
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-6 mb-8">
         <div>
-          <h1 className="text-3xl lg:text-4xl font-black text-white tracking-tight">Watchtower</h1>
-          <p className="text-slate-400 text-lg mt-1">Deep analysis of your vault's security posture.</p>
+          <h1 className="text-3xl lg:text-4xl font-semibold text-slate-900 tracking-tight">Security checkup</h1>
+          <p className="text-slate-600 text-lg mt-1">Deep analysis of your vault's security posture.</p>
         </div>
         <Button
           variant="outline"
-          className="border-white/10 hover:bg-white/5 h-10 px-4 rounded-xl"
+          className="zk-heading-action"
           onClick={() => {
             appendSecurityActionActivity('security_report_export_clicked', {
               status: 'info',
               targetType: 'security',
               targetLabel: 'Security report export',
             });
-            exportSecurityReport();
+            if (isUnlocked) setExportDialogOpen(true);
+            else toast.error('Unlock your vault before exporting a report.');
           }}
         >
           <Download className="w-4 h-4 mr-2" /> Export Locked PDF
@@ -1120,41 +1127,19 @@ export default function SecurityReport() {
 
         {/* Left Col: Master Score Shield (Sticky) */}
         <div className="lg:col-span-4 lg:sticky lg:top-28 space-y-6">
-          <div className="relative p-8 rounded-[2rem] bg-gradient-to-b from-[#161b22] to-[#0a0f18] border border-white/5 overflow-hidden shadow-2xl flex flex-col items-center text-center">
+          <div className="relative p-8 rounded-xl bg-card border border-slate-200 overflow-hidden shadow-none flex flex-col items-center text-center">
 
-            <div className="absolute inset-0 bg-[radial-gradient(circle_at_top,rgba(16,185,129,0.1),transparent_60%)]" />
+            <div className="absolute inset-0 bg-card" />
 
-            <h2 className="text-sm font-bold tracking-widest text-slate-500 uppercase mb-8 relative z-10 w-full text-left">Overall Health</h2>
+            <h2 className="text-sm font-semibold text-muted-foreground mb-4 relative z-10 w-full text-left">Vault risk overview</h2>
 
-            {/* Massive Shield Score */}
-            <div className="relative w-48 h-48 mb-8 z-10">
-              <svg className="w-full h-full transform -rotate-90 drop-shadow-[0_0_15px_rgba(16,185,129,0.2)]">
-                <circle cx="96" cy="96" r="86" stroke="rgba(255,255,255,0.03)" strokeWidth="12" fill="transparent" />
-                <circle
-                  cx="96" cy="96" r="86"
-                  stroke="url(#scoreGradient)" strokeWidth="12" fill="transparent"
-                  strokeDasharray={`${securityScore * 5.4} 540`}
-                  strokeLinecap="round"
-                  className="transition-all duration-1000 ease-out"
-                />
-                <defs>
-                  <linearGradient id="scoreGradient" x1="0%" y1="0%" x2="100%" y2="0%">
-                    <stop offset="0%" stopColor="#0ea5e9" />
-                    <stop offset="100%" stopColor="#10b981" />
-                  </linearGradient>
-                </defs>
-              </svg>
-              <div className="absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-5xl font-black text-transparent bg-clip-text bg-gradient-to-br from-white to-slate-400">{securityScore}</span>
-                <span className="text-xs uppercase tracking-widest font-bold text-slate-500 mt-1">Score</span>
-              </div>
-            </div>
+            <HealthMeter value={!isStatsLoading && isUnlocked && evaluatedTotal > 0 ? securityScore : null} label="Vault risk score" caption={isStatsLoading ? 'Loading analysis' : 'Higher means fewer detected risks'} />
 
             <div className="relative z-10 w-full">
-              <h3 className="text-xl font-bold text-white mb-2">
-                {securityScore >= 80 ? 'Excellent Posture' : securityScore >= 60 ? 'Needs Attention' : 'High Risk'}
+              <h3 className="text-xl font-bold text-slate-900 mb-2">
+                {isStatsLoading ? 'Loading analysis' : !isUnlocked || evaluatedTotal === 0 ? 'Analysis unavailable' : securityScore >= 80 ? 'Fewer risks detected' : securityScore >= 60 ? 'Needs attention' : 'Review priority items'}
               </h3>
-                <p className="text-sm text-slate-400 mb-8 leading-relaxed">
+                <p className="text-sm text-slate-600 mb-8 leading-relaxed">
                 {evaluatedTotal === 0
                   ? 'No login items analyzed yet. Add or unlock vault entries to view live risk.'
                   : `Live analysis: ${passwordStats.weak} weak, ${passwordStats.reused} reused, ${compromisedCount} compromised, ${riskSignals.oldPasswords} old, ${riskSignals.inactiveAccounts} inactive, ${riskSignals.duplicateDomains} duplicate-domain, and ${riskSignals.unsecuredHttpUrls} HTTP URL risk(s).`}
@@ -1163,11 +1148,11 @@ export default function SecurityReport() {
               <Button
                 onClick={runSecurityScan}
                 disabled={isScanning}
-                className="w-full h-12 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-600 hover:to-teal-600 shadow-lg shadow-emerald-500/20 text-white font-bold"
+                className="zk-tools-primary"
               >
                 {isScanning ? (
                   <>
-                    <RefreshCw className="w-5 h-5 mr-2 animate-spin" />
+                    <ZeroKeyMark  className="w-5 h-5 mr-2" />
                     Scanning ({scanProgress}%)...
                   </>
                 ) : (
@@ -1180,15 +1165,18 @@ export default function SecurityReport() {
             </div>
           </div>
 
-          <div className="p-5 rounded-2xl bg-[#161b22] border border-white/5 flex items-start gap-4">
+          <div className="p-5 rounded-xl bg-card border border-slate-200 flex items-start gap-4">
             <div className="w-10 h-10 rounded-full bg-blue-500/10 flex items-center justify-center shrink-0">
-              <Globe className="w-5 h-5 text-blue-400" />
+              <Globe className="w-5 h-5 text-blue-700" />
             </div>
             <div>
-              <h4 className="text-white font-bold text-sm mb-1">Dark Web Monitoring</h4>
-              <p className="text-xs text-slate-400 mb-2">Continuously scanning for breached emails.</p>
-              <div className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/20">
-                <span className="text-[10px] font-bold text-emerald-400 uppercase tracking-widest flex items-center"><Check className="w-3 h-3 mr-1" /> Active</span>
+              <h4 className="text-slate-900 font-bold text-sm mb-1">Known breach check</h4>
+              <p className="text-xs text-slate-600 mb-2">Passwords are checked with a partial-hash privacy protocol when you run a scan.</p>
+              <div className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border ${pwnedUnavailable ? 'bg-amber-500/10 border-amber-500/20' : 'bg-emerald-500/10 border-emerald-500/20'}`}>
+                <span className={`text-xs font-bold normal-case tracking-normal flex items-center ${pwnedUnavailable ? 'text-amber-700' : 'text-emerald-700'}`}>
+                  {pwnedUnavailable ? <AlertTriangle className="w-3 h-3 mr-1" /> : <Check className="w-3 h-3 mr-1" />}
+                  {pwnedUnavailable ? 'Unavailable' : 'Ready'}
+                </span>
               </div>
             </div>
           </div>
@@ -1197,44 +1185,26 @@ export default function SecurityReport() {
         {/* Right Col: Lists and Breakdowns */}
         <div className="lg:col-span-8 space-y-8">
 
-          {/* Stats Bar */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-3 bg-gradient-to-b from-[#161b22] to-[#0d1117] rounded-[2rem] border border-white/5 shadow-glass">
-            {[ 
-              { label: 'Weak', value: passwordStats.weak, color: 'text-rose-400', glow: 'group-hover:text-rose-300' },
-              { label: 'Reused', value: passwordStats.reused, color: 'text-orange-400', glow: 'group-hover:text-orange-300' },
-              { label: 'Compromised', value: compromisedCount, color: 'text-red-400', glow: 'group-hover:text-red-300' },
-              { label: 'Old Passwords', value: riskSignals.oldPasswords, color: 'text-amber-300', glow: 'group-hover:text-amber-200' },
-              { label: 'Missing 2FA', value: riskSignals.missingTwoFactor, color: 'text-cyan-300', glow: 'group-hover:text-cyan-200' },
-              { label: 'Inactive', value: riskSignals.inactiveAccounts, color: 'text-indigo-300', glow: 'group-hover:text-indigo-200' },
-              { label: 'Duplicate Domains', value: riskSignals.duplicateDomains, color: 'text-fuchsia-300', glow: 'group-hover:text-fuchsia-200' },
-              { label: 'HTTP URLs', value: riskSignals.unsecuredHttpUrls, color: 'text-rose-300', glow: 'group-hover:text-rose-200' },
-            ].map((stat, i) => (
-              <div key={i} className="group relative flex flex-col justify-between p-4 lg:p-3 xl:p-5 bg-background/20 backdrop-blur-xl rounded-[1.5rem] border border-white/5 hover:border-white/10 hover:bg-white/[0.03] transition-all duration-300 hover:shadow-[0_10px_30px_rgba(16,185,129,0.1)] hover:-translate-y-1 overflow-hidden cursor-default">
-                <div className="absolute top-0 right-0 w-16 h-16 bg-white/[0.01] rounded-full blur-xl group-hover:bg-white/[0.04] transition-all duration-500 group-hover:scale-150" />
-                <span className="relative z-10 text-[10px] xl:text-[11px] 2xl:text-xs font-bold text-slate-500 uppercase tracking-wider font-display mb-3 md:mb-4 pr-1" title={stat.label}>{stat.label}</span>
-                <span className={`relative z-10 text-3xl md:text-4xl font-display font-black tracking-tighter transition-colors ${stat.color} ${stat.glow}`}>{isStatsLoading ? '...' : stat.value}</span>
-              </div>
-            ))}
-          </div>
+          <section className="zk-insight-panel" aria-label="Password strength distribution">
+            <PasswordHealthBreakdown stats={passwordStats} available={!isStatsLoading && isUnlocked} />
+            <p className="zk-insight-note">The risk score also considers breach and other vault signals. These bars show password categories only; they do not prove that an account is safe.</p>
+          </section>
+
+          <SecurityStatusCards weak={passwordStats.weak} reused={passwordStats.reused} compromised={compromisedCount}
+            available={!isStatsLoading && isUnlocked && evaluatedTotal > 0} breachAvailable={!pwnedUnavailable} />
+
+          <SecurityAdditionalSignals counts={reviewCounts} available={reviewAvailable}/>
 
           {/* Actionable Issues List */}
           <div>
-            <h3 className="text-lg font-bold text-white mb-4 px-1">Action Items</h3>
-            <div className="bg-[#161b22] border border-white/5 rounded-3xl overflow-hidden divide-y divide-white/5">
-              {securityIssues.map((issue, index) => (
-                <div key={index} className="flex flex-col sm:flex-row sm:items-center justify-between p-6 gap-6 hover:bg-white/[0.03] transition-all duration-300 group">
-                  <div className="flex items-start gap-5">
-                    <div className={`w-12 h-12 rounded-[1.25rem] ${issue.bgColor} flex items-center justify-center shrink-0 group-hover:scale-110 transition-transform duration-500`}>
-                      <issue.icon className={`w-6 h-6 ${issue.color}`} />
-                    </div>
-                    <div>
-                      <h4 className="text-white font-bold text-[15px] mb-1 group-hover:text-cyan-400 transition-colors">{issue.title}</h4>
-                      <p className="text-sm text-slate-400 leading-relaxed max-w-md">{issue.description}</p>
-                    </div>
-                  </div>
+            <SecurityReviewHeading counts={reviewCounts} available={reviewAvailable} breachUnavailable={pwnedUnavailable}/>
+            <div className="zk-security-review-list">
+              {securityIssues.map(issue => (
+                <SecurityReviewItem key={issue.type} issue={issue} count={reviewCounts[issue.type] || 0} available={reviewAvailable} unavailable={issue.type === 'pwned' && pwnedUnavailable}>
                   <Button
+                    disabled={!reviewAvailable}
                     variant="outline"
-                    className="shrink-0 bg-[#0d1117] border-white/10 hover:border-cyan-500/50 hover:bg-cyan-500/10 hover:text-cyan-400 transition-all font-semibold rounded-xl h-10"
+                    className="shrink-0 bg-card border-slate-200 hover:border-cyan-500/50 hover:bg-cyan-500/10 hover:text-blue-700 transition-all font-semibold rounded-xl h-10"
                     onClick={() => {
                       if (issue.type === 'weak') {
                         appendSecurityActionActivity('security_weak_password_review_opened', {
@@ -1344,37 +1314,35 @@ export default function SecurityReport() {
                       toast.info(`Reviewing ${issue.title}...`);
                     }}
                   >
-                    {issue.action} <ArrowRight className="w-4 h-4 ml-2" />
+                    {reviewCounts[issue.type] > 0 ? issue.action : 'View details'} <ArrowRight className="w-4 h-4 ml-2" />
                   </Button>
-                </div>
+                </SecurityReviewItem>
               ))}
             </div>
           </div>
 
           {/* Advanced Recommendations */}
           <div>
-            <h3 className="text-lg font-bold text-white mb-4 px-1">Best Practices</h3>
-            <div className="grid sm:grid-cols-2 gap-4">
+            <h3 className="text-lg font-bold text-slate-900 mb-4 px-1">Best Practices</h3>
+            <div className="zk-security-practices">
               {[
-                { title: 'Passkey Readiness', desc: '5 of your stored logins now support passwordless auth.', icon: Fingerprint, color: 'text-purple-400', bg: 'bg-purple-500/10' },
-                { title: 'Remove Old Devices', desc: 'You have 2 inactive devices bound to your vault.', icon: Globe, color: 'text-indigo-400', bg: 'bg-indigo-500/10' }
+                { title: 'Review Your Passkeys', desc: 'Manage your registered passkeys. Your master passphrase still protects vault unlocking.', route: '/dashboard/passkeys', icon: Fingerprint, color: 'text-blue-700', bg: 'bg-purple-500/10' },
+                { title: 'Review Your Devices', desc: 'Check your connected devices and revoke sessions you no longer recognize or use.', route: '/dashboard/devices', icon: Globe, color: 'text-blue-700', bg: 'bg-indigo-500/10' }
               ].map((tip, i) => (
-                <div key={i} className="p-6 rounded-3xl bg-[#161b22] border border-white/5 flex flex-col hover:border-slate-700 transition-colors">
-                  <div className={`w-10 h-10 rounded-xl ${tip.bg} flex items-center justify-center mb-4`}>
-                    <tip.icon className={`w-5 h-5 ${tip.color}`} />
-                  </div>
-                  <h4 className="text-white font-bold mb-2">{tip.title}</h4>
-                  <p className="text-sm text-slate-400 mb-6 flex-1">{tip.desc}</p>
+                <div key={i} className="p-6 rounded-xl bg-card border border-slate-200 flex flex-col hover:border-slate-700 transition-colors">
+                  <SecurityPracticeArtwork index={i}/>
+                  <h4 className="text-slate-900 font-bold mb-2">{tip.title}</h4>
+                  <p className="text-sm text-slate-600 mb-6 flex-1">{tip.desc}</p>
                   <Button
                     variant="link"
-                    className="text-cyan-400 hover:text-cyan-300 p-0 h-auto justify-start font-semibold"
+                    className="text-blue-700 hover:text-blue-700 p-0 h-auto justify-start font-semibold"
                     onClick={() => {
                       appendSecurityActionActivity('security_best_practice_review_opened', {
                         status: 'info',
                         targetType: 'security',
                         targetLabel: tip.title,
                       });
-                      toast.info(`Reviewing ${tip.title}...`);
+                      navigate(tip.route);
                     }}
                   >
                     Review <ArrowRight className="w-4 h-4 ml-1" />
@@ -1386,6 +1354,10 @@ export default function SecurityReport() {
 
         </div>
       </div>
+
+      {exportDialogOpen && isUnlocked && (
+        <ReportPasswordDialog onClose={() => setExportDialogOpen(false)} onExport={exportSecurityReport} />
+      )}
 
       <AboutSection
         title="About Security Report"
@@ -1399,5 +1371,3 @@ export default function SecurityReport() {
     </div>
   );
 }
-
-

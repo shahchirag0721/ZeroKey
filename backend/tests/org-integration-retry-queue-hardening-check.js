@@ -7,6 +7,8 @@ process.env.EMAIL_LOOKUP_PEPPER = process.env.EMAIL_LOOKUP_PEPPER || 'emaillooku
 process.env.EMAIL_ENCRYPTION_KEY = process.env.EMAIL_ENCRYPTION_KEY || 'emailencryptiontestkey-0123456789abcdef';
 process.env.DATA_AT_REST_KEY = process.env.DATA_AT_REST_KEY || 'atresttestkey-0123456789abcdef';
 
+const { installProviderFixture, providerEndpoints, seedProviderRetry } = require('./organization-provider-fixture');
+const transport = installProviderFixture();
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
 const { encryptEmail, hashEmailLookup } = require('../lib/security');
@@ -149,7 +151,7 @@ async function run() {
 
     const app = createApp();
     const server = await new Promise((resolve) => {
-        const instance = app.listen(0, () => resolve(instance));
+        const instance = app.listen(0, '127.0.0.1', () => resolve(instance));
     });
     const address = server.address();
     const actualPort = typeof address === 'object' && address ? address.port : 0;
@@ -174,7 +176,7 @@ async function run() {
                         customWebhook: {
                             enabled: true,
                             status: 'connected',
-                            endpoint: 'https://example.com/webhook',
+                            endpoint: providerEndpoints.webhook,
                             presetId: 'invalid-preset',
                             transport: 'invalid-transport',
                             authType: 'invalid-auth',
@@ -183,7 +185,7 @@ async function run() {
                             payloadLimitKb: 999999,
                         },
                     },
-                    webhookUrl: 'https://example.com/webhook',
+                    webhookUrl: providerEndpoints.webhook,
                     retryEnabled: true,
                     retryMaxAttempts: 3,
                     retryBaseDelaySeconds: 5,
@@ -234,7 +236,7 @@ async function run() {
                             id: 'retention-delivery-old',
                             provider: 'customWebhook',
                             status: 'failed',
-                            endpoint: 'https://example.com/webhook',
+                            endpoint: providerEndpoints.webhook,
                             attempt: 1,
                             error: 'old_delivery_should_prune',
                             createdAt: oldIso,
@@ -243,7 +245,7 @@ async function run() {
                             id: 'retention-delivery-fresh',
                             provider: 'customWebhook',
                             status: 'failed',
-                            endpoint: 'https://example.com/webhook',
+                            endpoint: providerEndpoints.webhook,
                             attempt: 1,
                             error: 'fresh_delivery_should_keep',
                             createdAt: freshIso,
@@ -253,7 +255,7 @@ async function run() {
                         {
                             id: 'retention-dead-old',
                             provider: 'customWebhook',
-                            endpoint: 'https://example.com/webhook',
+                            endpoint: providerEndpoints.webhook,
                             sourceDeliveryId: 'source-old',
                             finalDeliveryId: 'final-old',
                             attempt: 3,
@@ -266,7 +268,7 @@ async function run() {
                         {
                             id: 'retention-dead-fresh',
                             provider: 'customWebhook',
-                            endpoint: 'https://example.com/webhook',
+                            endpoint: providerEndpoints.webhook,
                             sourceDeliveryId: 'source-fresh',
                             finalDeliveryId: 'final-fresh',
                             attempt: 3,
@@ -323,7 +325,7 @@ async function run() {
                         customWebhook: {
                             enabled: true,
                             presetId: 'custom_webhook_json',
-                            endpoint: 'https://example.com/webhook',
+                            endpoint: providerEndpoints.webhook,
                             authType: 'custom',
                             authSecret: 'auth-secret-5678',
                             signingMode: 'hmac_sha256',
@@ -444,7 +446,7 @@ async function run() {
                         datadog: {
                             enabled: true,
                             presetId: 'datadog_logs',
-                            endpoint: 'https://example.com/webhook',
+                            endpoint: providerEndpoints.webhook,
                         },
                     },
                 },
@@ -457,44 +459,44 @@ async function run() {
             : [];
         assert.equal(invalidDetails.some((entry) => String(entry?.provider || '') === 'datadog'), true);
 
+        transport.setStatus(503);
         const failedTest = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/test`, {
             method: 'POST',
             headers: owner.headers,
             body: {
                 provider: 'customWebhook',
-                endpoint: 'https://example.com/webhook',
-                status: 'failed',
             },
         });
         assert.equal(failedTest.status, 200, 'failed test delivery should be accepted');
-        assert.equal(Number(failedTest.body?.settings?.failedDeliveries || 0), 1, 'failed backlog should increment');
-        assert.ok(
-            Array.isArray(failedTest.body?.settings?.deliveryQueue) && failedTest.body.settings.deliveryQueue.length >= 1,
-            'failed delivery should be enqueued for retry'
-        );
-        assert.equal(
-            Number(failedTest.body?.providerObservability?.customWebhook?.failedEvents || 0) >= 1,
-            true,
-            'provider observability should track failed events'
-        );
+        assert.equal(failedTest.body?.delivery?.status, 'failed');
+        assert.equal(failedTest.body?.delivery?.httpStatus, 503);
+        assert.equal(failedTest.body?.settings?.failedDeliveries, 0, 'provider probe must leave durable backlog unchanged');
+        assert.equal(failedTest.body?.settings?.deliveryQueue?.length, 0, 'provider probe must leave the queue unchanged');
+        await seedProviderRetry(prisma, { organizationId: organization.id });
+        transport.setStatus(202);
 
         const forbiddenQueueProcess = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/process-queue`, {
             method: 'POST',
             headers: auditor.headers,
             body: {
-                mode: 'simulate',
+                mode: 'live',
                 includeFuture: true,
             },
         });
         assert.equal(forbiddenQueueProcess.status, 403, 'auditor must not process retry queue');
 
+        const simulation = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/process-queue`, {
+            method: 'POST', headers: owner.headers, body: { mode: 'simulate', includeFuture: true },
+        });
+        assert.equal(simulation.status, 400, 'owner cannot fabricate a queue processing receipt');
+        assert.equal(simulation.body?.code, 'ORG_DELIVERY_LIVE_MODE_REQUIRED');
+
         const replayedQueueProcess = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/process-queue`, {
             method: 'POST',
             headers: owner.headers,
             body: {
-                mode: 'simulate',
+                mode: 'live',
                 includeFuture: true,
-                forceStatus: 'replayed',
             },
         });
         assert.equal(replayedQueueProcess.status, 200, 'owner should process queue');
@@ -503,25 +505,15 @@ async function run() {
         assert.equal(Number(replayedQueueProcess.body?.failedBacklog || 0), 0, 'failed backlog should drop after replayed processing');
         assert.equal(Number(replayedQueueProcess.body?.queueDepth || 0), 0, 'queue should be empty after replayed processing');
 
-        const failedTestAgain = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/test`, {
-            method: 'POST',
-            headers: owner.headers,
-            body: {
-                provider: 'customWebhook',
-                endpoint: 'https://example.com/webhook',
-                status: 'failed',
-            },
-        });
-        assert.equal(failedTestAgain.status, 200, 'second failed test delivery should be accepted');
-        assert.equal(Number(failedTestAgain.body?.settings?.failedDeliveries || 0), 1, 'failed backlog should reset to one unresolved failure');
+        await seedProviderRetry(prisma, { organizationId: organization.id });
+        transport.setStatus(503);
 
         const firstFailedProcess = await request(`/api/orgs/${organization.id}/settings/integrations/deliveries/process-queue`, {
             method: 'POST',
             headers: owner.headers,
             body: {
-                mode: 'simulate',
+                mode: 'live',
                 includeFuture: true,
-                forceStatus: 'failed',
             },
         });
         assert.equal(firstFailedProcess.status, 200, 'first failed queue processing should succeed');
@@ -533,9 +525,8 @@ async function run() {
             method: 'POST',
             headers: owner.headers,
             body: {
-                mode: 'simulate',
+                mode: 'live',
                 includeFuture: true,
-                forceStatus: 'failed',
             },
         });
         assert.equal(secondFailedProcess.status, 200, 'second failed queue processing should succeed');
@@ -543,6 +534,8 @@ async function run() {
         assert.equal(Number(secondFailedProcess.body?.deadLetterCount || 0), 1, 'entry should become dead-letter at max attempts');
         assert.equal(Number(secondFailedProcess.body?.queueDepth || 0), 0, 'queue should be empty after dead-letter drop');
         assert.equal(Number(secondFailedProcess.body?.failedBacklog || 0), 1, 'failed backlog should remain unresolved after dead-letter');
+        assert.ok(secondFailedProcess.body?.providerObservability?.customWebhook?.failedEvents >= 1, 'provider observability tracks durable failure receipts');
+        assert.equal(transport.requests.length, 4, 'provider mock should receive a probe and three retry deliveries');
 
         console.log('PASS: organization integration retry queue hardening checks');
     } finally {
@@ -573,7 +566,7 @@ async function run() {
     }
 }
 
-run().catch((error) => {
+run().finally(() => transport.restore()).catch((error) => {
     console.error(error);
     process.exitCode = 1;
 });

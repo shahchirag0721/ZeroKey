@@ -221,9 +221,10 @@ async function run() {
         assert.equal(pendingOverview.status, 403, 'pending delegated membership must be rejected');
         assert.equal(
             String(pendingOverview.body?.code || ''),
-            'ADMIN_FORBIDDEN',
-            'pending delegated membership should hit ADMIN_FORBIDDEN'
+            'ORG_MEMBER_REVOKED',
+            'organization session middleware must reject pending membership before Admin routing'
         );
+        assert.equal(await prisma.organizationSession.count({ where: { organizationId: fixture.pendingOrganizationId } }), 0);
 
         console.log('PASS: admin console only accepts active delegated memberships');
     } finally {

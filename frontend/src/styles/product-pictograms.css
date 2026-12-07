@@ -1,0 +1,12 @@
+.zk-product-pictogram { display: block; width: 58px; height: 58px; max-width: 100%; flex-shrink: 0; }
+.zk-product-pictogram.zk-pictogram-compact { width: 44px; height: 44px; }
+.zk-metric-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.zk-metric-card { display: flex; align-items: center; gap: 15px; padding: 20px; border: 1px solid #d5e0ec; border-radius: 15px; background: #fff; }
+.zk-metric-card > div { min-width: 0; }
+.zk-metric-card h3 { margin: 0 0 8px; color: #4b607a; font-size: 11px; line-height: 1.4; font-weight: 550; }
+.zk-metric-card strong { display: block; color: #223b59; font-size: 29px; line-height: 1; font-weight: 600; font-variant-numeric: tabular-nums; }
+.zk-metric-card p { margin: 8px 0 0; color: #62768d; font-size: 10px; line-height: 1.5; }
+.zk-overview-stat > .zk-product-pictogram { width: 52px; height: 52px; }
+.zk-status-card .zk-product-pictogram { width: 88px; height: 88px; }
+@media (max-width: 1250px) { .zk-metric-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 540px) { .zk-metric-grid { gap: 10px; } .zk-metric-card { flex-direction: column; align-items: flex-start; gap: 12px; padding: 15px; } .zk-metric-card .zk-product-pictogram { width: 48px; height: 48px; } }

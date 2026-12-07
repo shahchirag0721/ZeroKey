@@ -263,7 +263,7 @@ async function createVaultItem(cookieJar) {
             itemType: 'login',
             favorite: false,
             folder: null,
-            wrappedItemKey: buildVaultCipherField(),
+            wrappedItemKey: buildVaultCipherField(48),
             itemKeyWrapNonce: buildVaultNonceField(),
             itemEncVersion: 2,
         },
@@ -313,7 +313,12 @@ async function run() {
                 favorite: true,
             },
         });
-        assert.equal(userBUpdate.status, 401, 'user B must not update user A vault item');
+        assert.equal(userBUpdate.status, 404, 'a vault item outside the caller ownership scope must appear missing');
+        const ownedItem = await prisma.vaultPassword.findUniqueOrThrow({
+            where: { id: itemId },
+            select: { favorite: true },
+        });
+        assert.equal(ownedItem.favorite, false, 'a denied update must leave the owner record unchanged');
 
         // export should require fresh step-up.
         const exportWithoutStepUp = await request('/api/vault/export-start', {
@@ -359,7 +364,7 @@ async function run() {
         // locked vault cannot decrypt.
         assert.match(
             vaultContextSource,
-            /const decryptSecret = async \([\s\S]*?if \(!vaultKey\) \{[\s\S]*?throw new Error\('Vault is locked\.'\);[\s\S]*?\}/,
+            /const decryptSecret = useCallback\(async \([\s\S]*?if \(!vaultKey \|\| vaultKey !== vaultKeyRef\.current\) \{\s*throw new Error\('Vault is locked\.'\);\s*\}/,
             'decryptSecret must block when vault is locked'
         );
         assert.match(
@@ -381,7 +386,7 @@ async function run() {
         );
         assert.match(
             vaultContextSource,
-            /const nextFailures = recordQuickUnlockFailure\(\);[\s\S]*?if \(nextFailures >= MAX_QUICK_UNLOCK_FAILURES\) \{[\s\S]*?clearQuickUnlockPin\(\);[\s\S]*?\}/,
+            /const nextFailures = recordQuickUnlockFailure\(\);\s*if \(nextFailures >= MAX_QUICK_UNLOCK_FAILURES\) \{\s*clearQuickUnlockPin\(\);\s*\}\s*return false;/,
             'quick unlock must clear payload after max failed attempts'
         );
 

@@ -1,6 +1,7 @@
-﻿const crypto = require('node:crypto');
+const crypto = require('node:crypto');
+const { isStrongGeneratedSecret, legacyWindowIsOpen, readLegacySecretValues, requireSecret, secretValue, validKeyVersion } = require('./secretSecurity');
 const bcrypt = require('bcryptjs');
-const { argon2id } = require('@noble/hashes/argon2.js');
+const { deriveArgon2id } = require('./argon2Provider');
 
 const ARGON2_HASH_PREFIX = 'a2id';
 const ARGON2_VERSION = 19;
@@ -35,28 +36,53 @@ function normalizeHash(value) {
 }
 
 function getPepper(envName) {
-    const fromDedicated = String(process.env[envName] || '').trim();
-    if (fromDedicated.length >= 16) return fromDedicated;
-
-    const fallbackJwt = String(process.env.JWT_SECRET || '').trim();
-    if (fallbackJwt.length >= 16) return fallbackJwt;
-
-    // Last-resort fallback keeps development usable even if env is incomplete.
-    return `zerokey-${String(envName || 'secret-pepper').toLowerCase()}-dev`;
+    return requireSecret(envName, 'JWT_SECRET');
 }
 
-function getLegacyPeppers(envName) {
-    return String(process.env[`${envName}_LEGACY_PEPPERS`] || '')
-        .split(',')
-        .map((item) => item.trim())
-        .filter((item) => item.length >= 16);
+function getVerifierPeppers(envName, version) {
+    const current = getPepper(envName);
+    const activeVersion = secretValue(envName + '_VERSION');
+    const previous = readLegacySecretValues(envName);
+    if (envName === 'AUTH_VERIFIER_PEPPER' && secretValue('AUTH_VERIFIER_PREVIOUS_PEPPER')) {
+        const transition = readAuthVerifierTransition();
+        if (!version) return [...new Set([current, ...(transition?.pepper ? [transition.pepper] : []), ...previous])];
+        if (version === activeVersion) return [current];
+        return version === transition?.version && transition.pepper ? [transition.pepper] : [];
+    }
+    if (!version) return [...new Set([current, ...previous])];
+    if (version === activeVersion) return [current];
+    return version === secretValue(envName + '_PREVIOUS_VERSION') ? previous.slice(0, 1) : [];
 }
 
-function getVerifierPeppers(envName) {
-    return Array.from(new Set([
-        getPepper(envName),
-        ...getLegacyPeppers(envName),
-    ]));
+function readAuthVerifierTransition(env = process.env) {
+    const current = secretValue('AUTH_VERIFIER_PEPPER_VERSION', env);
+    const version = secretValue('AUTH_VERIFIER_PEPPER_PREVIOUS_VERSION', env);
+    const pepper = secretValue('AUTH_VERIFIER_PREVIOUS_PEPPER', env);
+    const until = secretValue('AUTH_VERIFIER_PREVIOUS_PEPPER_UNTIL', env);
+    if (!pepper || !isStrongGeneratedSecret(pepper) || !validKeyVersion(current) || !validKeyVersion(version)
+        || current === version || pepper === secretValue('AUTH_VERIFIER_PEPPER', env)) return null;
+    return { version, pepper: legacyWindowIsOpen({ SECRET_LEGACY_UNTIL: until }) ? pepper : null };
+}
+
+function classifyAuthVerifier(value, activeVersion = secretValue('AUTH_VERIFIER_PEPPER_VERSION')) {
+    if (isBcryptHash(value)) return 'legacyBcrypt';
+    const parsed = parseArgon2Hash(value);
+    if (!parsed) return 'unrecognized';
+    if (!parsed.pepperVersion) return 'legacyArgon2id';
+    return parsed.pepperVersion === activeVersion ? 'current' : 'olderVersion';
+}
+
+function authVerifierTransitionStatus(env = process.env) {
+    if (!secretValue('AUTH_VERIFIER_PREVIOUS_PEPPER', env) && !secretValue('AUTH_VERIFIER_PREVIOUS_PEPPER_UNTIL', env)) return 'inactive';
+    const transition = readAuthVerifierTransition(env);
+    return transition?.pepper ? 'active' : transition ? 'expired' : 'invalid';
+}
+
+function verifierNeedsUpgrade(value) {
+    if (isBcryptHash(value)) return true;
+    const version = secretValue('AUTH_VERIFIER_PEPPER_VERSION');
+    const parsed = version && parseArgon2Hash(value);
+    return Boolean(parsed && parsed.pepperVersion !== version);
 }
 
 function buildSecretInputWithPepper(secret, scope, pepper) {
@@ -67,22 +93,26 @@ function buildSecretInput(secret, scope, pepperEnvName) {
     return buildSecretInputWithPepper(secret, scope, getPepper(pepperEnvName));
 }
 
-function encodeArgon2Hash({ profile, salt, hashBytes }) {
+function encodeArgon2Hash({ profile, salt, hashBytes, pepperVersion }) {
     const params = `m=${profile.memoryKib},t=${profile.iterations},p=${profile.parallelism}`;
-    return [
+    const parts = [
         ARGON2_HASH_PREFIX,
         `v=${ARGON2_VERSION}`,
         params,
         salt.toString('base64'),
         Buffer.from(hashBytes).toString('base64'),
-    ].join('$');
+    ];
+    if (pepperVersion) parts.push(`pver=${pepperVersion}`);
+    return parts.join('$');
 }
 
 function parseArgon2Hash(value) {
     const input = normalizeHash(value);
     const parts = input.split('$');
-    if (parts.length !== 5) return null;
+    if (parts.length !== 5 && parts.length !== 6) return null;
     if (parts[0] !== ARGON2_HASH_PREFIX) return null;
+    const pepperVersion = parts[5]?.slice(5);
+    if (parts.length === 6 && (!parts[5].startsWith('pver=') || !validKeyVersion(pepperVersion))) return null;
 
     const versionMatch = /^v=(\d+)$/.exec(parts[1]);
     if (!versionMatch || Number(versionMatch[1]) !== ARGON2_VERSION) return null;
@@ -111,7 +141,7 @@ function parseArgon2Hash(value) {
     if (!salt || salt.length < 8) return null;
     if (!hashBytes || hashBytes.length < 16) return null;
 
-    return { profile, salt, hashBytes };
+    return { profile, salt, hashBytes, pepperVersion };
 }
 
 function timingSafeEqual(left, right) {
@@ -129,11 +159,13 @@ function hashScopedSecret(secret, options) {
     const profile = options?.profile;
     const scope = String(options?.scope || 'secret');
     const pepperEnvName = String(options?.pepperEnvName || 'JWT_SECRET');
+    const pepperVersion = secretValue(pepperEnvName + '_VERSION');
+    if (pepperVersion && !validKeyVersion(pepperVersion)) throw new Error('Invalid verifier key version.');
     if (!profile) {
         throw new Error('Argon2 profile is required for hashing.');
     }
     const salt = crypto.randomBytes(SALT_LENGTH_BYTES);
-    const hashBytes = argon2id(buildSecretInput(normalized, scope, pepperEnvName), salt, {
+    const hashBytes = deriveArgon2id(buildSecretInput(normalized, scope, pepperEnvName), salt, {
         t: profile.iterations,
         m: profile.memoryKib,
         p: profile.parallelism,
@@ -141,7 +173,7 @@ function hashScopedSecret(secret, options) {
         version: 0x13,
     });
 
-    return encodeArgon2Hash({ profile, salt, hashBytes });
+    return encodeArgon2Hash({ profile, salt, hashBytes, pepperVersion });
 }
 
 function isArgon2Hash(value) {
@@ -163,8 +195,8 @@ async function verifyScopedSecret(secret, storedHash, options) {
         if (!parsed) return false;
         const scope = String(options?.scope || 'secret');
         const pepperEnvName = String(options?.pepperEnvName || 'JWT_SECRET');
-        for (const pepper of getVerifierPeppers(pepperEnvName)) {
-            const candidate = Buffer.from(argon2id(buildSecretInputWithPepper(
+        for (const pepper of getVerifierPeppers(pepperEnvName, parsed.pepperVersion)) {
+            const candidate = Buffer.from(deriveArgon2id(buildSecretInputWithPepper(
                 normalized,
                 scope,
                 pepper
@@ -323,6 +355,9 @@ module.exports = {
     isBcryptHash,
     hashAuthVerifier,
     verifyAuthVerifier,
+    verifierNeedsUpgrade,
+    classifyAuthVerifier,
+    authVerifierTransitionStatus,
     hashRecoveryVerifier,
     verifyRecoveryVerifier,
 };

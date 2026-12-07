@@ -1,0 +1,82 @@
+// Offline presentation tests with synthetic data. No app, vault, APIs or account access.
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const { pathToFileURL } = require('node:url');
+const { buildSync } = require('esbuild');
+const assert = require('node:assert/strict');
+const output = fs.mkdtempSync(path.resolve('../runtime/planning-interactions-'));
+const code = `
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { MemoryRouter } from 'react-router-dom';
+import AdvisorWorkspace from './src/components/workspace/AdvisorWorkspace';
+import TravelWorkspace from './src/components/workspace/TravelWorkspace';
+import { advisorProps, travelProps } from './scripts/ui-preview-fixtures.cjs';
+const calls = [];
+let travel = { ...travelProps, selectedPreset: null };
+const root = createRoot(document.getElementById('root'));
+const render = () => flushSync(() => root.render(<MemoryRouter><AdvisorWorkspace {...advisorProps} onAnalyze={() => calls.push('advisor:refresh')} onAction={(action,label,source) => calls.push('advisor:'+source+':'+action)}/><TravelWorkspace {...travel}
+  onPreset={value => { calls.push('preset:'+value); travel = { ...travel, selectedPreset: value }; render(); }}
+  onToggleItem={id => { calls.push('item:'+id); travel = { ...travel, hiddenIds: travel.hiddenIds.includes(id) ? travel.hiddenIds.filter(value => value !== id) : [...travel.hiddenIds,id], hasPendingChanges: travel.storedState.enabled }; render(); }}
+  onToggle={enabled => { calls.push('mode:'+enabled); travel = { ...travel, storedState: { ...travel.storedState, enabled, preset: travel.selectedPreset, hiddenItemIds: [...travel.hiddenIds] }, hasPendingChanges: false }; render(); }}
+  onRefresh={() => calls.push('travel:refresh')}/></MemoryRouter>));
+const delay = ms => new Promise(resolve => setTimeout(resolve,ms));
+const check = (condition,message) => { if (!condition) throw new Error(message); };
+const $ = selector => document.querySelector(selector);
+const $$ = selector => [...document.querySelectorAll(selector)];
+(async () => {
+  render(); await delay(100);
+  check($$('.zk-advisor-finding-list > li').length === 4,'Initial advisor findings');
+  $$('.zk-advisor-filters button').find(button => button.textContent === 'Needs attention').click(); await delay(100);
+  check($$('.zk-advisor-finding-list > li').length === 3,'Advisor attention filter');
+  $$('.zk-advisor-filters button').find(button => button.textContent === 'All').click(); await delay(100);
+  $('.zk-advisor-run').click(); $('.zk-advisor-guide[data-guide="pwned"]').click();
+  check(calls.includes('advisor:refresh') && calls.includes('advisor:recommendation:pwned'),'Advisor action destinations');
+  check($('[aria-label="Travel Mode active"]').disabled,'No activation without a preset');
+  $$('.zk-travel-presets button').find(button => button.textContent.includes('Work trip')).click(); await delay(100);
+  check(!calls.includes('mode:true'),'Preset selection never activates automatically');
+  check($('[aria-label="Show Example mail in normal vault view"]').disabled,'Automatic presets remain read-only');
+  $$('.zk-travel-presets button').find(button => button.textContent.includes('Your own list')).click(); await delay(100);
+  $('[aria-label="Show Example mail in normal vault view"]').click(); await delay(100);
+  check(calls.includes('item:travel-1') && travel.hiddenIds.includes('travel-1'),'Custom toggle updates selected item');
+  $$('.zk-travel-filters button').find(button => button.textContent === 'Hidden').click(); await delay(100);
+  check($$('.zk-travel-items > li').length === 3 && $$('.zk-travel-items > li').every(row => row.dataset.hidden === 'true'),'Hidden filter matches draft counts');
+  const input = $('.zk-travel-search input');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'payment');
+  input.dispatchEvent(new Event('input',{ bubbles: true })); await delay(100);
+  check($$('.zk-travel-items > li').length === 1 && $('.zk-travel-items').textContent.includes('Example payment card'),'Search combines with selected filter');
+  Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'no-match-example');
+  input.dispatchEvent(new Event('input',{ bubbles: true })); await delay(100);
+  check($('.zk-travel-empty').textContent.includes('No items match'),'Search has a clear empty state');
+  $$('.zk-travel-empty button').find(button => button.textContent === 'Clear filters').click(); await delay(100);
+  check($$('.zk-travel-items > li').length === 5,'Clear filters restores all items');
+  $('[aria-label="Travel Mode active"]').click(); await delay(100);
+  check(calls.filter(call => call === 'mode:true').length === 1,'Activation is an explicit separate action');
+  $('[aria-label="Show Example work account in normal vault view"]').click(); await delay(100);
+  check($('.zk-travel-pending') && $('.zk-travel-apply'),'Active edits show an unapplied draft');
+  check(!travel.storedState.hiddenItemIds.includes('travel-3'),'Editing draft does not change active selection');
+  $('.zk-travel-apply').click(); await delay(100);
+  check(travel.storedState.hiddenItemIds.includes('travel-3') && !$('.zk-travel-pending'),'Apply commits the chosen list through the existing callback');
+  travel = { ...travel, items: [], hasLoaded: false, loadError: 'Example unavailable inventory' }; render(); await delay(100);
+  check(!$('[aria-label="Travel Mode active"]').disabled,'Mode can be disabled even without inventory');
+  $('[aria-label="Travel Mode active"]').click(); await delay(100);
+  check(calls.includes('mode:false'),'Disable callback remains available');
+  $('.zk-travel-refresh').click(); check(calls.includes('travel:refresh'),'Refresh callback');
+  return { passed: true, calls, checks: 18 };
+})().catch(error => ({ passed: false, error: error.message, calls })).then(result => { const pre=document.createElement('pre'); pre.id='planning-result'; pre.textContent=JSON.stringify(result); document.body.append(pre); });
+`;
+const built = buildSync({ stdin: { contents: code, resolveDir: process.cwd(), loader: 'jsx' }, jsx: 'automatic', bundle: true, write: false, minify: true, format: 'iife', platform: 'browser', alias: { '@': path.resolve('src') }, loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"' } });
+const html = path.join(output, 'fixture.html');
+fs.writeFileSync(html, `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:;"></head><body><div id="root"></div><script>${built.outputFiles[0].text.replaceAll('</script','<\\/script')}</script></body></html>`);
+const result = spawnSync('C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', ['--headless','--disable-gpu','--no-first-run','--disable-background-networking','--disable-sync','--disable-extensions','--user-data-dir='+path.join(output,'profile'),'--virtual-time-budget=5000','--dump-dom',pathToFileURL(html).href], { windowsHide: true, encoding: 'utf8', timeout: 30000, maxBuffer: 5 * 1024 * 1024 });
+if (result.error) throw result.error;
+const match = result.stdout.match(/<pre id="planning-result">([^<]+)<\/pre>/);
+assert.ok(match,'Offline interaction test must finish.');
+const measured = JSON.parse(match[1].replaceAll('&quot;','"'));
+fs.writeFileSync(path.join(output,'results.json'),JSON.stringify(measured,null,2));
+console.log(JSON.stringify(measured));
+assert.ok(measured.passed,measured.error);
+console.log('PASS: Advisor filters/actions and Travel preset, search, preview, apply and disable interactions.');
+console.log('RESULTS='+output);

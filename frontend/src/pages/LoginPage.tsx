@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import { AuthCooldownNotice } from '@/components/auth/AuthCooldown';
+import { useAuthCooldown } from '@/hooks/useAuthCooldown';
 import type { AxiosRequestConfig, AxiosResponse } from 'axios';
-import { Shield, Eye, EyeOff, Mail, Lock, ArrowRight, KeyRound, Check } from 'lucide-react';
+import { Shield, Eye, EyeOff, Mail, Lock, ArrowRight, KeyRound, Check, ChevronDown, Fingerprint } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Checkbox } from '@/components/ui/checkbox';
@@ -16,14 +18,19 @@ import {
 import { toast } from 'sonner';
 import { useVaultKey } from '@/contexts/VaultKeyContext';
 import {
-  createRecoveryResetPayload,
+  prepareRecoveryReset,
   DUAL_SECRET_KDF_ALGORITHM,
   deriveAuthSecret,
   deriveRecoverySecret,
-  getDefaultAuthArgon2Profile,
+  generateRecoveryKey,
+  isValidVaultKdfMaterial,
+  resolveSafeAuthArgon2Profile,
   type VaultKdfMaterial,
 } from '@/lib/vaultCrypto';
+import { commitRecoveryReset, RECOVERY_REQUEST_TIMEOUT_MS } from '@/lib/recoveryReset';
+import { withWebsiteVaultReadback } from '@/lib/websiteVaultReadback';
 import {
+  clearAccountKeyForEmail,
   formatAccountKey,
   isValidNormalizedAccountKey,
   normalizeAccountKeyInput,
@@ -33,20 +40,22 @@ import {
 import { getOrCreateDeviceId } from '@/lib/deviceId';
 import { getDeviceKeyRegistrationPayload } from '@/lib/deviceAssertion';
 import { saveStoredUserProfile } from '@/lib/userProfile';
-import { storeAuthToken } from '@/lib/authToken';
-import LoadingState from '@/components/LoadingState';
+import { getAuthSessionGeneration, storeAuthToken } from '@/lib/authToken';
+import { useWorkspaceLifetime } from '@/hooks/useWorkspaceLifetime';
+
 import { apiUrl } from '@/lib/apiBase';
 import { clearPendingTwoFactorLogin, savePendingTwoFactorLogin } from '@/lib/pendingTwoFactor';
 import { deriveFingerprintPhraseFromAuthPayload } from '@/lib/fingerprintProfile';
 import {
   evaluateLocalMasterPasswordPolicy,
   evaluateMasterPasswordPolicy,
+  MASTER_PASSWORD_POLICY_TIMEOUT_MS,
   MAX_MASTER_PASSPHRASE_LENGTH,
   MIN_MASTER_PASSPHRASE_LENGTH,
 } from '@/lib/security/masterPasswordPolicy';
-import { tryUpgradeKdfProfileAfterLogin } from '@/lib/kdfUpgrade';
 import { type AuthInfoSlide } from '@/components/AuthInfoCarousel';
-import AuthVisualPanel from '@/components/AuthVisualPanel';
+import AuthVisualPanel, { AuthHeader, AuthProgress } from '@/components/AuthVisualPanel';
+import { ZeroKeyMark } from '@/components/ui/ZeroKeyLoader';
 import {
   credentialToAssertionPayload,
   requestPasskeyLoginOptions,
@@ -91,8 +100,8 @@ type LoginResponse = {
 const LOGIN_INFO_SLIDES: AuthInfoSlide[] = [
   {
     kicker: 'Zero-Knowledge',
-    title: 'Only you can unlock vault data',
-    description: 'The master password is derived on your device. The server never receives plaintext secrets.',
+    title: 'Your secrets stay yours.',
+    description: 'Your vault is encrypted on your device. Your master passphrase is never sent to our servers.',
     bullets: [
       'Argon2id based auth secret derivation',
       'Vault decrypt locally after verification',
@@ -101,8 +110,8 @@ const LOGIN_INFO_SLIDES: AuthInfoSlide[] = [
   },
   {
     kicker: 'Session Control',
-    title: 'Safer access across devices',
-    description: 'The login flow is protected with session and device checks to block unauthorized access.',
+    title: 'Stay in control of your sessions.',
+    description: 'Review signed-in devices and revoke sessions you no longer need from your account settings.',
     bullets: [
       'Device-bound session tracking',
       'Remote revoke + session validation checks',
@@ -111,8 +120,8 @@ const LOGIN_INFO_SLIDES: AuthInfoSlide[] = [
   },
   {
     kicker: 'Account Recovery',
-    title: 'Recovery workflow ready',
-    description: 'If you forget your password, the secure recovery flow can reset account access.',
+    title: 'A backup when you need it.',
+    description: 'Your saved recovery kit helps you reset access if you forget your master passphrase. Keep it somewhere private.',
     bullets: [
       'Recovery key based reset route',
       'Master password re-setup flow',
@@ -124,7 +133,6 @@ const LOGIN_INFO_SLIDES: AuthInfoSlide[] = [
 const AUTH_NETWORK_RETRY_DELAYS_MS: number[] = [250];
 const PRELOGIN_REQUEST_TIMEOUT_MS = 10000;
 const LOGIN_REQUEST_TIMEOUT_MS = 45000;
-const RECOVERY_REQUEST_TIMEOUT_MS = 12000;
 const AUTH_CRYPTO_TIMEOUT_MS = 35000;
 const DEVICE_KEY_TIMEOUT_MS = 8000;
 
@@ -139,28 +147,6 @@ function isTransientAuthNetworkError(err: unknown) {
 
 function sleep(ms: number) {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
-}
-
-function clampInteger(value: unknown, fallback: number, min: number, max: number) {
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(parsed)));
-}
-
-function resolveSafeAuthArgon2Profile(
-  source: {
-    argon2MemoryKib?: number;
-    argon2Iterations?: number;
-    argon2Parallelism?: number;
-  } | null | undefined
-) {
-  const defaults = getDefaultAuthArgon2Profile();
-  return {
-    ...defaults,
-    memoryKib: clampInteger(source?.argon2MemoryKib, defaults.memoryKib, 8 * 1024, 64 * 1024),
-    iterations: clampInteger(source?.argon2Iterations, defaults.iterations, 1, 4),
-    parallelism: clampInteger(source?.argon2Parallelism, defaults.parallelism, 1, 2),
-  };
 }
 
 async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
@@ -231,6 +217,8 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
   const [password, setPassword] = useState('');
   const [accountKey, setAccountKey] = useState('');
   const [accountKeyRequired, setAccountKeyRequired] = useState(false);
+  const [keyFromSession, setKeyFromSession] = useState(false);
+  const [editAccountKey, setEditAccountKey] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [showAccountKey, setShowAccountKey] = useState(false);
   const [rememberMe, setRememberMe] = useState(false);
@@ -238,26 +226,45 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
   const [isSuccess, setIsSuccess] = useState(false);
   const [isPasskeyLoading, setIsPasskeyLoading] = useState(false);
   const [isDeriving, setIsDeriving] = useState(false);
-  const [derivationProgress, setDerivationProgress] = useState(0);
+  const [authPhase, setAuthPhase] = useState('Preparing your sign-in.');
   const [isRecoveryOpen, setIsRecoveryOpen] = useState(false);
+  const getRecoveryLifetime = useWorkspaceLifetime('login-recovery');
   const [isRecoveryLoading, setIsRecoveryLoading] = useState(false);
+  const [recoveryProgress, setRecoveryProgress] = useState('');
   const [isCancelDeletionLoading, setIsCancelDeletionLoading] = useState(false);
   const [recoveryMode, setRecoveryMode] = useState<RecoveryMode>('password');
   const [recoveryEmail, setRecoveryEmail] = useState('');
+  const signInCooldown = useAuthCooldown('password', email);
+  const passkeyCooldown = useAuthCooldown('passkey-login', email);
+  const recoveryCooldown = useAuthCooldown('recovery', recoveryEmail);
+  const vaultCooldown = useAuthCooldown('local-vault', email);
   const [recoveryKeyInput, setRecoveryKeyInput] = useState('');
+  const [replacementRecoveryKey, setReplacementRecoveryKey] = useState('');
+  const [replacementKeySaved, setReplacementKeySaved] = useState(false);
   const [newMasterPassword, setNewMasterPassword] = useState('');
   const [confirmNewMasterPassword, setConfirmNewMasterPassword] = useState('');
   const [recoveryAccountKey, setRecoveryAccountKey] = useState('');
   const [showRecoveryPassword, setShowRecoveryPassword] = useState(false);
   const [showRecoveryConfirmPassword, setShowRecoveryConfirmPassword] = useState(false);
 
-  useEffect(() => {
-    if (!email) return;
-    const stored = readAccountKeyForEmail(email);
-    if (stored && !accountKey) {
-      setAccountKey(stored);
-    }
-  }, [accountKey, email]);
+  const handleEmailChange = (value: string) => {
+    const changed = value.trim().toLowerCase() !== email.trim().toLowerCase();
+    setEmail(value);
+    if (!changed) return;
+    const stored = readAccountKeyForEmail(value);
+    setAccountKey(stored);
+    setKeyFromSession(Boolean(stored));
+    setAccountKeyRequired(false);
+    setEditAccountKey(false);
+    setShowAccountKey(false);
+  };
+  const handleForgetAccountKey = () => {
+    clearAccountKeyForEmail(email);
+    setAccountKey('');
+    setKeyFromSession(false);
+    setEditAccountKey(true);
+    setShowAccountKey(false);
+  };
 
   const resolveLoginErrorMessage = (
     err: unknown,
@@ -274,7 +281,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
             ? String((responseData as { error?: unknown; message?: unknown }).error || (responseData as { message?: unknown }).message || '')
             : '';
       if (responseErrorText.toLowerCase().includes('account secret key required')) {
-        return 'This account still uses Account Secret Key profile. Enter your saved key or use Forgot password to migrate.';
+        return 'This account requires an Account Secret Key. Enter it from your saved recovery kit.';
       }
       if (context?.accountKeyRequired && responseErrorText.toLowerCase().includes('invalid credentials')) {
         return 'Invalid master password or Account Secret Key. This account requires both values, so check the recovery-kit key or clear the saved key and enter it again.';
@@ -308,7 +315,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isLoading) return;
+    if (isLoading || signInCooldown.isBlocked() || vaultCooldown.isBlocked()) return;
 
     if (!email || !password) {
       toast.error('Please fill in all fields');
@@ -318,15 +325,12 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
     setIsLoading(true);
     clearPendingTwoFactorLogin();
     setIsDeriving(true);
-    setDerivationProgress(12);
+    setAuthPhase('Preparing your sign-in.');
     let accountKeyWasRequiredForAttempt = false;
-    const progressTimer = window.setInterval(() => {
-      setDerivationProgress((prev) => (prev < 92 ? prev + 1 : prev));
-    }, 260);
     const deviceId = getOrCreateDeviceId();
     let keepLoadingUntilRouteChange = false;
     try {
-      setDerivationProgress(18);
+      setAuthPhase('Getting your account’s sign-in settings.');
       const preloginRes = await postAuthWithRetry<PreloginResponse>(
         apiUrl('/api/auth/prelogin'),
         { email },
@@ -342,7 +346,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
       const resolvedAccountKeyRaw = accountKey || storedAccountKey || '';
       const normalizedAccountKey = normalizeAccountKeyInput(resolvedAccountKeyRaw);
 
-      const effectiveAccountKey = isValidNormalizedAccountKey(normalizedAccountKey)
+      const effectiveAccountKey = requiresAccountKey && isValidNormalizedAccountKey(normalizedAccountKey)
         ? formatAccountKey(normalizedAccountKey)
         : '';
       if (requiresAccountKey && !effectiveAccountKey) {
@@ -355,23 +359,16 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
         throw new Error('Invalid prelogin response');
       }
 
-      setDerivationProgress(46);
-      const authSecret = await withTimeout(
-        deriveAuthSecret(
-          password,
-          authSalt,
-          profile,
-          effectiveAccountKey || undefined
+      setAuthPhase('Deriving your sign-in key on this device.');
+      const [authSecret, deviceKeyRegistration] = await Promise.all([
+        withTimeout(
+          deriveAuthSecret(password, authSalt, profile, effectiveAccountKey || undefined),
+          AUTH_CRYPTO_TIMEOUT_MS,
+          'Key derivation is taking too long. Please retry login.',
         ),
-        AUTH_CRYPTO_TIMEOUT_MS,
-        'Key derivation is taking too long. Please retry login.'
-      );
-      setDerivationProgress(68);
-      const deviceKeyRegistration = await withTimeout(
-        getDeviceKeyRegistrationPayload(),
-        DEVICE_KEY_TIMEOUT_MS,
-        'Device key setup timed out. Please retry login.'
-      );
+        withTimeout(getDeviceKeyRegistrationPayload(), DEVICE_KEY_TIMEOUT_MS, 'Device key setup timed out. Please retry login.'),
+      ]);
+      setAuthPhase('Verifying your sign-in.');
 
       const res = await postAuthWithRetry<LoginResponse>(
         apiUrl('/api/auth/login'),
@@ -398,6 +395,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
           rememberMe,
           accountKey: effectiveAccountKey,
           accountKeyRequired: requiresAccountKey,
+          authSecret,
           returnTo,
         });
         keepLoadingUntilRouteChange = true;
@@ -405,23 +403,19 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
         return;
       }
 
-      setDerivationProgress(82);
+      setAuthPhase('Unlocking your encrypted vault on this device.');
+      if (!isValidVaultKdfMaterial(res.data.kdfMaterial)) {
+        throw new Error('The vault profile is unsupported or incomplete. A compatible client and vault profile are required.');
+      }
       const unlockOk = await withTimeout(
-        unlock(password, res.data.kdfMaterial, effectiveAccountKey || undefined),
+        unlock(password, res.data.kdfMaterial, effectiveAccountKey || undefined, email),
         AUTH_CRYPTO_TIMEOUT_MS,
         'Vault unlock took too long. Please retry.'
       );
       if (!unlockOk) {
         throw new Error('Invalid master passphrase');
       }
-      void tryUpgradeKdfProfileAfterLogin({
-        loginPayload: res.data,
-        masterPassword: password,
-        currentAuthSecret: authSecret,
-        accountKey: effectiveAccountKey || undefined,
-      }).catch(() => {});
-
-      setDerivationProgress(96);
+      setAuthPhase('Opening your workspace.');
       storeAuthToken(null, rememberMe);
       const fingerprintPhrase = await deriveFingerprintPhraseFromAuthPayload(res.data || {});
       saveStoredUserProfile({ email, fingerprintPhrase });
@@ -429,41 +423,43 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
         saveAccountKeyForEmail(email, effectiveAccountKey);
         setAccountKey(formatAccountKey(effectiveAccountKey));
       }
-      setDerivationProgress(100);
 
-      if (res.data.device?.label) {
-        toast.success(`Welcome back: ${res.data.device.label}`);
-      } else {
-        toast.success('Welcome back to ZeroKey!');
-      }
+      const successMessage = res.data.device?.label
+        ? `Welcome back: ${res.data.device.label}`
+        : 'Welcome back to ZeroKey!';
       setIsSuccess(true);
-      await new Promise((resolve) => setTimeout(resolve, 800));
       onLogin(rememberMe);
       keepLoadingUntilRouteChange = true;
       navigate(returnTo, { replace: true });
+      window.setTimeout(() => {
+        toast.success(successMessage);
+      }, 0);
     } catch (err: unknown) {
+      signInCooldown.capture(err);
       lock({ clearQuickUnlock: true });
+      if (accountKeyWasRequiredForAttempt) {
+        setKeyFromSession(false);
+        setEditAccountKey(true);
+      }
       toast.error(resolveLoginErrorMessage(err, {
         accountKeyRequired: accountKeyWasRequiredForAttempt,
       }));
     } finally {
-      window.clearInterval(progressTimer);
       if (keepLoadingUntilRouteChange) {
         // Keep loader during route transition to avoid a brief login form flash.
         window.setTimeout(() => {
           setIsLoading(false);
           setIsDeriving(false);
-          setDerivationProgress(0);
         }, 1500);
       } else {
         setIsLoading(false);
         setIsDeriving(false);
-        setDerivationProgress(0);
       }
     }
   };
 
   const handlePasskeyLogin = async () => {
+    if (isLoading || isPasskeyLoading || passkeyCooldown.isBlocked()) return;
     if (!email) {
       toast.error('Email required for passkey login.');
       return;
@@ -499,6 +495,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
       onLogin(rememberMe);
       navigate(returnTo, { replace: true });
     } catch (error: unknown) {
+      passkeyCooldown.capture(error);
       const message =
         (axios.isAxiosError(error) && (error.response?.data as { error?: string })?.error)
         || (error instanceof Error ? error.message : 'Passkey login failed.');
@@ -511,6 +508,8 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
   const resetRecoveryForm = () => {
     setRecoveryEmail('');
     setRecoveryKeyInput('');
+    setReplacementRecoveryKey('');
+    setReplacementKeySaved(false);
     setNewMasterPassword('');
     setConfirmNewMasterPassword('');
     setRecoveryAccountKey('');
@@ -530,11 +529,19 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
 
   const handleRecoverySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const signal = getRecoveryLifetime();
+    if (!signal) return;
+    const sessionGeneration = getAuthSessionGeneration();
+    const isCurrent = () => !signal.aborted && getAuthSessionGeneration() === sessionGeneration;
     const safeEmail = recoveryEmail.trim();
     const safeRecoveryKey = recoveryKeyInput.trim();
 
     if (!safeEmail || !safeRecoveryKey || !newMasterPassword || !confirmNewMasterPassword) {
       toast.error('Please fill all recovery fields.');
+      return;
+    }
+    if (replacementRecoveryKey && !replacementKeySaved) {
+      toast.error('Save the new recovery key before changing your passphrase.');
       return;
     }
 
@@ -550,19 +557,22 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
     }
 
     setIsRecoveryLoading(true);
+    setRecoveryProgress('Checking passphrase safety…');
     let fullPolicy: Awaited<ReturnType<typeof evaluateMasterPasswordPolicy>>;
     try {
       fullPolicy = await withTimeout(
         evaluateMasterPasswordPolicy(newMasterPassword, { email: safeEmail }),
-        PRELOGIN_REQUEST_TIMEOUT_MS,
+        MASTER_PASSWORD_POLICY_TIMEOUT_MS,
         'Passphrase safety check timed out. Please retry.'
       );
     } catch (policyError: unknown) {
+      if (!isCurrent()) return;
       const message = policyError instanceof Error ? policyError.message : 'Passphrase safety check failed.';
       toast.error(message);
       setIsRecoveryLoading(false);
       return;
     }
+    if (!isCurrent()) return;
     if (!fullPolicy.ok) {
       const breachCountHint = fullPolicy.reason === 'breached' && fullPolicy.breachedCount
         ? ` Seen ${fullPolicy.breachedCount.toLocaleString()} times in breach data.`
@@ -576,19 +586,22 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
     }
 
     try {
+      setRecoveryProgress('Verifying Recovery Key…');
       const recoverySecret = await withTimeout(
         deriveRecoverySecret(safeRecoveryKey, safeEmail),
         AUTH_CRYPTO_TIMEOUT_MS,
         'Recovery key derivation timed out. Please retry.'
       );
+      if (!isCurrent()) return;
       const unlockRes = await axios.post<RecoveryUnlockResponse>(
         apiUrl('/api/auth/recovery/unlock'),
         {
           email: safeEmail,
           recoverySecret,
         },
-        { timeout: RECOVERY_REQUEST_TIMEOUT_MS }
+        { timeout: RECOVERY_REQUEST_TIMEOUT_MS, signal }
       );
+      if (!isCurrent()) return;
 
       const recoveryAuthSalt: string =
         unlockRes.data?.authSalt || unlockRes.data?.kdfMaterial?.kdfSalt || '';
@@ -611,15 +624,17 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
         throw new Error('Account Secret Key is required for this recovery flow.');
       }
 
-      const resetPayload = await withTimeout(
-        createRecoveryResetPayload(
-          safeRecoveryKey,
-          newMasterPassword,
-          unlockRes.data.kdfMaterial,
-          effectiveRecoveryAccountKey || undefined
-        ),
-        AUTH_CRYPTO_TIMEOUT_MS,
-        'Recovery payload generation timed out. Please retry.'
+      // This authenticates the old root then derives one or two new wrapping
+      // keys sequentially. A sign-in's single-KDF wall-clock budget can expire
+      // while valid work continues, and Promise.race cannot cancel that work.
+      // Await the bounded, validated profile operations before submitting a reset.
+      setRecoveryProgress('Preparing the vault key on this device…');
+      const prepared = await prepareRecoveryReset(
+        safeRecoveryKey,
+        newMasterPassword,
+        unlockRes.data.kdfMaterial,
+        effectiveRecoveryAccountKey || undefined,
+        replacementRecoveryKey || undefined,
       );
 
       const newAuthSecret = await withTimeout(
@@ -632,29 +647,37 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
         AUTH_CRYPTO_TIMEOUT_MS,
         'New key derivation timed out. Please retry.'
       );
-      await axios.post(
-        apiUrl('/api/auth/recovery/reset'),
-        {
-          email: safeEmail,
-          recoverySecret,
-          recoveryResetChallengeId,
-          newPassword: newAuthSecret,
-          ...resetPayload,
-        },
-        { timeout: RECOVERY_REQUEST_TIMEOUT_MS }
-      );
+      const newRecoverySecret = replacementRecoveryKey
+        ? await withTimeout(
+          deriveRecoverySecret(replacementRecoveryKey, safeEmail),
+          AUTH_CRYPTO_TIMEOUT_MS,
+          'New recovery verifier generation timed out. Please retry.'
+        )
+        : undefined;
+      if (!isCurrent()) return;
+      setRecoveryProgress('Saving and verifying the recovery change…');
+      await withWebsiteVaultReadback(signal, (verifier, operationSignal) => commitRecoveryReset({
+        email: safeEmail, recoverySecret, recoveryResetChallengeId, newAuthSecret, newRecoverySecret,
+        previous: unlockRes.data.kdfMaterial, prepared, sessionGeneration, signal: operationSignal,
+      }, undefined, verifier));
+      if (!isCurrent()) return;
 
       if (effectiveRecoveryAccountKey) {
         saveAccountKeyForEmail(safeEmail, effectiveRecoveryAccountKey);
       }
 
-      toast.success('Master password changed. Login with your new password.');
+      toast.success(replacementRecoveryKey
+        ? 'Master passphrase and recovery key changed. Sign in with your new passphrase.'
+        : 'Master passphrase changed. Sign in with your new passphrase.');
       setIsRecoveryOpen(false);
       resetRecoveryForm();
     } catch (err: unknown) {
+      if (!isCurrent()) return;
+      recoveryCooldown.capture(err);
       const errorMessage =
         (axios.isAxiosError(err) && (err.response?.data as { error?: string })?.error) ||
-        'Recovery failed. Please verify your recovery key.';
+        (err instanceof DOMException ? 'Recovery could not authenticate the vault key material.'
+          : err instanceof Error ? err.message : 'Recovery failed. Please verify your recovery key.');
       toast.error(errorMessage);
     } finally {
       setIsRecoveryLoading(false);
@@ -689,6 +712,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
       setIsRecoveryOpen(false);
       resetRecoveryForm();
     } catch (err: unknown) {
+      recoveryCooldown.capture(err);
       const errorMessage =
         (axios.isAxiosError(err) && (err.response?.data as { error?: string })?.error) ||
         'Unable to cancel deletion request.';
@@ -700,6 +724,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
 
   const handleRecoveryActionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (recoveryCooldown.isBlocked() || isRecoveryLoading || isCancelDeletionLoading) return;
     if (recoveryMode === 'cancel_deletion') {
       await handleCancelDeletionRequest();
       return;
@@ -709,182 +734,157 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
 
   if (isDeriving) {
     return (
-      <LoadingState
-        fullScreen
-        className="bg-[#040914]"
-        variant="vault-unlock"
-        title="Decrypting Your Vault"
-        description="Deriving your master key and unlocking encrypted entries locally."
-        statusLabel="Vault unlock status"
-        progress={derivationProgress}
+      <AuthProgress
+        title="Welcome back to ZeroKey"
+        description={authPhase}
       />
     );
   }
 
   return (
     <>
-      <div className="min-h-screen bg-[#040914] text-white antialiased flex items-center justify-center p-4 lg:p-6">
-        {/* Decorative background glows - global */}
-        <div className="fixed inset-0 overflow-hidden pointer-events-none">
-          <div className="absolute top-20 left-16 w-[360px] h-[360px] bg-cyan-500/10 rounded-full blur-3xl" />
-          <div className="absolute bottom-20 right-16 w-[320px] h-[320px] bg-blue-500/10 rounded-full blur-3xl" />
-        </div>
-
-        <div className="relative z-10 w-full max-w-[1080px] grid lg:grid-cols-2 rounded-3xl overflow-hidden border border-white/10 bg-[#070e1d]/90 backdrop-blur-sm shadow-[0_30px_70px_-30px_rgba(8,145,178,0.35)]">
+      <main className="auth-screen auth-screen-login">
+        <AuthHeader actionHref={signupLink} actionLabel="Create an account" prompt="New to ZeroKey?" />
+        <div className="auth-layout">
 
         {/* Left Panel — Premium Visual */}
         <AuthVisualPanel variant="login" slides={LOGIN_INFO_SLIDES} />
 
         {/* Right Panel — Form */}
-        <section className="p-6 lg:p-8 xl:p-10 flex flex-col justify-center bg-[#060c19]">
-          <div className="max-w-[400px] mx-auto w-full">
-            <div className="mb-8">
-              <div className="inline-flex items-center gap-2 rounded-full border border-cyan-500/30 bg-cyan-500/10 px-3 py-1 text-[11px] font-semibold uppercase tracking-[0.12em] text-cyan-300">
-                Secure Access
+        <section className="auth-form-panel">
+          <div className="auth-form-inner">
+            <div className="auth-form-heading">
+              <span className="auth-form-symbol" aria-hidden="true"><KeyRound size={25} /></span>
+              <div className="auth-eyebrow">
+                WELCOME BACK
               </div>
-              <h2 className="mt-3 text-2xl font-bold tracking-tight text-white">Sign in</h2>
-              <p className="mt-2 text-slate-400 font-medium">Access your ZeroKey account</p>
+              <h1>Welcome back.</h1>
+              <p>Sign in to your ZeroKey account.</p>
             </div>
 
-            <form onSubmit={handleSubmit} className="space-y-6">
+            <form onSubmit={handleSubmit} className="auth-form" aria-label="Sign in" aria-busy={isLoading || isPasskeyLoading}>
               <div>
-                <label className="block text-sm font-bold text-slate-300 mb-2.5">Email</label>
-                <div className="relative">
+                <label htmlFor="login-email" className="auth-label">Email</label>
+                <div className="auth-field">
                   <Mail className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
                   <Input
                     type="email"
                     placeholder="you@example.com"
+                    id="login-email" autoComplete="username" required autoCapitalize="none" spellCheck={false}
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    className="h-11 pl-12 bg-[#0d1117]/80 border-white/10 rounded-xl text-white transition-colors focus:border-cyan-500 focus-visible:ring-cyan-500/30"
+                    onChange={(e) => handleEmailChange(e.target.value)}
+                    className="auth-input-icon"
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-sm font-bold text-slate-300 mb-2.5">Master Passphrase</label>
-                <div className="relative">
+                <label htmlFor="login-password" className="auth-label">Master Passphrase</label>
+                <div className="auth-field">
                   <Lock className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
                   <Input
                     type={showPassword ? 'text' : 'password'}
                     placeholder="Enter your master passphrase"
+                    id="login-password" autoComplete="current-password" required
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    className="h-11 pl-12 pr-12 bg-[#0d1117]/80 border-white/10 rounded-xl text-white transition-colors focus:border-cyan-500 focus-visible:ring-cyan-500/30"
+                    className="auth-input-icon auth-input-password"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white transition-colors"
+                    aria-label={showPassword ? 'Hide passphrase' : 'Show passphrase'}
+                    className="auth-show-password"
                   >
                     {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-sm font-bold text-slate-300 mb-2.5">
-                  Account Secret Key {accountKeyRequired ? <span className="text-rose-300">*</span> : <span className="text-slate-500">(optional)</span>}
-                </label>
-                <div className="relative">
-                  <KeyRound className="absolute left-4 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
-                  <Input
-                    type={showAccountKey ? 'text' : 'password'}
-                    placeholder="AK-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
-                    value={accountKey}
-                    onChange={(e) => setAccountKey(e.target.value.toUpperCase())}
-                    className="h-11 pl-12 pr-12 bg-[#0d1117]/80 border-white/10 rounded-xl text-white tracking-wider transition-colors focus:border-cyan-500 focus-visible:ring-cyan-500/30"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowAccountKey(!showAccountKey)}
-                    className="absolute right-4 top-1/2 -translate-y-1/2 text-slate-500 hover:text-white transition-colors"
-                  >
-                    {showAccountKey ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
-                  </button>
+              {keyFromSession && !editAccountKey ? <div className="auth-known-account-key"><KeyRound size={17}/><div><strong>Secret Key available in this tab</strong><p>For this account. No need to type it again.</p></div><button type="button" onClick={() => setEditAccountKey(true)}>Change</button></div> : null}
+              {(!keyFromSession || editAccountKey) && <details className="auth-secret-disclosure" open={accountKeyRequired || editAccountKey || undefined}>
+                <summary><KeyRound size={15} aria-hidden="true"/><span>{accountKeyRequired ? 'Account Secret Key required' : 'Signing in on a new browser?'}</span><ChevronDown size={15} aria-hidden="true"/></summary>
+                <div className="auth-secret-content">
+                  <label htmlFor="login-account-key" className="auth-label">Account Secret Key {accountKeyRequired && <span className="auth-error">*</span>}</label>
+                  <div className="auth-field"><KeyRound/><Input id="login-account-key" type={showAccountKey ? 'text' : 'password'} value={accountKey} onChange={event => setAccountKey(event.target.value.toUpperCase())} placeholder="AK-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX" autoComplete="off" spellCheck={false} aria-required={accountKeyRequired} aria-describedby="login-key-help" className="auth-input-icon auth-input-password"/><button type="button" className="auth-show-password" onClick={() => setShowAccountKey(value => !value)} aria-label={showAccountKey ? 'Hide account secret key' : 'Show account secret key'}>{showAccountKey ? <EyeOff/> : <Eye/>}</button></div>
+                  <p className="auth-help" id="login-key-help">Use the Account Secret Key from your recovery kit if your account requires it. ZeroKey can reuse it in this tab; a new tab or cleared browser session may need it again.</p>
+                  {keyFromSession && <button type="button" className="auth-link auth-forget-key" onClick={handleForgetAccountKey}>Forget this account’s saved key in this tab</button>}
                 </div>
-                <p className="mt-2 text-[11px] leading-relaxed text-slate-500">
-                  Account Secret Key is mandatory for dual-secret vault profiles.
-                </p>
-              </div>
+              </details>}
 
-              <div className="flex items-center justify-between pt-1">
-                <label className="flex items-center gap-2 cursor-pointer group">
+              <div className="auth-form-options">
+                <label className="auth-checkbox-label">
                   <Checkbox
                     id="remember"
                     checked={rememberMe}
                     onCheckedChange={(checked) => setRememberMe(checked === true)}
                   />
-                  <span className="text-sm text-slate-400 group-hover:text-slate-300 transition-colors">Remember me</span>
+                  <span>Remember me</span>
                 </label>
                 <button
                   type="button"
                   onClick={openRecoveryDialog}
-                  className="text-sm font-bold text-cyan-400 hover:text-cyan-300"
+                  className="auth-link"
                 >
                   Forgot password?
                 </button>
               </div>
 
+              <AuthCooldownNotice seconds={Math.max(signInCooldown.seconds, vaultCooldown.seconds)} />
               <Button
                 type="submit"
-                className="w-full h-11 bg-gradient-to-r from-cyan-500 to-blue-500 text-slate-950 hover:from-cyan-400 hover:to-blue-400 font-bold text-base shadow-lg shadow-cyan-500/10 transition-all rounded-xl group"
-                disabled={isLoading}
+                className="auth-primary w-full group"
+                disabled={isLoading || isPasskeyLoading || signInCooldown.seconds > 0 || vaultCooldown.seconds > 0}
               >
                 {isLoading && !isSuccess ? (
-                  <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  <><ZeroKeyMark /> Signing in…</>
                 ) : isSuccess ? (
                   <Check className="w-6 h-6 animate-in zoom-in duration-300 drop-shadow-md" />
                 ) : (
                   <>
-                    Unlock Vault
+                    Sign in
                     <ArrowRight className="w-4 h-4 ml-2 group-hover:translate-x-1 transition-transform" />
                   </>
                 )}
               </Button>
 
+              <div className="auth-divider">or use a registered passkey</div>
+              <AuthCooldownNotice seconds={passkeyCooldown.seconds} />
               <Button
                 type="button"
                 variant="outline"
                 onClick={() => { void handlePasskeyLogin(); }}
-                className="w-full h-11 border-cyan-500/30 text-cyan-300 hover:bg-cyan-500/10 font-semibold rounded-xl"
-                disabled={isPasskeyLoading}
+                className="auth-secondary w-full"
+                disabled={isPasskeyLoading || isLoading || passkeyCooldown.seconds > 0}
               >
-                {isPasskeyLoading ? 'Verifying Passkey...' : 'Sign in with Passkey'}
+                {isPasskeyLoading ? <ZeroKeyMark /> : <Fingerprint size={19} />}
+                {isPasskeyLoading ? 'Verifying passkey...' : 'Sign in with a passkey'}
               </Button>
+              <p className="auth-passkey-help">Enter your email first. Your master passphrase is still needed to unlock your vault after passkey sign-in.</p>
             </form>
 
-            <div className="mt-8 rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4">
-              <div className="flex items-start gap-4">
-                <Shield className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-                <div className="text-sm text-slate-300 leading-relaxed">
-                  <strong className="text-emerald-400 block mb-1">Zero-Knowledge Security</strong>
-                  Your master passphrase never leaves your device. We cannot access or reset it.
-                </div>
-              </div>
+            <div className="auth-security-note">
+              <Shield />
+              <p>Your master passphrase stays on your device. Your vault is encrypted before it reaches our servers.</p>
             </div>
 
-            <p className="text-center mt-8 text-slate-500 font-medium">
-              Don&apos;t have an account?{' '}
-              <Link to={signupLink} className="text-cyan-400 hover:text-cyan-300 font-bold">
-                Create one
-              </Link>
-            </p>
+            <nav className="auth-legal-links" aria-label="Sign-in information"><Link to="/privacy">Privacy</Link><span aria-hidden="true">·</span><Link to="/docs/technical-whitepaper-code-verified">How ZeroKey protects you</Link></nav>
           </div>
         </section>
         </div>
-      </div>
+      </main>
 
       <Dialog
         open={isRecoveryOpen}
         onOpenChange={(open) => {
+          if (!open && (isRecoveryLoading || isCancelDeletionLoading)) return;
           setIsRecoveryOpen(open);
           if (!open) {
             resetRecoveryForm();
           }
         }}
       >
-        <DialogContent className="border-white/10 bg-slate-950 text-slate-100 sm:max-w-xl">
+        <DialogContent className="auth-dialog sm:max-w-xl">
           <DialogHeader>
             <DialogTitle>{recoveryMode === 'password' ? 'Recover Account' : 'Cancel Deletion Request'}</DialogTitle>
             <DialogDescription>
@@ -894,24 +894,20 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="grid grid-cols-2 gap-2 rounded-xl border border-white/10 bg-slate-900/40 p-1">
+          <div className="auth-recovery-tabs">
             <button
               type="button"
               onClick={() => setRecoveryMode('password')}
-              className={`h-9 rounded-lg text-sm font-semibold transition-colors ${recoveryMode === 'password'
-                ? 'bg-cyan-500/20 text-cyan-200 border border-cyan-400/30'
-                : 'text-slate-400 hover:text-slate-200'
-                }`}
+              aria-pressed={recoveryMode === 'password'}
+              disabled={isRecoveryLoading || isCancelDeletionLoading}
             >
               Recover Password
             </button>
             <button
               type="button"
               onClick={() => setRecoveryMode('cancel_deletion')}
-              className={`h-9 rounded-lg text-sm font-semibold transition-colors ${recoveryMode === 'cancel_deletion'
-                ? 'bg-amber-500/20 text-amber-200 border border-amber-400/30'
-                : 'text-slate-400 hover:text-slate-200'
-                }`}
+              aria-pressed={recoveryMode === 'cancel_deletion'}
+              disabled={isRecoveryLoading || isCancelDeletionLoading}
             >
               Cancel Deletion
             </button>
@@ -919,10 +915,12 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
 
           <form onSubmit={handleRecoveryActionSubmit} className="space-y-4">
             <div>
-              <label className="mb-2 block text-sm font-medium text-slate-300">Email</label>
+              <label htmlFor="recovery-email" className="auth-label">Email</label>
               <Input
                 type="email"
+                id="recovery-email"
                 value={recoveryEmail}
+                disabled={isRecoveryLoading || isCancelDeletionLoading}
                 onChange={(event) => setRecoveryEmail(event.target.value)}
                 placeholder="you@example.com"
                 className="bg-slate-900/70 border-white/10 focus:border-cyan-500"
@@ -930,11 +928,12 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
             </div>
 
             <div>
-              <label className="mb-2 block text-sm font-medium text-slate-300">Recovery Key</label>
+              <label htmlFor="recovery-key" className="auth-label">Recovery Key</label>
               <Input
                 type="text"
-                value={recoveryKeyInput}
-                onChange={(event) => setRecoveryKeyInput(event.target.value.toUpperCase())}
+                id="recovery-key"
+                    value={recoveryKeyInput}
+                onChange={(event) => setRecoveryKeyInput(event.target.value)}
                 placeholder="XXXXXX-XXXXXX-XXXXXX-XXXXXX"
                 className="bg-slate-900/70 border-white/10 tracking-wider uppercase focus:border-cyan-500"
               />
@@ -943,12 +942,13 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
             {recoveryMode === 'password' && (
               <>
                 <div>
-                  <label className="mb-2 block text-sm font-medium text-slate-300">New Master Passphrase</label>
-                  <div className="relative">
+                  <label htmlFor="recovery-password" className="auth-label">New Master Passphrase</label>
+                  <div className="auth-field">
                     <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
                     <Input
                       type={showRecoveryPassword ? 'text' : 'password'}
-                      value={newMasterPassword}
+                      id="recovery-password"
+                    value={newMasterPassword}
                       onChange={(event) => setNewMasterPassword(event.target.value)}
                       placeholder="Set new master passphrase"
                       autoComplete="new-password"
@@ -958,7 +958,8 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
                     <button
                       type="button"
                       onClick={() => setShowRecoveryPassword((prev) => !prev)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                    aria-label={showRecoveryPassword ? 'Hide passphrase' : 'Show passphrase'}
+                      className="auth-show-password"
                     >
                       {showRecoveryPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                     </button>
@@ -966,12 +967,13 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
                 </div>
 
                 <div>
-                  <label className="mb-2 block text-sm font-medium text-slate-300">Confirm Master Passphrase</label>
-                  <div className="relative">
+                  <label htmlFor="recovery-confirm" className="auth-label">Confirm Master Passphrase</label>
+                  <div className="auth-field">
                     <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-slate-500" />
                     <Input
                       type={showRecoveryConfirmPassword ? 'text' : 'password'}
-                      value={confirmNewMasterPassword}
+                      id="recovery-confirm"
+                    value={confirmNewMasterPassword}
                       onChange={(event) => setConfirmNewMasterPassword(event.target.value)}
                       placeholder="Confirm new master passphrase"
                       autoComplete="new-password"
@@ -981,39 +983,79 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
                     <button
                       type="button"
                       onClick={() => setShowRecoveryConfirmPassword((prev) => !prev)}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300"
+                    aria-label={showRecoveryConfirmPassword ? 'Hide passphrase' : 'Show passphrase'}
+                      className="auth-show-password"
                     >
                       {showRecoveryConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                     </button>
                   </div>
                 </div>
                 <div>
-                  <label className="mb-2 block text-sm font-medium text-slate-300">Account Secret Key (optional)</label>
+                  <label htmlFor="recovery-account-key" className="auth-label">Account Secret Key</label>
                   <Input
                     type="text"
+                    id="recovery-account-key"
                     value={recoveryAccountKey}
                     onChange={(event) => setRecoveryAccountKey(event.target.value.toUpperCase())}
                     placeholder="AK-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX-XXXXX"
+                    aria-describedby="recovery-account-key-help"
                     className="bg-slate-900/70 border-white/10 tracking-wider uppercase focus:border-cyan-500"
                   />
+                  <p id="recovery-account-key-help" className="auth-help">Required if your account was set up with an Account Secret Key.</p>
                 </div>
-                <p className="text-[12px] text-slate-400">
+                <p className="auth-help">
                   Spaces and paste are allowed. Common or breached passphrases are blocked.
                 </p>
+                <div className="space-y-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    className="auth-secondary"
+                    disabled={isRecoveryLoading}
+                    onClick={() => {
+                      setReplacementRecoveryKey(replacementRecoveryKey ? '' : generateRecoveryKey());
+                      setReplacementKeySaved(false);
+                    }}
+                  >
+                    {replacementRecoveryKey ? 'Keep Current Recovery Key' : 'Generate New Recovery Key'}
+                  </Button>
+                  {replacementRecoveryKey && (
+                    <>
+                      <label htmlFor="replacement-recovery-key" className="auth-label">New Recovery Key</label>
+                      <Input
+                        id="replacement-recovery-key"
+                        readOnly
+                        value={replacementRecoveryKey}
+                        onFocus={(event) => event.currentTarget.select()}
+                        className="bg-slate-900/70 border-white/10 tracking-wider"
+                      />
+                      <label className="auth-help flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={replacementKeySaved}
+                          disabled={isRecoveryLoading}
+                          onChange={(event) => setReplacementKeySaved(event.target.checked)}
+                        />
+                        I saved the new recovery key. It will replace my current key.
+                      </label>
+                    </>
+                  )}
+                </div>
               </>
             )}
 
             {recoveryMode === 'cancel_deletion' && (
-              <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-[13px] text-amber-200">
+              <p className="auth-warning">
                 Cancel deletion requires only Email and Recovery Key.
               </p>
             )}
 
-            <div className="flex justify-end gap-3 pt-2">
+            <AuthCooldownNotice seconds={recoveryCooldown.seconds} />
+            <div className="flex flex-wrap justify-end gap-3 pt-2">
               <Button
                 type="button"
                 variant="outline"
-                className="border-white/10 hover:bg-white/5"
+                className="auth-secondary"
                 onClick={() => {
                   setIsRecoveryOpen(false);
                   resetRecoveryForm();
@@ -1024,17 +1066,15 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
               </Button>
               <Button
                 type="submit"
-                className={recoveryMode === 'password'
-                  ? 'bg-gradient-to-r from-blue-600 to-cyan-600 hover:from-blue-700 hover:to-cyan-700'
-                  : 'bg-gradient-to-r from-amber-500 to-orange-500 text-slate-950 hover:from-amber-400 hover:to-orange-400'}
-                disabled={isRecoveryLoading || isCancelDeletionLoading}
+                className="auth-primary"
+                disabled={isRecoveryLoading || isCancelDeletionLoading || recoveryCooldown.seconds > 0}
               >
                 {recoveryMode === 'password'
                   ? (isRecoveryLoading
-                    ? <div className="w-5 h-5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                    ? <><ZeroKeyMark /> <span role="status">{recoveryProgress}</span></>
                     : 'Change Password')
                   : (isCancelDeletionLoading
-                    ? <div className="w-5 h-5 border-2 border-slate-900/30 border-t-slate-900 rounded-full animate-spin" />
+                    ? <><ZeroKeyMark /> Cancelling request…</>
                     : 'Cancel Deletion Request')}
               </Button>
             </div>

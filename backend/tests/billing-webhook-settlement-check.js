@@ -1,6 +1,7 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
-const http = require('node:http');
+const { IncomingMessage, ServerResponse } = require('node:http');
+const { Socket } = require('node:net');
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'jwtsecrettestpepper-0123456789abcdef';
 process.env.EMAIL_LOOKUP_PEPPER = process.env.EMAIL_LOOKUP_PEPPER || 'emaillookuptestpepper-0123456789abcdef';
@@ -15,54 +16,31 @@ const { encryptEmail, hashEmailLookup } = require('../lib/security');
 const { hashAuthVerifier, hashRecoveryVerifier } = require('../lib/secretHash');
 const { decryptAtRest } = require('../lib/security');
 
-let baseUrl = 'http://127.0.0.1:0';
-
-function request(path, options = {}) {
-    const url = new URL(`${baseUrl}${path}`);
-    const method = options.method || 'GET';
-    const headers = { ...(options.headers || {}) };
-    const body = options.body || null;
-    const payload = body ? (typeof body === 'string' ? body : JSON.stringify(body)) : null;
-
-    if (payload && !headers['Content-Length'] && !headers['content-length']) {
-        headers['Content-Length'] = Buffer.byteLength(payload);
-    }
-    if (payload && !headers['Content-Type'] && !headers['content-type']) {
-        headers['Content-Type'] = 'application/json';
-    }
-    headers.Connection = 'close';
-
+function request(app, url, { headers = {}, body }) {
     return new Promise((resolve, reject) => {
-        const req = http.request(
-            {
-                hostname: url.hostname,
-                port: url.port,
-                path: `${url.pathname}${url.search}`,
-                method,
-                headers,
-            },
-            (res) => {
-                const chunks = [];
-                res.on('data', (chunk) => chunks.push(chunk));
-                res.on('end', () => {
-                    const rawBody = Buffer.concat(chunks).toString('utf8');
-                    let parsedBody = rawBody;
-                    try {
-                        parsedBody = JSON.parse(rawBody);
-                    } catch (_error) {
-                        // Keep text body.
-                    }
-                    resolve({
-                        status: res.statusCode || 0,
-                        headers: res.headers,
-                        body: parsedBody,
-                    });
-                });
+        const socket = new Socket();
+        const req = new IncomingMessage(socket);
+        const payload = Buffer.from(JSON.stringify(body));
+        req.method = 'POST';
+        req.url = url;
+        req.headers = { 'content-type': 'application/json', 'content-length': String(payload.length), ...headers };
+        const res = new ServerResponse(req);
+        res.end = (rawBody) => {
+            socket.destroy();
+            let body;
+            try {
+                body = JSON.parse(rawBody?.toString() ?? '');
+            } catch {
+                body = rawBody?.toString();
             }
-        );
-        req.on('error', reject);
-        if (payload) req.write(payload);
-        req.end();
+            resolve({ status: res.statusCode, headers: res.getHeaders(), body });
+        };
+        app(req, res, (error) => {
+            socket.destroy();
+            reject(error ?? new Error('Webhook did not return a response.'));
+        });
+        req.push(payload);
+        req.push(null);
     });
 }
 
@@ -179,12 +157,6 @@ async function run() {
     process.env.BILLING_WEBHOOK_PREVIOUS_SIGNING_SECRET = 'billing-webhook-test-secret';
 
     const app = createApp();
-    const server = await new Promise((resolve) => {
-        const instance = app.listen(0, () => resolve(instance));
-    });
-    const address = server.address();
-    const actualPort = typeof address === 'object' && address ? address.port : 0;
-    baseUrl = `http://127.0.0.1:${actualPort}`;
 
     let fixture = null;
     try {
@@ -205,8 +177,7 @@ async function run() {
         };
         const signature = createWebhookSignature(timestampSec, eventPayload, oldSecret);
 
-        const settleResponse = await request('/api/billing/webhooks/provider', {
-            method: 'POST',
+        const settleResponse = await request(app, '/api/billing/webhooks/provider', {
             headers: {
                 'x-zerokey-billing-ts': timestampSec,
                 'x-zerokey-billing-signature': signature,
@@ -227,8 +198,7 @@ async function run() {
             provider: 'stripe',
         };
         const invalidStripeSchemaSignature = createWebhookSignature(timestampSec, invalidStripeSchemaPayload, currentSecret);
-        const invalidSchemaResponse = await request('/api/billing/webhooks/provider', {
-            method: 'POST',
+        const invalidSchemaResponse = await request(app, '/api/billing/webhooks/provider', {
             headers: {
                 'x-zerokey-billing-ts': timestampSec,
                 'x-zerokey-billing-signature': invalidStripeSchemaSignature,
@@ -238,8 +208,7 @@ async function run() {
         assert.equal(invalidSchemaResponse.status, 400, 'invalid provider schema should be rejected');
         assert.equal(String(invalidSchemaResponse.body?.code || ''), 'BILLING_WEBHOOK_PROVIDER_SCHEMA_INVALID');
 
-        const duplicateResponse = await request('/api/billing/webhooks/provider', {
-            method: 'POST',
+        const duplicateResponse = await request(app, '/api/billing/webhooks/provider', {
             headers: {
                 'x-zerokey-billing-ts': timestampSec,
                 'x-zerokey-billing-signature': signature,
@@ -249,8 +218,17 @@ async function run() {
         assert.equal(duplicateResponse.status, 200, 'duplicate webhook should still return 200');
         assert.equal(Boolean(duplicateResponse.body?.duplicate), true, 'duplicate event should be idempotent');
 
-        const invalidSignatureResponse = await request('/api/billing/webhooks/provider', {
-            method: 'POST',
+        const concurrentEvent = { ...eventPayload, eventId: `evt_concurrent_${suffix}` };
+        const concurrentSignature = createWebhookSignature(timestampSec, concurrentEvent, currentSecret);
+        const deliver = () => request(app, '/api/billing/webhooks/provider', {
+            headers: { 'x-zerokey-billing-ts': timestampSec, 'x-zerokey-billing-signature': concurrentSignature },
+            body: concurrentEvent,
+        });
+        const deliveries = await Promise.all([deliver(), deliver()]);
+        assert.ok(deliveries.every(response => response.status === 200), 'Both matching webhook deliveries should be acknowledged');
+        assert.equal(deliveries.filter(response => response.body?.duplicate).length, 1);
+
+        const invalidSignatureResponse = await request(app, '/api/billing/webhooks/provider', {
             headers: {
                 'x-zerokey-billing-ts': timestampSec,
                 'x-zerokey-billing-signature': 'v1=invalid',
@@ -271,11 +249,11 @@ async function run() {
         const billingState = metadata.adminBillingState || {};
         const invoiceRows = Array.isArray(billingState.invoices) ? billingState.invoices : [];
         const updatedInvoice = invoiceRows.find((entry) => String(entry?.id || '') === fixture.invoiceId);
-        assert.ok(updatedInvoice, 'updated invoice should persist in metadata');
-        assert.equal(String(updatedInvoice.status || ''), 'paid', 'persisted invoice must stay paid');
+        assert.ok(updatedInvoice, 'legacy invoice must remain available in its original metadata');
+        assert.equal(updatedInvoice.status, 'open', 'settlement must leave the legacy snapshot unchanged');
         const webhookEvents = Array.isArray(billingState.webhookEvents) ? billingState.webhookEvents : [];
         const matchingEvents = webhookEvents.filter((entry) => String(entry?.eventId || '') === eventPayload.eventId);
-        assert.equal(matchingEvents.length, 1, 'idempotent event should be recorded once');
+        assert.equal(matchingEvents.length, 0, 'webhook receipts are stored outside legacy metadata');
 
         const storedBillingState = await adminBillingStore.getAdminBillingStateFromStore(prisma, fixture.organizationId);
         assert.ok(storedBillingState, 'webhook settlement should persist normalized billing state');
@@ -286,6 +264,7 @@ async function run() {
         const storedEvents = (storedBillingState.webhookEvents || [])
             .filter((entry) => String(entry?.eventId || '') === eventPayload.eventId);
         assert.equal(storedEvents.length, 1, 'normalized webhook event should be idempotent');
+        assert.equal(storedBillingState.webhookEvents.filter(entry => entry.eventId === concurrentEvent.eventId).length, 1);
         assert.equal(String(storedBillingState.providerSync?.provider || ''), 'stripe');
 
         console.log('PASS: billing webhook settlement signature + idempotency checks');
@@ -295,7 +274,6 @@ async function run() {
         if (previousPreviousSigningSecret === undefined) delete process.env.BILLING_WEBHOOK_PREVIOUS_SIGNING_SECRET;
         else process.env.BILLING_WEBHOOK_PREVIOUS_SIGNING_SECRET = previousPreviousSigningSecret;
         await cleanupFixture(fixture);
-        await new Promise((resolve) => server.close(resolve));
     }
 }
 

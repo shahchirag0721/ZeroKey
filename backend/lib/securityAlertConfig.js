@@ -2,6 +2,7 @@ const DEFAULT_TIMEOUT_MS = 3000;
 const MIN_TIMEOUT_MS = 1000;
 const MAX_TIMEOUT_MS = 10000;
 const MIN_SECRET_LENGTH = 24;
+const { isLocalOrPrivateHost } = require('./publicHttpsRequest');
 
 const {
     normalizeAlertSecret,
@@ -24,38 +25,7 @@ function parseHttpsUrl(value) {
     }
 }
 
-function isIpv4Host(hostname) {
-    return /^\d{1,3}(\.\d{1,3}){3}$/.test(String(hostname || '').trim());
-}
-
-function isPrivateOrLocalIpv4(hostname) {
-    if (!isIpv4Host(hostname)) return false;
-    const octets = String(hostname || '')
-        .split('.')
-        .map((part) => Number.parseInt(part, 10));
-    if (octets.length !== 4 || octets.some((part) => !Number.isFinite(part) || part < 0 || part > 255)) {
-        return false;
-    }
-
-    const [a, b] = octets;
-    if (a === 10) return true;
-    if (a === 127) return true;
-    if (a === 0) return true;
-    if (a === 169 && b === 254) return true;
-    if (a === 172 && b >= 16 && b <= 31) return true;
-    if (a === 192 && b === 168) return true;
-    return false;
-}
-
-function isLocalOrPrivateWebhookHost(hostname) {
-    const host = String(hostname || '').trim().toLowerCase();
-    if (!host) return true;
-    if (host === 'localhost' || host === '::1') return true;
-    if (host.endsWith('.local') || host.endsWith('.localhost')) return true;
-    if (isPrivateOrLocalIpv4(host)) return true;
-    if (host.startsWith('fc') || host.startsWith('fd') || host.startsWith('fe80:')) return true;
-    return false;
-}
+const isLocalOrPrivateWebhookHost = isLocalOrPrivateHost;
 
 function looksLikePlaceholderWebhook(value) {
     const normalized = String(value || '').trim().toLowerCase();

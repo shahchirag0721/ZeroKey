@@ -5,14 +5,12 @@ import {
   ArrowLeft,
   Check,
   ChevronRight,
-  CreditCard,
   Crown,
   Lock,
   ShieldCheck,
   Sparkles,
   Zap,
 } from 'lucide-react';
-import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import BrandLogo from '@/components/BrandLogo';
@@ -26,7 +24,6 @@ import {
   type BillingCycle,
   type PricingTier,
 } from '@/lib/pricing';
-import { readStoredUserProfile } from '@/lib/userProfile';
 import { apiUrl } from '@/lib/apiBase';
 import {
   detectRegionFromBrowser,
@@ -35,22 +32,22 @@ import {
   normalizeCurrencyCode,
   resolveBillingProfile,
   type CurrencyCode,
-  type PaymentMethodId,
 } from '@/lib/billingProfile';
 
 type CheckoutStep = 'plan' | 'review' | 'payment';
-type PaymentMethod = PaymentMethodId;
 
 const PLAN_ICON: Record<PricingTier, typeof Sparkles> = {
   free: Sparkles,
   premium: Zap,
   family: Crown,
+  enterprise: Crown,
 };
 
 const PLAN_GRADIENT: Record<PricingTier, string> = {
   free: 'from-slate-500 to-slate-600',
   premium: 'from-blue-500 to-cyan-500',
   family: 'from-fuchsia-500 to-pink-500',
+  enterprise: 'from-violet-500 to-purple-600',
 };
 
 function buildSelfPath(plan: PricingTier, billing: BillingCycle) {
@@ -78,28 +75,11 @@ export default function PricingCheckoutPage() {
     [],
   );
   const [billingProfile, setBillingProfile] = useState(() => fallbackBillingProfile);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(fallbackBillingProfile.defaultPaymentMethod);
-  const [cardNumber, setCardNumber] = useState('');
-  const [expiry, setExpiry] = useState('');
-  const [cvv, setCvv] = useState('');
-  const [cardholderName, setCardholderName] = useState('');
-  const [altPayerName, setAltPayerName] = useState('');
-  const [billingAddress, setBillingAddress] = useState('');
-  const [saveInfo, setSaveInfo] = useState(false);
-  const [acceptTerms, setAcceptTerms] = useState(false);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-
   const [currencyCode, setCurrencyCode] = useState<CurrencyCode>(fallbackBillingProfile.currencyCode);
-  const [seatCount, setSeatCount] = useState(() => (selectedTier === 'family' ? 2 : 1));
+  const [seatCount, setSeatCount] = useState(() => (selectedTier === 'family' ? 2 : selectedTier === 'enterprise' ? 10 : 1));
 
-  const storedProfile = useMemo(() => readStoredUserProfile(), []);
-  const [contactEmail, setContactEmail] = useState(storedProfile.email || '');
-
-  const minSeatCount = selectedTier === 'family' ? 2 : 1;
+  const minSeatCount = selectedTier === 'family' ? 2 : selectedTier === 'enterprise' ? 10 : 1;
   const normalizedSeatCount = Math.max(minSeatCount, seatCount);
-  const activePaymentMethod = billingProfile.paymentMethods.some((item) => item.id === paymentMethod)
-    ? paymentMethod
-    : billingProfile.defaultPaymentMethod;
   const selectedPlan = PRICING_PLANS[selectedTier];
   const unitPriceUsd = getPlanPrice(selectedPlan, selectedBilling);
   const conversionRate = FX_FROM_USD[currencyCode] || 1;
@@ -108,8 +88,6 @@ export default function PricingCheckoutPage() {
   const taxRate = billingProfile.taxRate || 0;
   const taxAmount = Number((subtotal * taxRate).toFixed(2));
   const totalDue = Number((subtotal + taxAmount).toFixed(2));
-  const billingCountryLabel = billingProfile.countryLabel;
-  const activePaymentOption = billingProfile.paymentMethods.find((item) => item.id === activePaymentMethod) || billingProfile.paymentMethods[0];
 
   useEffect(() => {
     let cancelled = false;
@@ -127,11 +105,6 @@ export default function PricingCheckoutPage() {
       });
       setBillingProfile(resolvedProfile);
       setCurrencyCode(resolvedProfile.currencyCode);
-      setPaymentMethod((currentMethod) => (
-        resolvedProfile.paymentMethods.some((item) => item.id === currentMethod)
-          ? currentMethod
-          : resolvedProfile.defaultPaymentMethod
-      ));
     }).catch(() => {
       // Quiet fallback to browser locale detection.
     });
@@ -159,6 +132,9 @@ export default function PricingCheckoutPage() {
     if (tier === 'family') {
       setSeatCount((current) => Math.max(2, current));
     }
+    if (tier === 'enterprise') {
+      setSeatCount((current) => Math.max(10, current));
+    }
     navigate(buildSelfPath(tier, selectedBilling), { replace: true });
   };
 
@@ -172,42 +148,6 @@ export default function PricingCheckoutPage() {
       return;
     }
     setStep('review');
-  };
-
-  const handleSubmitPayment = async (event: React.FormEvent) => {
-    event.preventDefault();
-
-    if (!contactEmail.trim()) {
-      toast.error('Please enter your contact email.');
-      return;
-    }
-
-    if (activePaymentMethod === 'card') {
-      if (!cardNumber.trim() || !expiry.trim() || !cvv.trim() || !cardholderName.trim() || !billingAddress.trim()) {
-        toast.error('Please fill card details, cardholder name, and billing address.');
-        return;
-      }
-    }
-
-    if (activePaymentMethod !== 'card') {
-      if (!altPayerName.trim() || !billingAddress.trim()) {
-        toast.error(`Please enter required details for ${activePaymentOption?.label || 'selected payment method'}.`);
-        return;
-      }
-    }
-
-    if (!acceptTerms) {
-      toast.error('Please accept terms before subscribing.');
-      return;
-    }
-
-    setIsSubmitting(true);
-    await new Promise((resolve) => {
-      window.setTimeout(resolve, 1300);
-    });
-    setIsSubmitting(false);
-    toast.success(`${selectedPlan.name} subscription activated (demo checkout).`);
-    navigate('/dashboard', { replace: true });
   };
 
   if (step === 'payment') {
@@ -273,7 +213,7 @@ export default function PricingCheckoutPage() {
                 <div className="h-px bg-[#d5d5d5]" />
 
                 <div className="flex items-center justify-between text-[1.12rem] font-semibold text-[#111827]">
-                  <span>Total due today</span>
+                  <span>Estimated total</span>
                   <span>{formatMoney(totalDue, currencyCode)}</span>
                 </div>
               </div>
@@ -281,193 +221,13 @@ export default function PricingCheckoutPage() {
           </aside>
 
           <main className="bg-white px-6 py-8 md:px-10 md:py-10">
-            <form onSubmit={handleSubmitPayment} className="mx-auto max-w-[540px] space-y-7">
-              <section className="space-y-3">
-                <h2 className="text-[1.2rem] font-semibold text-[#111827]">Contact information</h2>
-                <div className="rounded-xl border border-[#d6d6d6] bg-[#f3f3f3] p-4">
-                  <p className="text-[0.9rem] font-medium text-[#111827]">Email</p>
-                  <input
-                    type="email"
-                    value={contactEmail}
-                    onChange={(event) => setContactEmail(event.target.value)}
-                    placeholder="you@example.com"
-                    className="mt-1.5 h-7 w-full border-none !bg-transparent px-0 text-[1rem] !text-black outline-none placeholder:!text-[#374151]"
-                  />
-                </div>
-              </section>
-
-              <section className="space-y-3">
-                <h2 className="text-[1.2rem] font-semibold text-[#111827]">Payment method</h2>
-                <div className="overflow-hidden rounded-2xl border border-[#d6d6d6] bg-[#f3f3f3] shadow-sm">
-                  {billingProfile.paymentMethods.map((option, index) => (
-                    <label
-                      key={option.id}
-                      className={`flex cursor-pointer items-center justify-between px-4 py-3.5 ${
-                        index < billingProfile.paymentMethods.length - 1 ? 'border-b border-[#d9d9d9]' : ''
-                      }`}
-                    >
-                      <div className="flex items-center gap-2.5 text-[1rem] text-[#111827]">
-                        <input
-                          type="radio"
-                          checked={activePaymentMethod === option.id}
-                          onChange={() => setPaymentMethod(option.id)}
-                          className="h-5 w-5 accent-[#2563eb]"
-                        />
-                        {option.id === 'card' ? (
-                          <CreditCard className="h-4 w-4 text-[#111827]" />
-                        ) : option.id === 'upi' ? (
-                          <span className="inline-flex h-5 min-w-[33px] items-center justify-center rounded border border-[#c9ced8] bg-white px-1.5 text-[0.58rem] font-bold italic leading-none text-[#111827]">
-                            UPI
-                          </span>
-                        ) : (
-                          <span className="inline-flex h-5 min-w-[33px] items-center justify-center rounded border border-[#c9ced8] bg-white px-1.5 text-[0.58rem] font-bold leading-none text-[#111827]">
-                            {option.label.slice(0, 3).toUpperCase()}
-                          </span>
-                        )}
-                        <span className="font-medium">{option.label}</span>
-                      </div>
-                      <span className="text-[0.82rem] text-[#111827]">{option.hint}</span>
-                    </label>
-                  ))}
-
-                  {activePaymentMethod === 'card' && (
-                    <div className="border-t border-[#d9d9d9] bg-[#f8f8f8] px-4 py-4 space-y-3.5">
-                      <div>
-                        <p className="text-[0.95rem] font-semibold text-[#111827]">Card information</p>
-                        <div className="relative mt-1.5">
-                          <input
-                            value={cardNumber}
-                            onChange={(event) => setCardNumber(event.target.value)}
-                            placeholder="1234 1234 1234 1234"
-                            className="h-11 w-full rounded-t-xl border border-[#d6d6d6] !bg-white px-3 pr-28 text-sm !text-black outline-none placeholder:!text-[#6b7280]"
-                          />
-                          <div className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-1">
-                            <span className="inline-flex h-5 min-w-[32px] items-center justify-center rounded bg-[#1b66ff] px-1 text-[0.56rem] font-semibold text-white">VISA</span>
-                            <span className="inline-flex h-5 min-w-[32px] items-center justify-center rounded bg-[#111827] px-1 text-[0.56rem] font-semibold text-white">MC</span>
-                            <span className="inline-flex h-5 min-w-[36px] items-center justify-center rounded bg-[#0b5cad] px-1 text-[0.56rem] font-semibold text-white">AMEX</span>
-                          </div>
-                        </div>
-                        <div className="grid grid-cols-2">
-                          <input
-                            value={expiry}
-                            onChange={(event) => setExpiry(event.target.value)}
-                            placeholder="MM / YY"
-                            className="h-11 rounded-bl-xl border border-t-0 border-r-0 border-[#d6d6d6] !bg-white px-3 text-sm !text-black outline-none placeholder:!text-[#6b7280]"
-                          />
-                          <input
-                            value={cvv}
-                            onChange={(event) => setCvv(event.target.value)}
-                            placeholder="CVC"
-                            className="h-11 rounded-br-xl border border-t-0 border-[#d6d6d6] !bg-white px-3 text-sm !text-black outline-none placeholder:!text-[#6b7280]"
-                          />
-                        </div>
-                      </div>
-
-                      <div>
-                        <p className="text-[0.95rem] font-semibold text-[#111827]">Cardholder name</p>
-                        <input
-                          value={cardholderName}
-                          onChange={(event) => setCardholderName(event.target.value)}
-                          placeholder="Full name on card"
-                          className="mt-1.5 h-11 w-full rounded-xl border border-[#d6d6d6] !bg-white px-3 text-sm !text-black outline-none placeholder:!text-[#6b7280]"
-                        />
-                      </div>
-
-                      <div>
-                        <p className="text-[0.95rem] font-semibold text-[#111827]">Billing address</p>
-                        <div className="mt-1.5 overflow-hidden rounded-xl border border-[#d6d6d6] bg-white">
-                          <div className="flex h-10 items-center justify-between border-b border-[#e5e7eb] bg-[#f9fafb] px-3">
-                            <span className="text-sm text-[#111827]">{billingCountryLabel}</span>
-                            <span className="text-[0.7rem] font-medium uppercase tracking-[0.08em] text-[#6b7280]">Auto-detected by IP</span>
-                          </div>
-                          <input
-                            value={billingAddress}
-                            onChange={(event) => setBillingAddress(event.target.value)}
-                            placeholder="Address"
-                            className="h-10 w-full border-0 bg-white px-3 text-sm !text-black outline-none placeholder:!text-[#6b7280]"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {activePaymentMethod !== 'card' && (
-                    <div className="border-t border-[#d9d9d9] bg-[#f8f8f8] px-4 py-4 space-y-3.5">
-                      <div>
-                        <p className="text-[0.95rem] font-semibold text-[#111827]">Name</p>
-                        <input
-                          value={altPayerName}
-                          onChange={(event) => setAltPayerName(event.target.value)}
-                          className="mt-1.5 h-11 w-full rounded-xl border border-[#d6d6d6] !bg-white px-3 text-sm !text-black outline-none placeholder:!text-[#6b7280]"
-                        />
-                      </div>
-
-                      <div>
-                        <p className="text-[0.95rem] font-semibold text-[#111827]">Billing address</p>
-                        <div className="mt-1.5 overflow-hidden rounded-xl border border-[#d6d6d6] bg-white">
-                          <div className="flex h-10 items-center justify-between border-b border-[#e5e7eb] bg-[#f9fafb] px-3">
-                            <span className="text-sm text-[#111827]">{billingCountryLabel}</span>
-                            <span className="text-[0.7rem] font-medium uppercase tracking-[0.08em] text-[#6b7280]">Auto-detected by IP</span>
-                          </div>
-                          <input
-                            value={billingAddress}
-                            onChange={(event) => setBillingAddress(event.target.value)}
-                            placeholder="Address"
-                            className="h-10 w-full border-0 bg-white px-3 text-sm !text-black outline-none placeholder:!text-[#6b7280]"
-                          />
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-[#d6d6d6] bg-white px-3 py-2.5 text-sm text-[#374151]">
-                        {activePaymentOption?.hint || 'Complete payment using selected method after confirmation.'}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </section>
-
-              <label className="block rounded-xl border border-[#d6d6d6] bg-[#f3f3f3] p-5">
-                <div className="flex items-start gap-3">
-                  <input
-                    type="checkbox"
-                    checked={saveInfo}
-                    onChange={(event) => setSaveInfo(event.target.checked)}
-                    className="mt-1 h-5 w-5 accent-[#2563eb]"
-                  />
-                  <div>
-                    <p className="text-[1.05rem] font-semibold text-[#1f2937]">Save my information for faster checkout</p>
-                    <p className="mt-1 text-sm text-[#111827]">Pay securely at ZeroKey and supported payment networks.</p>
-                  </div>
-                </div>
-              </label>
-
-              <label className="flex items-start gap-3 text-sm leading-6 text-[#111827]">
-                <input
-                  type="checkbox"
-                  checked={acceptTerms}
-                  onChange={(event) => setAcceptTerms(event.target.checked)}
-                  className="mt-1 h-5 w-5 accent-[#2563eb]"
-                />
-                <span>
-                  You will be charged the amount and at the frequency listed above until cancellation. By subscribing,
-                  you agree to ZeroKey Terms and Privacy Policy.
-                </span>
-              </label>
-
-              <button
-                type="submit"
-                disabled={!acceptTerms || isSubmitting}
-                className="h-12 w-full rounded-xl bg-[#18a66e] text-base font-semibold text-white transition-colors hover:bg-[#129260] disabled:cursor-not-allowed disabled:bg-[#99cfb8]"
-              >
-                {isSubmitting ? 'Processing...' : 'Subscribe'}
-              </button>
-
-              <div className="flex items-center justify-center gap-4 pt-1 text-sm text-[#111827]">
-                <span>Powered by ZeroKey Payments</span>
-                <span>Terms</span>
-                <span>Privacy</span>
-              </div>
-            </form>
+            <section aria-labelledby="checkout-status" className="mx-auto max-w-[540px] space-y-5 rounded-2xl border border-[#d6d6d6] bg-[#f3f3f3] p-6 shadow-sm">
+              <h1 id="checkout-status" className="text-[1.35rem] font-semibold text-[#111827]">Online payments are unavailable</h1>
+              <p className="text-sm leading-6 text-[#374151]">You can review plan prices or contact sales for subscription options.</p>
+              <Button type="button" onClick={() => navigate('/sales')} className="bg-[#2563eb] text-white hover:bg-[#1d4ed8]">
+                Contact sales
+              </Button>
+            </section>
           </main>
         </div>
       </div>
@@ -492,7 +252,7 @@ export default function PricingCheckoutPage() {
                 Choose Your Plan
               </h1>
               <p className="mx-auto max-w-2xl text-[1.1rem] text-slate-400">
-                Unlock full access to ZeroKey's suite of secure features. Select a plan below, then proceed to the summary and secure checkout.
+                Unlock full access to ZeroKey's suite of secure features. Select a plan below, then review your estimated total.
               </p>
             </header>
 
@@ -613,7 +373,7 @@ export default function PricingCheckoutPage() {
                   <span className="flex h-7 items-center rounded-full bg-cyan-500/10 px-3.5 text-[0.65rem] font-bold uppercase tracking-[0.2em] text-cyan-400 border border-cyan-500/20">Step 2 of 3</span>
                 </div>
                 <h1 className="mt-6 text-4xl md:text-5xl font-extrabold tracking-tight text-white">Review Subscription</h1>
-                <p className="mt-3 text-[1.1rem] text-slate-400 max-w-2xl">Confirm your billing mode and totals before proceeding to the secure checkout.</p>
+                <p className="mt-3 text-[1.1rem] text-slate-400 max-w-2xl">Confirm your billing mode and totals and review payment availability.</p>
 
                 <div className="mt-12 grid lg:grid-cols-[1.2fr_0.8fr] gap-10">
                   <div className="space-y-6">
@@ -661,7 +421,7 @@ export default function PricingCheckoutPage() {
                       >
                         <div className="absolute top-0 inset-x-0 h-1 bg-gradient-to-r from-blue-500 to-cyan-400 opacity-0 group-hover/card:opacity-100 transition-opacity" />
                         <div className="absolute top-4 right-4 rounded-full bg-gradient-to-r from-emerald-500 to-teal-500 px-3 py-1 text-[0.6rem] font-bold uppercase tracking-wider text-white shadow-lg">
-                          Save 20%
+                          Save 17%
                         </div>
 
                         <div className="space-y-1 mt-1">
@@ -695,7 +455,9 @@ export default function PricingCheckoutPage() {
                           <p className="mt-1 text-[0.9rem] text-slate-400 max-w-[200px]">
                             {selectedTier === 'family'
                               ? 'Family plan requires a minimum of 2 users.'
-                              : 'Single user plan default. Add more seats if needed.'}
+                              : selectedTier === 'enterprise'
+                                ? 'Enterprise plan starts at 10 seats.'
+                                : 'Single user plan default. Add more seats if needed.'}
                           </p>
                         </div>
                         <div className="flex items-center gap-3 bg-[#040914]/50 p-1.5 rounded-2xl border border-white/5">
@@ -748,11 +510,14 @@ export default function PricingCheckoutPage() {
                         <div className="mt-8 rounded-2xl border border-white/10 bg-white/[0.03] p-4 flex items-center justify-between shadow-inner">
                           <div className="flex items-center gap-4">
                             <div className={`w-12 h-12 rounded-xl bg-gradient-to-br ${PLAN_GRADIENT[selectedTier]} flex items-center justify-center shadow-lg`}>
-                              {selectedTier === 'premium' ? <Zap className="w-6 h-6 text-white" /> : <Crown className="w-6 h-6 text-white" />}
+                              {(() => {
+                                const SummaryIcon = PLAN_ICON[selectedTier];
+                                return <SummaryIcon className="w-6 h-6 text-white" />;
+                              })()}
                             </div>
                             <div>
                               <p className="font-bold text-white capitalize text-[1.05rem]">{selectedTier} Plan</p>
-                              <p className="text-[0.85rem] text-slate-400">{normalizedSeatCount} {normalizedSeatCount > 1 ? 'Users' : 'User'} • Billed {selectedBilling}</p>
+                              <p className="text-[0.85rem] text-slate-400">{normalizedSeatCount} {normalizedSeatCount > 1 ? 'Users' : 'User'} â€¢ Billed {selectedBilling}</p>
                             </div>
                           </div>
                         </div>
@@ -783,7 +548,7 @@ export default function PricingCheckoutPage() {
                           onClick={() => setStep('payment')}
                           className="w-full mt-8 h-14 rounded-xl text-[1.05rem] bg-gradient-to-r from-blue-600 to-cyan-500 hover:from-blue-500 hover:to-cyan-400 font-bold text-white shadow-[0_10px_30px_rgba(6,182,212,0.3)] transition-all hover:-translate-y-0.5"
                         >
-                          Continue to secure payment
+                          Check payment availability
                         </Button>
                         
                         <div className="mt-4 flex items-center justify-center gap-2 text-[0.75rem] text-slate-500">

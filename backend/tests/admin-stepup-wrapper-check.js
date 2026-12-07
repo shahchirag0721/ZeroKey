@@ -8,6 +8,7 @@ process.env.DATA_AT_REST_KEY = process.env.DATA_AT_REST_KEY || 'atresttestkey-01
 
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
+const { storeStepUpGrant } = require('../middleware/stepUp');
 const { encryptEmail, hashEmailLookup } = require('../lib/security');
 const { hashAuthVerifier, hashRecoveryVerifier } = require('../lib/secretHash');
 const { createCsrfToken, createSessionToken, hashSessionToken } = require('../lib/session');
@@ -193,15 +194,12 @@ async function run() {
             'action id must match admin step-up wrapper action'
         );
 
-        await prisma.userSession.update({
-            where: { id: ownerActor.sessionId },
-            data: {
-                stepUpAt: new Date(),
-                stepUpMethod: 'totp',
-            },
-        });
+        const granted = await prisma.$transaction(tx => storeStepUpGrant(
+            tx, ownerActor.userId, ownerActor.sessionId, 'admin_billing_subscription_update', 'totp',
+        ));
+        assert.equal(granted, true);
 
-        const allowed = await request(`/api/admin/organizations/${organization.id}/billing/subscription`, {
+        const providerRequired = await request(`/api/admin/organizations/${organization.id}/billing/subscription`, {
             method: 'PUT',
             headers: ownerActor.writeHeaders,
             body: {
@@ -212,16 +210,18 @@ async function run() {
                 },
             },
         });
-        assert.equal(allowed.status, 200, 'enforce mode must allow with fresh step-up');
+        assert.equal(providerRequired.status, 409);
+        assert.equal(providerRequired.body?.code, 'ADMIN_BILLING_PROVIDER_REQUIRED',
+            'the action grant satisfies step-up while provider authorization still protects the subscription');
+
+        const allowed = await request(`/api/admin/organizations/${organization.id}/billing/subscription`, {
+            method: 'PUT',
+            headers: ownerActor.writeHeaders,
+            body: { subscription: {} },
+        });
+        assert.equal(allowed.status, 200, 'enforce mode allows an authorized save with unchanged provider fields');
 
         process.env.ADMIN_STEP_UP_MODE = 'monitor';
-        await prisma.userSession.update({
-            where: { id: ownerActor.sessionId },
-            data: {
-                stepUpAt: null,
-                stepUpMethod: null,
-            },
-        });
 
         const monitorAllowed = await request(`/api/admin/organizations/${organization.id}/billing/invoices`, {
             method: 'POST',

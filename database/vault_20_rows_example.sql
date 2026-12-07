@@ -1,3 +1,4 @@
+-- Historical sample for the legacy SQLite schema. Keep it out of runtime databases.
 PRAGMA foreign_keys = ON;
 
 -- Demo-only dataset for "20 passwords for 1 user" scenario.

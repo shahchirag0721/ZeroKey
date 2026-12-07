@@ -1,5 +1,6 @@
 const crypto = require('node:crypto');
 const { isBase64 } = require('../../lib/security');
+const { ORGANIZATION_SIGNATURE_DOMAINS, organizationSigningText, stableCanonicalize } = require('./organizationSignatureContract.mjs');
 
 function toObjectOrEmpty(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -36,28 +37,6 @@ function normalizeSignatureValue(input) {
     };
 }
 
-function stableCanonicalize(value) {
-    if (value === null || value === undefined) return 'null';
-    if (typeof value === 'boolean') return value ? 'true' : 'false';
-    if (typeof value === 'number') {
-        if (!Number.isFinite(value)) return 'null';
-        return JSON.stringify(value);
-    }
-    if (typeof value === 'string') return JSON.stringify(value);
-    if (Array.isArray(value)) {
-        return `[${value.map((entry) => stableCanonicalize(entry)).join(',')}]`;
-    }
-    if (typeof value === 'object') {
-        const keys = Object.keys(value).sort();
-        const pairs = [];
-        for (const key of keys) {
-            pairs.push(`${JSON.stringify(key)}:${stableCanonicalize(value[key])}`);
-        }
-        return `{${pairs.join(',')}}`;
-    }
-    return 'null';
-}
-
 function stripSignatureField(payload, fieldName) {
     const source = toObjectOrEmpty(payload);
     const clone = JSON.parse(JSON.stringify(source));
@@ -69,12 +48,45 @@ function stripSignatureField(payload, fieldName) {
 
 function buildItemEnvelopeSigningPayloadV3(parsedEnvelope) {
     const stripped = stripSignatureField(parsedEnvelope, 'clientSignature');
-    return `zerokey-org-item-envelope-v3-signature\n${stableCanonicalize(stripped)}`;
+    return organizationSigningText(ORGANIZATION_SIGNATURE_DOMAINS.item, stripped);
 }
 
 function buildGrantEnvelopeSigningPayloadV3(parsedEnvelope) {
     const stripped = stripSignatureField(parsedEnvelope, 'issuerSignature');
-    return `zerokey-org-vault-grant-v3-signature\n${stableCanonicalize(stripped)}`;
+    return organizationSigningText(ORGANIZATION_SIGNATURE_DOMAINS.grant, stripped);
+}
+
+function importCanonicalSpki(publicKey, algorithm) {
+    if (typeof publicKey !== 'string' || publicKey.length > 128 || !isBase64(publicKey)) return null;
+    try {
+        const key = crypto.createPublicKey({ key: Buffer.from(publicKey, 'base64'), format: 'der', type: 'spki' });
+        if (key.asymmetricKeyType !== algorithm || key.export({ format: 'der', type: 'spki' }).toString('base64') !== publicKey) return null;
+        return key;
+    } catch {
+        return null;
+    }
+}
+
+function buildMemberKeyRegistrationSigningPayload({ organizationId, memberId, keyPurpose, publicKey, previousFingerprint }) {
+    const registration = { organizationId, memberId, keyPurpose, publicKey, previousFingerprint };
+    return organizationSigningText(ORGANIZATION_SIGNATURE_DOMAINS.memberKey, registration);
+}
+
+function verifyOrganizationMemberKeyRegistration(input) {
+    const { keyPurpose, publicKey, signature, signingPublicKey } = input;
+    if (keyPurpose !== 'encryption' && keyPurpose !== 'signing') {
+        return { ok: false, error: 'Unsupported organization member key purpose.' };
+    }
+    const algorithm = keyPurpose === 'encryption' ? 'x25519' : 'ed25519';
+    const key = importCanonicalSpki(publicKey, algorithm);
+    if (!key) return { ok: false, error: `publicKey must be a canonical ${algorithm} SPKI key in base64.` };
+    const verification = verifyDetachedEd25519Signature(
+        buildMemberKeyRegistrationSigningPayload(input),
+        signature,
+        keyPurpose === 'signing' ? publicKey : signingPublicKey,
+    );
+    if (!verification.ok) return { ok: false, error: 'A valid member Ed25519 registration signature is required.' };
+    return { ok: true, fingerprint: crypto.createHash('sha256').update(publicKey, 'utf8').digest('base64url') };
 }
 
 function verifyDetachedEd25519Signature(payloadText, signatureBase64, publicKeyBase64) {
@@ -85,32 +97,30 @@ function verifyDetachedEd25519Signature(payloadText, signatureBase64, publicKeyB
             reason: 'signature payload text is empty.',
         };
     }
-    const safePublicKey = sanitizeText(publicKeyBase64, 32768);
-    if (!safePublicKey || !isBase64(safePublicKey)) {
+    const publicKey = importCanonicalSpki(publicKeyBase64, 'ed25519');
+    if (!publicKey) {
         return {
             ok: false,
             status: 'missing_key',
-            reason: 'public key is not available in base64 format.',
+            reason: 'A canonical Ed25519 SPKI public key is required.',
         };
     }
-    const safeSignature = sanitizeText(signatureBase64, 8192);
-    if (!safeSignature || !isBase64(safeSignature)) {
+    const signature = typeof signatureBase64 === 'string' && signatureBase64.length === 88 && isBase64(signatureBase64)
+        ? Buffer.from(signatureBase64, 'base64')
+        : null;
+    if (!signature || signature.length !== 64 || signature.toString('base64') !== signatureBase64) {
         return {
             ok: false,
             status: 'invalid_signature',
-            reason: 'signature must be base64 encoded.',
+            reason: 'A canonical Ed25519 signature in base64 is required.',
         };
     }
     try {
         const verified = crypto.verify(
             null,
             Buffer.from(payloadText, 'utf8'),
-            {
-                key: Buffer.from(safePublicKey, 'base64'),
-                format: 'der',
-                type: 'spki',
-            },
-            Buffer.from(safeSignature, 'base64')
+            publicKey,
+            signature,
         );
         return {
             ok: Boolean(verified),
@@ -187,6 +197,8 @@ module.exports = {
     stableCanonicalize,
     buildItemEnvelopeSigningPayloadV3,
     buildGrantEnvelopeSigningPayloadV3,
+    buildMemberKeyRegistrationSigningPayload,
+    verifyOrganizationMemberKeyRegistration,
     verifyOrganizationItemEnvelopeSignatureV3,
     verifyOrganizationGrantEnvelopeSignatureV3,
 };

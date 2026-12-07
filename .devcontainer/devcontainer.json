@@ -1,0 +1,9 @@
+{
+  "name": "ZeroKey M02 qualification",
+  "build": { "dockerfile": "Dockerfile", "context": "." },
+  "remoteUser": "vscode",
+  "hostRequirements": { "cpus": 4, "memory": "16gb" },
+  "forwardPorts": [],
+  "otherPortsAttributes": { "onAutoForward": "ignore" },
+  "customizations": { "vscode": { "settings": { "remote.autoForwardPorts": false } } }
+}

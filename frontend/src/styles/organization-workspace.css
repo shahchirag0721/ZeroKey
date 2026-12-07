@@ -1,0 +1,89 @@
+.zk-org-workspace {
+  --org-ink: #1b304a;
+  --org-muted: #516781;
+  --org-border: #d3deec;
+  --org-surface: #fff;
+  --org-blue: var(--color-secure-blue, #145fe4);
+  --org-focus: #3165bc;
+  width: min(100%, 1280px);
+  min-width: 0;
+  margin-inline: auto;
+  color: var(--org-ink);
+}
+
+.zk-org-workspace :is(button, a, input, select, textarea):focus-visible {
+  outline: 2px solid var(--org-focus);
+  outline-offset: 2px;
+}
+.zk-org-workspace :is(h1, h2, h3) { text-wrap: balance; }
+.zk-org-module, .zk-org-module-stack, .zk-org-module-stack > * { min-width: 0; }
+.zk-org-module-stack { display: grid; gap: 18px; }
+.zk-org-module .zk-org-inset { background: #f2f6fb; }
+.zk-org-module :is(input, select, textarea) { max-width: 100%; }
+
+.zk-org-setup {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, .9fr);
+  width: min(100%, 970px);
+  margin: clamp(0px, 3vw, 40px) auto;
+  border: 1px solid var(--org-border);
+  border-radius: 22px;
+  background: var(--org-surface);
+}
+.zk-org-setup-intro, .zk-org-setup-form-area { min-width: 0; padding: clamp(24px, 4vw, 56px); }
+.zk-org-setup-intro { background: #edf5f3; border-radius: 21px 0 0 21px; }
+.zk-org-setup-art { width: min(176px, 80%); --art-wash: #dcece7; margin-bottom: 14px; }
+.zk-org-setup-art svg { width: 100%; height: auto; }
+.zk-org-setup h1 { margin: 0; font-size: clamp(27px, 3.1vw, 44px); font-weight: 720; letter-spacing: -.04em; line-height: 1.12; }
+.zk-org-setup p { color: var(--org-muted); font-size: 14px; line-height: 1.6; margin-top: 10px; }
+.zk-org-setup-features { display: grid; gap: 11px; margin-top: 26px; font-size: 13px; font-weight: 650; }
+.zk-org-setup-features li { display: flex; align-items: center; gap: 10px; }
+.zk-org-setup-features svg { color: #267464; flex: none; }
+.zk-org-setup-form-area { align-self: center; }
+.zk-org-setup-form-area h2 { margin-top: 11px; font-size: 23px; font-weight: 720; letter-spacing: -.024em; }
+.zk-org-setup-form-icon, .zk-org-list-state-icon { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 12px; background: #eaf1fd; color: #245ba5; }
+.zk-org-setup-form { display: grid; gap: 16px; margin-top: 21px; }
+.zk-org-setup-form label { display: block; margin-bottom: 6px; font-size: 13px; font-weight: 650; }
+.zk-org-setup-form label span { color: var(--org-muted); font-weight: 500; }
+.zk-org-setup-form input { min-height: 43px; border-radius: 9px; }
+.zk-org-setup-form p { margin-top: 6px; font-size: 12px; }
+.zk-org-create-button { width: fit-content; min-height: 43px; border-radius: 9px; color: #fff; background: var(--org-blue); }
+.zk-org-create-button:hover { background: #114fbf; }
+.zk-org-list-state { display: grid; justify-items: start; gap: 13px; max-width: 580px; border: 1px solid var(--org-border); border-radius: 18px; padding: 30px; background: var(--org-surface); }
+.zk-org-list-state h1 { font-size: clamp(24px, 3vw, 32px); font-weight: 720; }
+.zk-org-list-state p, .zk-org-loading { color: var(--org-muted); font-size: 14px; }
+.zk-org-loading { display: flex; align-items: center; gap: 11px; min-height: 64px; padding: 16px 20px; border: 1px solid var(--org-border); border-radius: 14px; background: var(--org-surface); }
+
+.zk-org-area-panel { padding: clamp(17px, 2.6vw, 27px); border: 1px solid var(--org-border); border-radius: 18px; background: var(--org-surface); }
+.zk-org-area-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: start; gap: 14px; margin-bottom: 18px; }
+.zk-org-area-heading h3 { font-size: 21px; font-weight: 720; letter-spacing: -.02em; }
+.zk-org-area-heading p { margin-top: 4px; color: var(--org-muted); font-size: 13px; }
+.zk-org-area-readiness { width: min(100%, 230px); color: var(--org-muted); }
+.zk-org-area-readiness div { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 12px; font-weight: 650; }
+.zk-org-area-readiness strong { color: var(--org-ink); font-variant-numeric: tabular-nums; }
+.zk-org-area-readiness progress { display: block; width: 100%; height: 8px; margin-top: 8px; accent-color: #25856f; }
+.zk-org-area-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 225px), 1fr)); gap: 10px; }
+.zk-org-area { position: relative; display: grid; align-content: start; gap: 7px; min-width: 0; border: 1px solid var(--org-border); border-radius: 13px; padding: 13px; color: var(--org-ink); background: #f8fafd; text-align: left; transition: border-color .18s, background-color .18s; }
+.zk-org-area:hover { border-color: #a4bee1; background: #f1f6ff; }
+.zk-org-area-top { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 5px; margin-bottom: 3px; }
+.zk-org-area-icon { display: grid; place-items: center; width: 33px; height: 33px; border-radius: 10px; color: #255b9f; background: #e7f0ff; }
+.zk-org-area[data-area='vaults'] .zk-org-area-icon, .zk-org-area[data-area='access'] .zk-org-area-icon { color: #217351; background: #e6f4ee; }
+.zk-org-area[data-area='governance'] .zk-org-area-icon, .zk-org-area[data-area='continuity'] .zk-org-area-icon { color: #855718; background: #fbf0da; }
+.zk-org-area-status { border-radius: 999px; padding: 3px 7px; color: #506681; background: #eaf0f6; font-size: 10px; font-weight: 700; }
+.zk-org-area-status[data-status='live'] { color: #236348; background: #e5f3ea; }
+.zk-org-area-status[data-status='attention'] { color: #7a4b12; background: #fcf0d9; }
+.zk-org-area-label { color: var(--org-muted); font-size: 12px; font-weight: 650; }
+.zk-org-area strong { padding-right: 22px; font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.zk-org-area-detail { padding-right: 20px; color: var(--org-muted); font-size: 11px; overflow-wrap: anywhere; }
+.zk-org-area-arrow { position: absolute; right: 12px; bottom: 13px; color: #2d619c; }
+
+@media (max-width: 700px) {
+  .zk-org-setup { grid-template-columns: 1fr; }
+  .zk-org-setup-intro { border-radius: 21px 21px 0 0; }
+  .zk-org-setup-art { width: 110px; }
+  .zk-org-setup-features { margin-top: 16px; }
+  .zk-org-create-button { width: 100%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zk-org-area { transition: none; }
+}

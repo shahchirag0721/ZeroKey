@@ -12,7 +12,6 @@ const { encryptEmail, hashEmailLookup, decryptAtRest } = require('../lib/securit
 const { hashAuthVerifier, hashRecoveryVerifier } = require('../lib/secretHash');
 const { createCsrfToken, createSessionToken, hashSessionToken } = require('../lib/session');
 const {
-    ADMIN_DUAL_CONTROL_TABLE_NAME,
 } = require('../admin/adminDualControlStore');
 
 let baseUrl = 'http://127.0.0.1:0';
@@ -356,10 +355,11 @@ async function run() {
         const consumedPersonaApproval = allApprovals.find((row) => String(row?.id || '') === personaApprovalId);
         assert.equal(String(consumedPersonaApproval?.status || ''), 'consumed', 'persona approval should be marked consumed');
 
-        const persistedApprovals = await prisma.$queryRawUnsafe(
-            `SELECT "id", "status", "action" FROM "${ADMIN_DUAL_CONTROL_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "createdAt" DESC, "id" DESC`,
-            organization.id
-        );
+        const persistedApprovals = await prisma.adminDualControlApproval.findMany({
+            where: { organizationId: organization.id },
+            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+            select: { id: true, status: true, action: true },
+        });
         assert.equal(Array.isArray(persistedApprovals), true, 'normalized dual-control rows should be queryable');
         assert.equal(persistedApprovals.length >= 2, true, 'expected persisted dual-control approval rows');
         assert.equal(

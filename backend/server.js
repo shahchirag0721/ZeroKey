@@ -1,6 +1,10 @@
-﻿const path = require('node:path');
+const { logFailure, production } = require('./lib/secretSecurity');
+const path = require('node:path');
 const os = require('node:os');
-require('dotenv').config({ path: path.join(__dirname, '.env') });
+const crypto = require('node:crypto');
+if (require.main === module && process.env.NODE_ENV !== 'test' && !production()) {
+    require('dotenv').config({ path: path.join(__dirname, '.env'), quiet: true });
+}
 const express = require('express');
 const cors = require('cors');
 const { applySecurityHeaders } = require('./middleware/securityHeaders');
@@ -9,6 +13,8 @@ const {
     resolveProductionMode,
     validateSecurityAlertConfig,
 } = require('./lib/securityAlertConfig');
+const { validateProductionSecurityConfig } = require('./lib/productionSecurityConfig');
+const { ensureArgon2ProviderReady } = require('./lib/argon2Provider');
 const authRoutes = require('./routes/auth');
 const vaultRoutes = require('./routes/vault');
 const breachRoutes = require('./routes/breach');
@@ -22,6 +28,28 @@ const emergencyAccessRoutes = require('./routes/emergency-access');
 const notificationsRoutes = require('./routes/notifications');
 const orgRoutes = require('./routes/orgs');
 const adminRoutes = require('./routes/admin');
+const { AttemptLimiter, buildAttemptKey, toPositiveInt } = require('./lib/attemptLimiter');
+const { getAuthThrottle } = require('./lib/authThrottle');
+const { usesPostgresql } = require('./prisma/storeSql');
+const { getClientIp, isTrustedProxyEnabled } = require('./lib/security');
+const auth = require('./middleware/auth');
+const { assertApiRoutePolicy } = require('./lib/apiRoutePolicy');
+
+const apiRouters = [
+    ['/api/auth', authRoutes],
+    ['/api/vault', vaultRoutes],
+    ['/api/breach', breachRoutes],
+    ['/api/pwned', pwnedRoutes],
+    ['/api/activity', activityRoutes],
+    ['/api/devices', devicesRoutes],
+    ['/api/preferences', preferencesRoutes],
+    ['/api/billing', billingRoutes],
+    ['/api/share', shareRoutes],
+    ['/api/emergency-access', emergencyAccessRoutes],
+    ['/api/notifications', notificationsRoutes],
+    ['/api/orgs', orgRoutes],
+    ['/api/admin', adminRoutes],
+];
 
 function parseBooleanEnv(value, fallback) {
     if (typeof value === 'string') {
@@ -70,6 +98,7 @@ function startOrgIntegrationQueueWorker() {
     );
     let timer = null;
     let running = false;
+    let organizationAfterId = null;
 
     const runTick = async () => {
         if (running) return;
@@ -77,19 +106,21 @@ function startOrgIntegrationQueueWorker() {
         try {
             const result = await orgRoutes.processDueIntegrationDeliveryQueues({
                 mode,
+                organizationAfterId,
                 organizationLimit,
                 perOrganizationLimit,
                 includeFuture: false,
                 leaseOwnerId,
                 leaseTtlSeconds,
             });
+            organizationAfterId = result?.nextOrganizationAfterId ?? null;
             if ((result?.processedOrganizations || 0) > 0 || (result?.failedOrganizations || 0) > 0) {
                 console.log(
                     `[org-integration-worker] scanned=${result.scannedOrganizations} eligible=${result.eligibleOrganizations} processedOrgs=${result.processedOrganizations} processedEntries=${result.processedEntries} leaseSkipped=${result.leaseSkipped} failedOrgs=${result.failedOrganizations}`
                 );
             }
         } catch (error) {
-            console.error('[org-integration-worker] tick failed', error?.message || error);
+            logFailure('Organization integration worker');
         } finally {
             running = false;
         }
@@ -116,7 +147,10 @@ function startOrgRotationWorker() {
     if (typeof orgRoutes.processDueVaultRotationJobs !== 'function') {
         return null;
     }
-    const enabled = parseBooleanEnv(process.env.ORG_ROTATION_WORKER_ENABLED, true);
+    const enabled = parseBooleanEnv(
+        process.env.ORG_ROTATION_IN_PROCESS_WORKER_ENABLED,
+        !resolveProductionMode(process.env) && parseBooleanEnv(process.env.ORG_ROTATION_WORKER_ENABLED, true)
+    );
     if (!enabled) {
         return null;
     }
@@ -140,6 +174,7 @@ function startOrgRotationWorker() {
     const processingDelayMs = parseIntEnv(process.env.ORG_ROTATION_WORKER_PROCESSING_DELAY_MS, 0, 0, 30000);
     let timer = null;
     let running = false;
+    let organizationAfterId = null;
 
     const runTick = async () => {
         if (running) return;
@@ -148,6 +183,7 @@ function startOrgRotationWorker() {
             const result = await orgRoutes.processDueVaultRotationJobs({
                 mode,
                 workerId,
+                organizationAfterId,
                 organizationLimit,
                 perOrganizationVaultLimit,
                 batchSize,
@@ -156,13 +192,14 @@ function startOrgRotationWorker() {
                 includeArchivedVaults,
                 processingDelayMs,
             });
+            organizationAfterId = result?.nextOrganizationAfterId ?? null;
             if ((result?.processedOrganizations || 0) > 0 || (result?.failedOrganizations || 0) > 0) {
                 console.log(
                     `[org-rotation-worker] scanned=${result.scannedOrganizations} eligible=${result.eligibleOrganizations} processedOrgs=${result.processedOrganizations} processedJobs=${result.processedJobs} processedItems=${result.processedItemCount} autoCommitted=${result.autoCommittedJobs} failedOrgs=${result.failedOrganizations}`
                 );
             }
         } catch (error) {
-            console.error('[org-rotation-worker] tick failed', error?.message || error);
+            logFailure('Organization rotation worker');
         } finally {
             running = false;
         }
@@ -185,7 +222,7 @@ function startOrgRotationWorker() {
     };
 }
 
-function enforceProductionSecurityAlertConfig() {
+function enforceProductionSecurityConfig() {
     const isProduction = resolveProductionMode(process.env);
     if (!isProduction) return;
 
@@ -202,7 +239,14 @@ function enforceProductionSecurityAlertConfig() {
         throw new Error('Production CORS config invalid: wildcard origins are not allowed.');
     }
 
-    if (configuredOrigins.some((origin) => !/^https:\/\/[^/]+/i.test(origin))) {
+    if (configuredOrigins.some(origin => {
+        try {
+            const url = new URL(origin);
+            return url.protocol !== 'https:' || url.origin !== origin;
+        } catch {
+            return true;
+        }
+    })) {
         throw new Error('Production CORS config invalid: APP_ORIGINS entries must be HTTPS origins.');
     }
 
@@ -215,11 +259,65 @@ function enforceProductionSecurityAlertConfig() {
         const detail = validation.failures.join(' ');
         throw new Error(`Production security alert config invalid: ${detail}`);
     }
+
+    const runtimeValidation = validateProductionSecurityConfig({
+        env: process.env,
+        productionMode: true,
+    });
+
+    if (!runtimeValidation.valid) {
+        const detail = runtimeValidation.failures.join(' ');
+        throw new Error(`Production security config invalid: ${detail}`);
+    }
+}
+
+function buildCorsError(message, code) {
+    const error = new Error(message);
+    error.code = code;
+    return error;
+}
+
+function assignRequestId(req, res, next) {
+    const incoming = String(req.headers['x-request-id'] || '').trim();
+    const requestId = /^[A-Za-z0-9._:-]{1,128}$/.test(incoming)
+        ? incoming
+        : crypto.randomUUID();
+    req.requestId = requestId;
+    res.setHeader('X-Request-Id', requestId);
+    return next();
+}
+
+const GLOBAL_RATE_LIMIT_MAX_ATTEMPTS = toPositiveInt(process.env.GLOBAL_RATE_LIMIT_MAX_ATTEMPTS, 600);
+const GLOBAL_RATE_LIMIT_WINDOW_MS = toPositiveInt(process.env.GLOBAL_RATE_LIMIT_WINDOW_MS, 60 * 1000);
+const globalRequestLimiter = new AttemptLimiter({
+    maxAttempts: GLOBAL_RATE_LIMIT_MAX_ATTEMPTS,
+    blockWindowMs: GLOBAL_RATE_LIMIT_WINDOW_MS,
+    forgetAfterMs: 4 * GLOBAL_RATE_LIMIT_WINDOW_MS,
+    maxEntries: toPositiveInt(process.env.GLOBAL_RATE_LIMIT_MAX_ENTRIES, 50000),
+});
+
+function globalRateLimit(req, res, next) {
+    if (req.path === '/') return next();
+    const attemptKey = buildAttemptKey('global_request', getClientIp(req));
+    const state = globalRequestLimiter.check(attemptKey);
+    if (state.blocked) {
+        const retryAfterSeconds = Math.max(1, Math.ceil(state.retryAfterMs / 1000));
+        res.setHeader('Retry-After', String(retryAfterSeconds));
+        return res.status(429).json({
+            error: `Too many requests. Try again in ${retryAfterSeconds} seconds.`,
+            retryAfterSeconds,
+        });
+    }
+    globalRequestLimiter.fail(attemptKey);
+    return next();
 }
 
 function createApp() {
     const app = express();
-
+    app.disable('x-powered-by');
+    if (isTrustedProxyEnabled()) {
+        app.set('trust proxy', 1);
+    }
 
     const configuredOrigins = String(process.env.APP_ORIGINS || '')
         .split(',')
@@ -231,9 +329,10 @@ function createApp() {
     const corsOptions = {
         credentials: true,
         origin(origin, callback) {
-            if (!origin) return callback(null, true);
+            // Loopback requests and signed webhooks go through their existing route protections.
+            if (origin === undefined) return callback(null, false);
             if (allowedOrigins.has(origin)) return callback(null, true);
-            return callback(new Error('CORS origin denied'));
+            return callback(buildCorsError('CORS origin denied', 'CORS_ORIGIN_DENIED'));
         },
         methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
         allowedHeaders: [
@@ -242,27 +341,32 @@ function createApp() {
             'X-Device-Id',
             'X-Device-Assertion-Challenge-Id',
             'X-Device-Assertion-Signature',
+            'X-Admin-Approval-Id',
+            'X-Dual-Control-Approval-Id',
         ],
     };
 
-    app.use(cors(corsOptions));
+    app.use(assignRequestId);
     app.use(applySecurityHeaders);
-    app.use(express.json({ limit: '1mb' }));
+    app.use((_req, res, next) => {
+        res.vary('Origin');
+        next();
+    });
+    app.use(cors(corsOptions));
+    app.use(globalRateLimit);
+    const json = express.json({
+        limit: '1mb',
+        inflate: false,
+        verify(req, _res, body) {
+            if (req.method === 'POST' && /^\/api\/billing\/webhooks\/provider\/?$/i.test(req.path)) {
+                req.rawBody = body;
+            }
+        },
+    });
+    app.use(json);
     app.use(csrfProtection);
 
-    app.use('/api/auth', authRoutes);
-    app.use('/api/vault', vaultRoutes);
-    app.use('/api/breach', breachRoutes);
-    app.use('/api/pwned', pwnedRoutes);
-    app.use('/api/activity', activityRoutes);
-    app.use('/api/devices', devicesRoutes);
-    app.use('/api/preferences', preferencesRoutes);
-    app.use('/api/billing', billingRoutes);
-    app.use('/api/share', shareRoutes);
-    app.use('/api/emergency-access', emergencyAccessRoutes);
-    app.use('/api/notifications', notificationsRoutes);
-    app.use('/api/orgs', orgRoutes);
-    app.use('/api/admin', adminRoutes);
+    for (const [prefix, router] of apiRouters) app.use(prefix, router);
 
     // Handle malformed JSON payloads gracefully (avoid noisy stack traces for bad client bodies).
     app.use((error, req, res, next) => {
@@ -276,17 +380,74 @@ function createApp() {
         res.send('ZeroKey API is running');
     });
 
+    app.use((error, req, res, next) => {
+        if (res.headersSent) return next(error);
+        if (error?.code === 'CORS_ORIGIN_DENIED') {
+            return res.status(403).json({ error: 'CORS origin denied.' });
+        }
+        if (error?.type === 'entity.too.large') {
+            return res.status(413).json({ error: 'Request payload too large.' });
+        }
+        const status = Number(error?.status ?? error?.statusCode);
+        if (Number.isInteger(status) && status >= 400 && status < 500) {
+            return res.status(status).json({ error: 'Request could not be processed.' });
+        }
+        logFailure('Unhandled HTTP request');
+        return res.status(500).json({ error: 'Server error.' });
+    });
+
+    assertApiRoutePolicy(app, apiRouters, { auth, csrf: csrfProtection, headers: applySecurityHeaders, json });
     return app;
 }
 
-function startServer(port = process.env.PORT || 5000, host = process.env.HOST || '0.0.0.0') {
-    enforceProductionSecurityAlertConfig();
+function registerGracefulShutdown(server, workers = []) {
+    let shuttingDown = false;
+    const shutdown = (signal) => {
+        if (shuttingDown) return;
+        shuttingDown = true;
+        console.log(`[server] ${signal} received; shutting down gracefully.`);
+        for (const worker of workers) {
+            if (worker && typeof worker.stop === 'function') {
+                worker.stop();
+            }
+        }
+        const forceExit = setTimeout(() => {
+            console.error('[server] graceful shutdown timed out.');
+            process.exit(1);
+        }, 10000);
+        if (typeof forceExit.unref === 'function') {
+            forceExit.unref();
+        }
+        server.close(() => {
+            clearTimeout(forceExit);
+            process.exit(0);
+        });
+    };
+    process.once('SIGINT', () => shutdown('SIGINT'));
+    process.once('SIGTERM', () => shutdown('SIGTERM'));
+}
+
+async function startServer(port = process.env.PORT || 5000, host = process.env.HOST || '0.0.0.0') {
+    enforceProductionSecurityConfig();
+    ensureArgon2ProviderReady();
+    getAuthThrottle();
+    if (usesPostgresql()) {
+        const prisma = require('./prisma/client');
+        if (resolveProductionMode(process.env) || process.env.ACCOUNT_IDENTITY_PEPPER?.trim()) {
+            await require('./lib/accountIdentityRegistry').assertAccountIdentityRegistryReady(prisma, { runtimeRole: true });
+        }
+        await prisma.$queryRaw`SELECT bucket FROM public.auth_attempts LIMIT 0`;
+        await prisma.$queryRaw`SELECT id FROM public."User" LIMIT 0`;
+        await prisma.$queryRaw`SELECT "paymentMethodsJson" FROM public."AdminBillingSubscription" LIMIT 0`;
+        await prisma.$queryRaw`SELECT "rootGeneration", "masterWrapProfile", "recoveryWrapProfile" FROM public."UserKdfMaterial" LIMIT 0`;
+    }
     const app = createApp();
     const integrationWorker = startOrgIntegrationQueueWorker();
     const rotationWorker = startOrgRotationWorker();
     const server = app.listen(port, host, () => {
         console.log(`Server running on http://${host}:${port}`);
     });
+    server.on('close', pwnedRoutes.closeCache);
     if (
         (integrationWorker && typeof integrationWorker.stop === 'function')
         || (rotationWorker && typeof rotationWorker.stop === 'function')
@@ -300,11 +461,16 @@ function startServer(port = process.env.PORT || 5000, host = process.env.HOST ||
             }
         });
     }
+    registerGracefulShutdown(server, [integrationWorker, rotationWorker]);
     return server;
 }
 
 if (require.main === module) {
-    startServer();
+    startServer().catch(async () => {
+        console.error('[server] Startup failed. Check database connectivity, migrations and server configuration.');
+        await require('./prisma/client').$disconnect().catch(() => {});
+        process.exitCode = 1;
+    });
 }
 
 module.exports = {

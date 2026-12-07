@@ -1,5 +1,4 @@
-const prisma = require('../prisma/client');
-const { STEP_UP_WINDOW_MS } = require('../middleware/stepUp');
+const { evaluateStepUpGrant } = require('../middleware/stepUp');
 
 const ADMIN_STEP_UP_ACTIONS = Object.freeze({
     DELEGATED_PERSONA_UPDATE: 'admin_delegated_persona_update',
@@ -65,62 +64,11 @@ function getAdminStepUpMode() {
     return normalizeAdminStepUpMode(process.env.ADMIN_STEP_UP_MODE);
 }
 
-async function evaluateStepUp(req) {
-    const sessionId = sanitizeText(req.user?.sessionId, 120);
-    if (!sessionId) {
-        return {
-            ok: false,
-            code: 401,
-            reason: 'session_required',
-            error: 'Session required.',
-        };
-    }
-
-    const session = await prisma.userSession.findUnique({
-        where: { id: sessionId },
-        select: {
-            id: true,
-            stepUpAt: true,
-            stepUpMethod: true,
-            revokedAt: true,
-            expiresAt: true,
-        },
-    });
-
-    if (!session || session.revokedAt || session.expiresAt.getTime() <= Date.now()) {
-        return {
-            ok: false,
-            code: 401,
-            reason: 'session_expired',
-            error: 'Session expired. Please login again.',
-        };
-    }
-
-    if (!session.stepUpAt || (Date.now() - session.stepUpAt.getTime()) > STEP_UP_WINDOW_MS) {
-        return {
-            ok: false,
-            code: 403,
-            reason: 'step_up_required',
-            error: 'Step-up authentication required.',
-        };
-    }
-
-    return {
-        ok: true,
-        code: 200,
-        reason: '',
-        stepUp: {
-            at: session.stepUpAt,
-            method: session.stepUpMethod || 'unknown',
-        },
-    };
-}
-
 function requireAdminStepUp(actionIdOrKey, options = {}) {
     const resolvedAction = ADMIN_STEP_UP_ACTIONS[actionIdOrKey] || sanitizeText(actionIdOrKey, 120) || 'admin_sensitive_action';
     const explicitMode = options.mode ? normalizeAdminStepUpMode(options.mode) : null;
 
-    return async (req, res, next) => {
+    return describeApiGuard(async (req, res, next) => {
         try {
             const mode = explicitMode || getAdminStepUpMode();
             req.adminStepUp = {
@@ -136,7 +84,7 @@ function requireAdminStepUp(actionIdOrKey, options = {}) {
                 return next();
             }
 
-            const evaluation = await evaluateStepUp(req);
+            const evaluation = await evaluateStepUpGrant(req, resolvedAction);
             if (evaluation.ok) {
                 req.stepUp = evaluation.stepUp;
                 req.adminStepUp.satisfied = true;
@@ -144,7 +92,7 @@ function requireAdminStepUp(actionIdOrKey, options = {}) {
             }
 
             req.adminStepUp.reason = evaluation.reason;
-            if (mode === 'monitor') {
+            if (mode === 'monitor' && evaluation.code === 403) {
                 return next();
             }
 
@@ -156,7 +104,7 @@ function requireAdminStepUp(actionIdOrKey, options = {}) {
         } catch (_error) {
             return res.status(500).json({ error: 'Server error' });
         }
-    };
+    }, 'requireAdminStepUp', actionIdOrKey);
 }
 
 module.exports = {
@@ -165,3 +113,4 @@ module.exports = {
     getAdminStepUpMode,
     requireAdminStepUp,
 };
+const { describeApiGuard } = require('../lib/apiGuardMetadata');

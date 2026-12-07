@@ -1,0 +1,17 @@
+# Netlify and Cloudflare Pages history routes. Leave API and asset URLs outside these rules.
+/login /index.html 200
+/login/2fa /index.html 200
+/register /index.html 200
+/signup /index.html 200
+/pricing /index.html 200
+/pricing/* /index.html 200
+/sales /index.html 200
+/contact /index.html 200
+/docs /index.html 200
+/docs/* /index.html 200
+/terms /index.html 200
+/privacy /index.html 200
+/features/* /index.html 200
+/share/* /index.html 200
+/dashboard /index.html 200
+/dashboard/* /index.html 200

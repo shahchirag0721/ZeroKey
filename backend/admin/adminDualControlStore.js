@@ -1,3 +1,4 @@
+const { usesPostgresql, queryStore, executeStore } = require('../prisma/storeSql');
 const ADMIN_DUAL_CONTROL_TABLE_NAME = 'AdminDualControlApproval';
 const ADMIN_DUAL_CONTROL_TERMINAL_STATUSES = new Set(['consumed', 'denied', 'expired']);
 
@@ -11,6 +12,7 @@ function toObjectOrEmpty(value) {
 }
 
 function normalizeIsoDateOrEmpty(value) {
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString();
     const safe = String(value || '').trim();
     if (!safe) return '';
     const date = new Date(safe);
@@ -102,6 +104,7 @@ function resolveEffectiveStatus(record, nowMs = Date.now()) {
 }
 
 async function ensureAdminDualControlTable(tx) {
+    if (usesPostgresql()) return;
     await tx.$executeRawUnsafe(`
 CREATE TABLE IF NOT EXISTS "${ADMIN_DUAL_CONTROL_TABLE_NAME}" (
   "id" TEXT PRIMARY KEY,
@@ -139,7 +142,7 @@ async function pruneAdminDualControlRecords(tx, organizationId, maxRecords = 300
     const safeMax = Math.max(50, Math.min(5000, Number.parseInt(String(maxRecords), 10) || 300));
     if (!orgId) return;
     await ensureAdminDualControlTable(tx);
-    await tx.$executeRawUnsafe(
+    await executeStore(tx,
         `DELETE FROM "${ADMIN_DUAL_CONTROL_TABLE_NAME}" WHERE "organizationId" = ? AND "id" NOT IN (
             SELECT "id" FROM "${ADMIN_DUAL_CONTROL_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "createdAt" DESC, "id" DESC LIMIT ?
         )`,
@@ -155,7 +158,7 @@ async function listAdminDualControlApprovalsFromStore(tx, organizationId, option
     await ensureAdminDualControlTable(tx);
     const includeTerminal = Boolean(options.includeTerminal);
     const safeLimit = Math.max(1, Math.min(5000, Number.parseInt(String(options.limit), 10) || 300));
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await queryStore(tx,
         `SELECT * FROM "${ADMIN_DUAL_CONTROL_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "createdAt" DESC, "id" DESC LIMIT ?`,
         orgId,
         safeLimit
@@ -180,7 +183,7 @@ async function findAdminDualControlApprovalById(tx, organizationId, approvalId, 
     const safeApprovalId = sanitizeText(approvalId, 120);
     if (!orgId || !safeApprovalId) return null;
     await ensureAdminDualControlTable(tx);
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await queryStore(tx,
         `SELECT * FROM "${ADMIN_DUAL_CONTROL_TABLE_NAME}" WHERE "organizationId" = ? AND "id" = ? LIMIT 1`,
         orgId,
         safeApprovalId
@@ -210,13 +213,13 @@ async function migrateMetadataApprovalsToStore(tx, options = {}) {
     await ensureAdminDualControlTable(tx);
     let migratedCount = 0;
     for (const row of records) {
-        await tx.$executeRawUnsafe(
-            `INSERT OR IGNORE INTO "${ADMIN_DUAL_CONTROL_TABLE_NAME}" (
+        await executeStore(tx,
+            `INSERT INTO "${ADMIN_DUAL_CONTROL_TABLE_NAME}" (
                 "id", "organizationId", "action", "status", "targetType", "targetId",
                 "requestedByMemberId", "requestedReason", "createdAt", "expiresAt",
                 "approvedByMemberId", "approvedAt", "deniedByMemberId", "deniedAt",
                 "deniedReason", "consumedByMemberId", "consumedAt", "subjectDigest"
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
             row.id,
             orgId,
             row.action,
@@ -256,7 +259,7 @@ async function createAdminDualControlApprovalInStore(tx, options = {}) {
     });
     if (!orgId || !record) return null;
     await ensureAdminDualControlTable(tx);
-    await tx.$executeRawUnsafe(
+    await executeStore(tx,
         `INSERT INTO "${ADMIN_DUAL_CONTROL_TABLE_NAME}" (
             "id", "organizationId", "action", "status", "targetType", "targetId",
             "requestedByMemberId", "requestedReason", "createdAt", "expiresAt",
@@ -332,12 +335,10 @@ async function approveAdminDualControlApprovalInStore(tx, options = {}) {
     if (current.expiresAt) {
         const expiresAtMs = Date.parse(current.expiresAt);
         if (Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now()) {
-            await tx.$executeRawUnsafe(
-                `UPDATE "${ADMIN_DUAL_CONTROL_TABLE_NAME}" SET "status" = ? WHERE "organizationId" = ? AND "id" = ?`,
-                'expired',
-                orgId,
-                approvalId
-            );
+            await tx.adminDualControlApproval.updateMany({
+                where: { id: approvalId, organizationId: orgId, status: 'pending', expiresAt: { lte: new Date() } },
+                data: { status: 'expired' },
+            });
             return {
                 ok: false,
                 statusCode: 409,
@@ -346,17 +347,22 @@ async function approveAdminDualControlApprovalInStore(tx, options = {}) {
             };
         }
     }
-    await tx.$executeRawUnsafe(
-        `UPDATE "${ADMIN_DUAL_CONTROL_TABLE_NAME}"
-         SET "status" = ?, "approvedByMemberId" = ?, "approvedAt" = ?,
-             "deniedByMemberId" = NULL, "deniedAt" = NULL, "deniedReason" = NULL
-         WHERE "organizationId" = ? AND "id" = ?`,
-        'approved',
-        actorMemberId,
-        nowIso,
-        orgId,
-        approvalId
-    );
+    const approved = await tx.adminDualControlApproval.updateMany({
+        where: {
+            id: approvalId, organizationId: orgId, action: current.action, status: 'pending',
+            AND: [
+                { OR: [{ requestedByMemberId: null }, { requestedByMemberId: { not: actorMemberId } }] },
+                { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+            ],
+        },
+        data: {
+            status: 'approved', approvedByMemberId: actorMemberId, approvedAt: new Date(nowIso),
+            deniedByMemberId: null, deniedAt: null, deniedReason: null,
+        },
+    });
+    if (approved.count !== 1) {
+        return { ok: false, statusCode: 409, code: 'ADMIN_APPROVAL_CONFLICT', error: 'Dual-control approval is no longer pending.' };
+    }
     await pruneAdminDualControlRecords(tx, orgId, options.maxRecords || 300);
     const approval = await findAdminDualControlApprovalById(tx, orgId, approvalId, {
         allowedActions: options.allowedActions,
@@ -441,24 +447,22 @@ async function consumeAdminDualControlApprovalInStore(tx, options = {}) {
             approvalRequired: true,
         };
     }
-    if (current.approvedByMemberId && current.approvedByMemberId === actorMemberId) {
+    if (!current.approvedByMemberId || current.approvedByMemberId === actorMemberId) {
         return {
             ok: false,
             statusCode: 403,
             code: 'ADMIN_APPROVAL_FORBIDDEN',
-            error: 'Requester cannot self-approve dual-control action.',
+            error: 'Dual-control approval requires a separate approver.',
             approvalRequired: true,
         };
     }
     if (current.expiresAt) {
         const expiresAtMs = Date.parse(current.expiresAt);
         if (Number.isFinite(expiresAtMs) && expiresAtMs <= Date.now()) {
-            await tx.$executeRawUnsafe(
-                `UPDATE "${ADMIN_DUAL_CONTROL_TABLE_NAME}" SET "status" = ? WHERE "organizationId" = ? AND "id" = ?`,
-                'expired',
-                orgId,
-                approvalId
-            );
+            await tx.adminDualControlApproval.updateMany({
+                where: { id: approvalId, organizationId: orgId, status: 'approved', expiresAt: { lte: new Date() } },
+                data: { status: 'expired' },
+            });
             return {
                 ok: false,
                 statusCode: 403,
@@ -468,17 +472,18 @@ async function consumeAdminDualControlApprovalInStore(tx, options = {}) {
             };
         }
     }
-    const nowIso = new Date().toISOString();
-    await tx.$executeRawUnsafe(
-        `UPDATE "${ADMIN_DUAL_CONTROL_TABLE_NAME}"
-         SET "status" = ?, "consumedByMemberId" = ?, "consumedAt" = ?
-         WHERE "organizationId" = ? AND "id" = ?`,
-        'consumed',
-        actorMemberId,
-        nowIso,
-        orgId,
-        approvalId
-    );
+    const now = new Date();
+    const consumed = await tx.adminDualControlApproval.updateMany({
+        where: {
+            id: approvalId, organizationId: orgId, action, subjectDigest, status: 'approved',
+            requestedByMemberId: actorMemberId, approvedByMemberId: current.approvedByMemberId,
+            OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+        },
+        data: { status: 'consumed', consumedByMemberId: actorMemberId, consumedAt: now },
+    });
+    if (consumed.count !== 1) {
+        return { ok: false, statusCode: 403, code: 'ADMIN_APPROVAL_REQUIRED', error: 'Dual-control approval is no longer available.', approvalRequired: true };
+    }
     await pruneAdminDualControlRecords(tx, orgId, options.maxRecords || 300);
     const consumedApproval = await findAdminDualControlApprovalById(tx, orgId, approvalId, {
         allowedActions: options.allowedActions,

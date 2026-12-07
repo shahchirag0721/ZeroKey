@@ -1,0 +1,37 @@
+/* One lightweight motion language for routes, auth, vaults and inline actions. */
+.zk-loading-mark { display: inline-block; flex-shrink: 0; vertical-align: middle; overflow: visible; }
+.zk-loading-z-top { animation: zk-key-top 2.4s ease-in-out infinite; }
+.zk-loading-z-base { animation: zk-key-base 2.4s ease-in-out infinite; }
+.zk-loading-key { animation: zk-key-insert 2.4s ease-in-out infinite; }
+.zk-loading-art { position: relative; display: inline-grid; place-items: center; width: 156px; height: 156px; flex-shrink: 0; margin: 0 auto 12px; }
+.zk-loading-vault { position: relative; display: grid; place-items: center; width: 94px; height: 94px; color: #145fe4; background: #fff; border: 1px solid #c5d6f3; border-radius: 25px; box-shadow: 0 10px 24px #1839630d; }
+.zk-loading-art .zk-loading-key { color: #137c68; }
+.zk-loading-tile { position: absolute; width: 80px; height: 80px; border-radius: 22px; animation: zk-vault-tiles 2.4s ease-in-out infinite; }
+.zk-loading-tile-blue { left: 12px; top: 18px; background: #d9e8ff; transform: rotate(-12deg); }
+.zk-loading-tile-mint { right: 8px; bottom: 21px; background: #ccede4; transform: rotate(12deg); animation-delay: -.7s; }
+.zk-loading-signals { position: absolute; bottom: 0; display: flex; gap: 6px; }
+.zk-loading-signals i { width: 5px; height: 5px; border-radius: 1.5px; background: #145fe4; animation: zk-key-signal 2.4s ease-in-out infinite; }
+.zk-loading-signals i:nth-child(2) { background: #137c68; animation-delay: .18s; }
+.zk-loading-signals i:nth-child(3) { animation-delay: .36s; }
+.zk-loading-surface { display: grid; place-items: center; min-height: 260px; padding: 32px 20px; color: #202a3b; }
+.zk-loading-surface-full { min-height: 100svh; background: #eff4fa; }
+.zk-loading-surface-workspace { min-height: clamp(300px, 62svh, 600px); }
+.zk-loading-error-icon { margin: 0 auto 16px; color: #a55313; }
+.zk-loading-card { width: min(100%, 460px); padding: 28px; border: 1px solid #d1dfee; border-radius: 24px; background: linear-gradient(145deg, #f8fbff, #fff 55%, #f0faf6); text-align: center; }
+.zk-loading-brand { margin: 12px 0 10px; color: #37577c; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; }
+.zk-loading-card .zk-loading-title { margin: 0; color: #202a3b; font-size: clamp(22px, 3vw, 29px); font-weight: 600; line-height: 1.25; letter-spacing: -.025em; }
+.zk-loading-description { margin: 12px auto 0; max-width: 345px; color: #566276; font-size: 14px; line-height: 1.7; }
+.zk-loading-progress { max-width: 320px; margin: 24px auto 0; text-align: left; }
+.zk-loading-progress-label { display: flex; justify-content: space-between; gap: 12px; color: #566276; font-size: 12px; font-variant-numeric: tabular-nums; }
+.zk-loading-track { height: 6px; margin-top: 9px; border-radius: 4px; overflow: hidden; background: #e0e9f4; }
+.zk-loading-track > span { display: block; height: 100%; background: #137c68; transition: width .2s ease; border-radius: inherit; }
+.zk-loading-phase { margin-top: 12px; color: #566276; font-size: 12px; }
+@keyframes zk-key-top { 0%, 100% { transform: translateY(0); opacity: 1; } 35% { transform: translateY(-2px); opacity: .65; } 65% { transform: translateY(0); opacity: 1; } }
+@keyframes zk-key-base { 0%, 100% { transform: translateY(0); opacity: 1; } 35% { transform: translateY(2px); opacity: .65; } 65% { transform: translateY(0); opacity: 1; } }
+@keyframes zk-key-insert { 0%, 100% { transform: translateX(0); opacity: 1; } 30% { transform: translateX(3px); opacity: .35; } 65% { transform: translateX(0); opacity: 1; } }
+@keyframes zk-vault-tiles { 0%, 100% { translate: 0 0; } 45% { translate: 0 -5px; } }
+@keyframes zk-key-signal { 0%, 70%, 100% { opacity: .4; transform: translateY(0); } 35% { opacity: 1; transform: translateY(-3px); } }
+@media (max-width: 480px) { .zk-loading-surface { padding: 24px 16px; } .zk-loading-card { padding: 24px 20px; } }
+@media (prefers-reduced-motion: reduce) {
+  .zk-loading-mark *, .zk-loading-art *, .zk-loading-track > span { animation: none !important; transition: none !important; }
+}

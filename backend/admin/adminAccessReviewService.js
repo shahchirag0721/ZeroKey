@@ -1,19 +1,12 @@
+const { usesPostgresql, queryStore, executeStore, memberIdMatchesJson } = require('../prisma/storeSql');
 const crypto = require('node:crypto');
+const { sanitizeText, toObjectOrEmpty } = require('../lib/normalization');
 
 const ADMIN_ACCESS_REVIEW_TABLE_NAME = 'AdminAccessReview';
 const ADMIN_ACCESS_REVIEW_MAX_REVIEWS = 300;
 const ADMIN_ACCESS_REVIEW_MAX_SNAPSHOT_ENTRIES = 10000;
 const ADMIN_ACCESS_REVIEW_STATUSES = new Set(['open', 'in_review', 'completed', 'closed']);
 const ADMIN_ACCESS_REVIEW_DECISIONS = new Set(['approve', 'revoke', 'needs_review', 'exception']);
-
-function sanitizeText(value, maxLength = 120) {
-    return String(value || '').trim().slice(0, maxLength);
-}
-
-function toObjectOrEmpty(value) {
-    if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
-    return value;
-}
 
 function safeJsonParse(value, fallback) {
     const raw = String(value || '').trim();
@@ -34,6 +27,7 @@ function safeJsonString(value) {
 }
 
 function normalizeIsoDateOrEmpty(value) {
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? '' : value.toISOString();
     const safe = String(value || '').trim();
     if (!safe) return '';
     const date = new Date(safe);
@@ -208,6 +202,7 @@ function normalizeAccessReviewRecordFromSqlRow(row) {
 }
 
 async function ensureAdminAccessReviewTable(tx) {
+    if (usesPostgresql()) return;
     await tx.$executeRawUnsafe(`
 CREATE TABLE IF NOT EXISTS "${ADMIN_ACCESS_REVIEW_TABLE_NAME}" (
   "id" TEXT PRIMARY KEY,
@@ -254,11 +249,11 @@ async function listAdminAccessReviewsFromStore(tx, organizationId, options = {})
         params.push(status);
     }
     if (reviewerMemberId) {
-        conditions.push('"reviewerMemberIdsJson" LIKE ?');
-        params.push(`%${reviewerMemberId}%`);
+        conditions.push(memberIdMatchesJson('"reviewerMemberIdsJson"'));
+        params.push(reviewerMemberId);
     }
     params.push(limit);
-    const rows = await tx.$queryRawUnsafe(
+    const rows = await queryStore(tx,
         `SELECT * FROM "${ADMIN_ACCESS_REVIEW_TABLE_NAME}"
          WHERE ${conditions.join(' AND ')}
          ORDER BY "updatedAt" DESC, "id" DESC
@@ -275,35 +270,28 @@ async function findAdminAccessReviewById(tx, organizationId, reviewId) {
     const safeReviewId = sanitizeText(reviewId, 120);
     if (!orgId || !safeReviewId) return null;
     await ensureAdminAccessReviewTable(tx);
-    const rows = await tx.$queryRawUnsafe(
-        `SELECT * FROM "${ADMIN_ACCESS_REVIEW_TABLE_NAME}" WHERE "organizationId" = ? AND "id" = ? LIMIT 1`,
+    const rows = await queryStore(tx,
+        `SELECT *, CAST("updatedAt" AS TEXT) AS "revision" FROM "${ADMIN_ACCESS_REVIEW_TABLE_NAME}"
+         WHERE "organizationId" = ? AND "id" = ? LIMIT 1`,
         orgId,
         safeReviewId
     );
-    return normalizeAccessReviewRecordFromSqlRow(Array.isArray(rows) ? rows[0] : null);
+    const row = rows[0];
+    const review = normalizeAccessReviewRecordFromSqlRow(row);
+    if (review) Object.defineProperty(review, 'storeRevision', { value: row.revision });
+    return review;
 }
 
-async function upsertAdminAccessReviewInStore(tx, record) {
+async function createAdminAccessReviewInStore(tx, record) {
     const normalized = normalizeAccessReviewRecord(record);
     if (!normalized) return null;
     await ensureAdminAccessReviewTable(tx);
-    await tx.$executeRawUnsafe(
+    await executeStore(tx,
         `INSERT INTO "${ADMIN_ACCESS_REVIEW_TABLE_NAME}" (
             "id", "organizationId", "title", "status", "scopeJson", "reviewerMemberIdsJson",
             "createdByMemberId", "createdAt", "dueAt", "completedAt", "updatedAt",
             "snapshotJson", "decisionsJson", "summaryJson"
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT("id") DO UPDATE SET
-            "title" = excluded."title",
-            "status" = excluded."status",
-            "scopeJson" = excluded."scopeJson",
-            "reviewerMemberIdsJson" = excluded."reviewerMemberIdsJson",
-            "dueAt" = excluded."dueAt",
-            "completedAt" = excluded."completedAt",
-            "updatedAt" = excluded."updatedAt",
-            "snapshotJson" = excluded."snapshotJson",
-            "decisionsJson" = excluded."decisionsJson",
-            "summaryJson" = excluded."summaryJson"`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         normalized.id,
         normalized.organizationId,
         normalized.title,
@@ -320,6 +308,20 @@ async function upsertAdminAccessReviewInStore(tx, record) {
         safeJsonString(normalized.summary)
     );
     return findAdminAccessReviewById(tx, normalized.organizationId, normalized.id);
+}
+
+async function updateAdminAccessReviewInStore(tx, prior, record) {
+    const next = normalizeAccessReviewRecord(record);
+    if (!next || !prior?.storeRevision || next.id !== prior.id || next.organizationId !== prior.organizationId) return null;
+    const updatedAt = new Date(Math.max(Date.parse(next.updatedAt), Date.parse(prior.updatedAt) + 1)).toISOString();
+    const count = await executeStore(tx,
+        `UPDATE "${ADMIN_ACCESS_REVIEW_TABLE_NAME}"
+         SET "status" = ?, "completedAt" = ?, "updatedAt" = ?, "decisionsJson" = ?, "summaryJson" = ?
+         WHERE "id" = ? AND "organizationId" = ? AND CAST("updatedAt" AS TEXT) = ?`,
+        next.status, normalizeSqlIsoOrNull(next.completedAt), updatedAt, safeJsonString(next.decisions),
+        safeJsonString(next.summary), prior.id, prior.organizationId, prior.storeRevision,
+    );
+    return count === 1 ? findAdminAccessReviewById(tx, prior.organizationId, prior.id) : null;
 }
 
 function createAccessReviewFromInput(input, options = {}) {
@@ -388,6 +390,15 @@ function applyAccessReviewDecision(review, input, options = {}) {
             error: 'memberId and valid decision are required.',
         };
     }
+    const reviewerMemberId = sanitizeText(options.decidedByMemberId, 120);
+    if (!reviewerMemberId || reviewerMemberId === memberId) {
+        return {
+            ok: false,
+            statusCode: 403,
+            code: 'ADMIN_ACCESS_REVIEW_INDEPENDENT_REVIEWER_REQUIRED',
+            error: 'An independent reviewer is required for this decision.',
+        };
+    }
     if (reason.length < 8) {
         return {
             ok: false,
@@ -410,7 +421,7 @@ function applyAccessReviewDecision(review, input, options = {}) {
         memberId,
         decision,
         reason,
-        decidedByMemberId: options.decidedByMemberId,
+        decidedByMemberId: reviewerMemberId,
         decidedAt: nowIso,
     });
     const decisions = [
@@ -449,6 +460,14 @@ function closeAccessReview(review, input, options = {}) {
             error: 'Access review is already closed.',
         };
     }
+    if (safeReview.summary.pendingCount || safeReview.summary.decisions.needs_review) {
+        return {
+            ok: false,
+            statusCode: 409,
+            code: 'ADMIN_ACCESS_REVIEW_DECISIONS_PENDING',
+            error: 'Complete the outstanding review decisions before closing.',
+        };
+    }
     const nowIso = new Date().toISOString();
     const payload = toObjectOrEmpty(input);
     const status = sanitizeText(payload.status, 40).toLowerCase() === 'closed' ? 'closed' : 'completed';
@@ -477,7 +496,8 @@ module.exports = {
     ensureAdminAccessReviewTable,
     listAdminAccessReviewsFromStore,
     findAdminAccessReviewById,
-    upsertAdminAccessReviewInStore,
+    createAdminAccessReviewInStore,
+    updateAdminAccessReviewInStore,
     createAccessReviewFromInput,
     applyAccessReviewDecision,
     closeAccessReview,

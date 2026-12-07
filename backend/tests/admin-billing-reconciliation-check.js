@@ -9,6 +9,7 @@ process.env.DATA_AT_REST_KEY = process.env.DATA_AT_REST_KEY || 'atresttestkey-01
 const { createApp } = require('../server');
 const prisma = require('../prisma/client');
 const adminBillingStore = require('../admin/adminBillingStore');
+const { seedBillingState, assertBillingUnchanged, assertProviderRequired } = require('./billing-state-fixture');
 const { encryptEmail, hashEmailLookup } = require('../lib/security');
 const { hashAuthVerifier, hashRecoveryVerifier } = require('../lib/secretHash');
 const { createCsrfToken, createSessionToken, hashSessionToken } = require('../lib/session');
@@ -214,8 +215,9 @@ async function run() {
                 },
             },
         });
-        assert.equal(setTinySeatLimit.status, 200, 'owner should be able to update subscription for reconciliation setup');
-        assert.equal(Number(setTinySeatLimit.body?.subscription?.seatLimit || 0), 2);
+        assertProviderRequired(setTinySeatLimit, 'owner cannot self-authorize a provider seat limit');
+        const seededBilling = await seedBillingState(prisma, fixture.organizationId, { subscription: { seatLimit: 2 } });
+        assert.equal(seededBilling.subscription.seatLimit, 2, 'isolated fixture establishes the provider seat limit');
 
         await prisma.organizationMember.updateMany({
             where: {
@@ -257,7 +259,8 @@ async function run() {
         assert.ok(Number(ownerPreview.body?.report?.overdueInvoicesCount || 0) >= 1, 'preview should detect overdue invoices');
         assert.equal(String(ownerPreview.body?.report?.status || ''), 'critical', 'preview should elevate to critical status');
 
-        const ownerRun = await request(`/api/admin/organizations/${fixture.organizationId}/billing/reconciliation/run`, {
+        const beforeReconciliation = await adminBillingStore.getAdminBillingStateFromStore(prisma, fixture.organizationId);
+        const deniedFinancialRun = await request(`/api/admin/organizations/${fixture.organizationId}/billing/reconciliation/run`, {
             method: 'POST',
             headers: ownerActor.writeHeaders,
             body: {
@@ -265,26 +268,23 @@ async function run() {
                 autoMarkOverdue: true,
             },
         });
-        assert.equal(ownerRun.status, 200, 'owner should run reconciliation job');
-        assert.equal(String(ownerRun.body?.report?.mode || ''), 'apply', 'run should be apply when auto-actions execute');
-        assert.ok(Array.isArray(ownerRun.body?.report?.autoActions), 'auto actions should be present');
-        assert.ok(
-            ownerRun.body.report.autoActions.some((entry) => String(entry).startsWith('seat_limit_auto_synced:')),
-            'seat limit auto sync action should be present'
-        );
-        assert.ok(
-            ownerRun.body.report.autoActions.some((entry) => String(entry).startsWith('invoice_marked_uncollectible:')),
-            'invoice uncollectible action should be present'
-        );
-        assert.ok(
-            Number(ownerRun.body?.subscription?.seatLimit || 0) >= 3,
-            'seat limit should be raised to occupied seat count after reconciliation run'
-        );
+        assertProviderRequired(deniedFinancialRun, 'owner cannot auto-adjust seats or finalize overdue invoices');
+        await assertBillingUnchanged(prisma, fixture.organizationId, beforeReconciliation, 'denied reconciliation must preserve invoices, subscription, and history');
+
+        const ownerRun = await request(`/api/admin/organizations/${fixture.organizationId}/billing/reconciliation/run`, {
+            method: 'POST', headers: ownerActor.writeHeaders,
+            body: { autoSyncSeatLimit: false, autoMarkOverdue: false },
+        });
+        assert.equal(ownerRun.status, 200, 'owner may record a nonfinancial reconciliation');
+        assert.equal(ownerRun.body?.report?.mode, 'preview');
+        assert.deepEqual(ownerRun.body?.report?.autoActions, []);
+        assert.equal(ownerRun.body?.subscription?.seatLimit, 2, 'report must preserve provider seat limit');
+        assert.equal(ownerRun.body?.report?.status, 'critical', 'unresolved financial findings remain visible');
 
         const updatedInvoice = (Array.isArray(ownerRun.body?.invoices) ? ownerRun.body.invoices : [])
             .find((entry) => String(entry?.id || '') === createdInvoice.id);
         assert.ok(updatedInvoice, 'updated invoice should be returned after reconciliation run');
-        assert.equal(String(updatedInvoice.status || ''), 'uncollectible', 'overdue invoice should become uncollectible');
+        assert.equal(String(updatedInvoice.status || ''), 'open', 'overdue invoice must remain unsettled');
         assert.ok(String(ownerRun.body?.providerSync?.lastReconciliationRunId || '').startsWith('recon_'));
         assert.ok(Array.isArray(ownerRun.body?.reconciliationHistory), 'reconciliation history should be returned');
         assert.ok(ownerRun.body.reconciliationHistory.length >= 1, 'reconciliation history should include latest run');
@@ -302,7 +302,7 @@ async function run() {
 
         const storedBillingState = await adminBillingStore.getAdminBillingStateFromStore(prisma, fixture.organizationId);
         assert.ok(storedBillingState, 'normalized reconciliation billing state should persist to store');
-        assert.ok(Number(storedBillingState.subscription?.seatLimit || 0) >= 3, 'stored seat limit should be reconciled');
+        assert.equal(storedBillingState.subscription.seatLimit, 2, 'stored seat limit must remain provider-controlled');
         assert.ok(
             (storedBillingState.reconciliationHistory || []).some((entry) => String(entry?.runId || '').startsWith('recon_')),
             'stored reconciliation history should include latest run'
@@ -310,9 +310,10 @@ async function run() {
         const storedInvoice = (storedBillingState.invoices || [])
             .find((entry) => String(entry?.id || '') === createdInvoice.id);
         assert.ok(storedInvoice, 'stored reconciliation invoice should exist');
-        assert.equal(String(storedInvoice.status || ''), 'uncollectible');
+        assert.equal(String(storedInvoice.status || ''), 'open');
+        assert.equal(storedInvoice.amountPaidCents, 0);
 
-        console.log('PASS: admin billing reconciliation preview/apply checks');
+        console.log('PASS: admin billing reconciliation preview and financial authorization checks');
     } finally {
         await cleanupFixture(fixture);
         await new Promise((resolve) => server.close(resolve));

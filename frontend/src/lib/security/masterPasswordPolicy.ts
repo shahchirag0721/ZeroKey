@@ -3,6 +3,7 @@ import { checkSha1HashWithPublicPwned, sha1Hex } from '@/lib/pwnedPasswords';
 export const MIN_MASTER_PASSPHRASE_LENGTH = 14;
 export const MAX_MASTER_PASSPHRASE_LENGTH = 128;
 export const MIN_MASTER_PASSPHRASE_ZXCVBN_SCORE = 3;
+export const MASTER_PASSWORD_POLICY_TIMEOUT_MS = 18000;
 
 export type MasterPasswordStrengthLabel = 'very_weak' | 'weak' | 'fair' | 'good' | 'strong';
 
@@ -471,7 +472,7 @@ export function evaluateLocalMasterPasswordPolicy(
   };
 }
 
-export async function evaluateMasterPasswordPolicy(
+export async function evaluateOfflineMasterPasswordPolicy(
   passphrase: string,
   context?: MasterPasswordPolicyContext,
 ): Promise<MasterPasswordPolicyResult> {
@@ -511,6 +512,22 @@ export async function evaluateMasterPasswordPolicy(
     };
   }
 
+  return {
+    ok: true,
+    reason: 'ok',
+    message: 'Passphrase accepted by local checks.',
+    strength: strictStrength,
+    warnings: localCheck.warnings,
+  };
+}
+
+export async function evaluateMasterPasswordPolicy(
+  passphrase: string,
+  context?: MasterPasswordPolicyContext,
+): Promise<MasterPasswordPolicyResult> {
+  const localCheck = await evaluateOfflineMasterPasswordPolicy(passphrase, context);
+  if (!localCheck.ok) return localCheck;
+
   const sha1Hash = await sha1Hex(passphrase);
   const breachedCheck = await checkSha1HashWithPublicPwned(sha1Hash);
   if (breachedCheck.unavailable) {
@@ -518,7 +535,7 @@ export async function evaluateMasterPasswordPolicy(
       ok: false,
       reason: 'breach_check_unavailable',
       message: 'Could not verify breach status right now. Please try again in a few seconds.',
-      strength: strictStrength,
+      strength: localCheck.strength,
       warnings: localCheck.warnings,
     };
   }
@@ -528,7 +545,7 @@ export async function evaluateMasterPasswordPolicy(
       ok: false,
       reason: 'breached',
       message: 'This passphrase appears in breach data. Choose a different one.',
-      strength: strictStrength,
+      strength: localCheck.strength,
       warnings: localCheck.warnings,
       breachedCount: breachedCheck.count,
     };
@@ -538,7 +555,7 @@ export async function evaluateMasterPasswordPolicy(
     ok: true,
     reason: 'ok',
     message: 'Passphrase accepted.',
-    strength: strictStrength,
+    strength: localCheck.strength,
     warnings: localCheck.warnings,
   };
 }

@@ -1,16 +1,17 @@
 const crypto = require('node:crypto');
 const { isBase64 } = require('../../lib/security');
+const { ORGANIZATION_ENVELOPE_V3: policy, hasOrganizationRuntimeProfile } = require('./organizationEnvelopePolicy.mjs');
 
-const ORG_ITEM_ENVELOPE_V3_KIND = 'zerokey-org-item-envelope-v3';
-const ORG_ITEM_ENVELOPE_V3_SCOPE = 'organization-item';
-const ORG_ITEM_ENVELOPE_V3_ALG = 'AES-256-GCM';
+const ORG_ITEM_ENVELOPE_V3_KIND = policy.itemKind;
+const ORG_ITEM_ENVELOPE_V3_SCOPE = policy.itemScope;
+const ORG_ITEM_ENVELOPE_V3_ALG = policy.algorithm;
 const ORG_ITEM_ENVELOPE_V3_FIELDS = ['title', 'username', 'password', 'url', 'notes', 'totpSeed'];
-const ORG_V3_RUNTIME_CONTEXT_KIND = 'zerokey-org-runtime-v3';
-const ORG_V3_RUNTIME_CONTEXT_EXECUTION_MODE = 'organization_ork_svk_itemkey';
+const ORG_V3_RUNTIME_CONTEXT_KIND = policy.runtimeKind;
+const ORG_V3_RUNTIME_CONTEXT_EXECUTION_MODE = policy.executionMode;
 
-const ORG_GRANT_ENVELOPE_V3_KIND = 'zerokey-org-vault-grant-v3';
-const ORG_GRANT_ENVELOPE_V3_SCOPE = 'organization-vault-grant';
-const ORG_GRANT_ENVELOPE_V3_ALG = 'AES-256-GCM';
+const ORG_GRANT_ENVELOPE_V3_KIND = policy.grantKind;
+const ORG_GRANT_ENVELOPE_V3_SCOPE = policy.grantScope;
+const ORG_GRANT_ENVELOPE_V3_ALG = policy.algorithm;
 
 function toObjectOrEmpty(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -53,7 +54,7 @@ function isEncryptedFieldV3(field) {
 
 function validateOrganizationItemCiphertextEnvelopeV3(ciphertext, expected = {}) {
     const safeCiphertext = String(ciphertext || '').trim();
-    if (!safeCiphertext || !isBase64(safeCiphertext)) {
+    if (!safeCiphertext || safeCiphertext.length > policy.maxItemEncodedLength || !isBase64(safeCiphertext)) {
         return {
             ok: false,
             error: 'ciphertext must be base64 encoded.',
@@ -162,10 +163,16 @@ function validateOrganizationItemCiphertextEnvelopeV3(ciphertext, expected = {})
     const replay = toObjectOrEmpty(parsed.replay);
     const sequenceNumber = clampInt(replay.sequenceNumber, 1, 2_000_000_000, 0);
     const previousEnvelopeHash = sanitizeText(replay.previousEnvelopeHash, 512);
-    if (!sequenceNumber) {
+    if (!Number.isInteger(replay.sequenceNumber) || replay.sequenceNumber !== sequenceNumber) {
         return {
             ok: false,
             error: 'ciphertext replay.sequenceNumber must be a positive integer.',
+        };
+    }
+    if (sequenceNumber !== itemVersion) {
+        return {
+            ok: false,
+            error: 'ciphertext replay.sequenceNumber must match the item version.',
         };
     }
     if (sequenceNumber > 1 && !previousEnvelopeHash) {
@@ -317,7 +324,7 @@ function validateOrganizationItemCiphertextEnvelopeV3(ciphertext, expected = {})
 
 function validateOrganizationGrantEnvelopeV3(grantCiphertext, expected = {}) {
     const safePayload = String(grantCiphertext || '').trim();
-    if (!safePayload || !isBase64(safePayload)) {
+    if (!safePayload || safePayload.length > policy.maxGrantEncodedLength || !isBase64(safePayload)) {
         return {
             ok: false,
             error: 'grantCiphertext must be base64 encoded.',
@@ -351,6 +358,13 @@ function validateOrganizationGrantEnvelopeV3(grantCiphertext, expected = {}) {
             ok: false,
             error: `grantCiphertext alg must be ${ORG_GRANT_ENVELOPE_V3_ALG}.`,
         };
+    }
+
+    // Historical metadata-only envelopes have no wrap-format field. Modern grants must name the exact suite.
+    if ((expected.requireSecureWrap || parsed.keyWrapFormat !== undefined) && (parsed.keyWrapFormat !== policy.grantWrapFormat
+        || parsed.v !== policy.version || parsed.kind !== policy.grantKind || parsed.scope !== policy.grantScope
+        || parsed.alg !== policy.algorithm || !hasOrganizationRuntimeProfile(parsed.runtimeContext))) {
+        return { ok: false, error: 'grantCiphertext uses an unsupported vault key wrapping profile.' };
     }
 
     const orgId = sanitizeText(parsed.orgId, 120);
