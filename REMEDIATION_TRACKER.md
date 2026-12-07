@@ -1,5 +1,11 @@
 # ZeroKey remediation tracker
 
+### Milestone 02 Codespaces clean-checkout repair
+
+- Bound the missing Prisma Studio peers to the reviewed frontend package versions and preserved the backend's existing locked package versions. Strict dependency resolution and full CycloneDX generation passed for both projects.
+- Made both Prisma clients generated artifacts. The SQLite and PostgreSQL clients regenerated from the same 46-model canonical schema using Prisma 7.4.2 and no database URL.
+- Restored the project-root Vercel config, aligned the four document header templates, and added candidate and rollback routing checks to staging. Linux runtime and deployed host qualification remain open. [Repair and rerun commands](docs/security/zerokey-v2-milestone-02/CODESPACES_CLEAN_CHECKOUT.md)
+
 ### Milestone 02 Git secret remediation · 2026-12-07
 
 - Classified all four baseline Gitleaks heuristics from source. The separate exact replay verified seven occurrences of one genuine historical exposure and no copies in 1,372 selected current source files. A new additive rule detects the previously missed historical family.

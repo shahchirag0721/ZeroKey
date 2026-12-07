@@ -12,6 +12,8 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const serialize = object => JSON.stringify(object, null, 2) + '\n';
 
 assert.ok(lineage.version === 1 && lineage.lockBase === 'first-patch');
+const activeVariant = lineage.lockVariants[lineage.activeLockVariant];
+assert.ok(activeVariant, 'The active cloud lock variant must be recorded.');
 assert.ok(unexpected.length === 0 && (command === 'verify' && !variant
   || ['materialize', 'check-current'].includes(command) && Object.hasOwn(lineage.lockVariants, variant)),
   'Use verify, materialize <variant> or check-current <variant>.');
@@ -27,9 +29,23 @@ if (command === 'check-current') {
 }
 
 async function readBase(project, file, expectedHash) {
-  const base = await readFile(join(root, project, file));
-  assert.equal(hash(base), expectedHash, `${project}/${file} differs from the retained first-patch base.`);
-  return JSON.parse(base);
+  const input = await readFile(join(root, project, file));
+  if (hash(input) === expectedHash) return JSON.parse(input);
+
+  const configuration = activeVariant[project];
+  const activeHash = file === 'package.json' ? configuration.packageManifestSha256 : configuration.packageLockSha256;
+  assert.equal(hash(input), activeHash, `${project}/${file} matches neither the historical base nor the active cloud variant.`);
+  const base = JSON.parse(input);
+  const devDependencies = Object.keys(configuration.addedDevDependencies ?? {});
+  if (file === 'package.json') {
+    for (const name of devDependencies) delete base.devDependencies[name];
+    Object.assign(base.scripts, configuration.previousScripts);
+  } else {
+    for (const name of devDependencies) delete base.packages[''].devDependencies[name];
+    for (const path of Object.keys(configuration.addedPackageEntries ?? {})) delete base.packages[path];
+  }
+  assert.equal(hash(serialize(base)), expectedHash, `Reconstructed first-patch base differs for ${project}/${file}.`);
+  return base;
 }
 
 const candidates = new Map();
@@ -45,7 +61,20 @@ for (const project of projects) {
       assert.ok(Object.hasOwn(lock.packages, path), 'A retained lock delta changed the install path set.');
       lock.packages[path] = entry;
     }
+    if (configuration.addedPackageEntries) {
+      for (const [path, entry] of Object.entries(configuration.addedPackageEntries)) {
+        assert.ok(!Object.hasOwn(lock.packages, path), 'A new lock path overwrote a retained entry.');
+        lock.packages[path] = entry;
+      }
+      lock.packages = Object.fromEntries(Object.keys(lock.packages).sort().map(path => [path, lock.packages[path]]));
+    }
+    if (configuration.addedDevDependencies) {
+      const entries = { ...manifest.devDependencies, ...configuration.addedDevDependencies };
+      manifest.devDependencies = Object.fromEntries(Object.keys(entries).sort().map(name => [name, entries[name]]));
+      lock.packages[''].devDependencies = manifest.devDependencies;
+    }
     Object.assign(manifest.dependencies, configuration.packageManifestDependencyOverrides);
+    Object.assign(manifest.scripts, configuration.scripts);
     const manifestBytes = serialize(manifest);
     const lockBytes = serialize(lock);
     assert.equal(hash(manifestBytes), configuration.packageManifestSha256, `${name}/${project}/package.json`);
@@ -69,5 +98,5 @@ if (command === 'materialize') {
   }
   console.log(relative(root, destination).split('\\').join('/'));
 } else {
-  console.log('Verified the archived frontend and backend package manifests and lockfiles for all four variants.');
+  console.log(`Verified the frontend and backend manifests and lockfiles for all ${Object.keys(lineage.lockVariants).length} variants.`);
 }

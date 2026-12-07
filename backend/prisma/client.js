@@ -21,7 +21,13 @@ function createClient() {
         });
     }
     const { PrismaBetterSqlite3 } = require('@prisma/adapter-better-sqlite3');
-    const { PrismaClient } = require('./generated-client');
+    let PrismaClient;
+    try {
+        ({ PrismaClient } = require('./generated-client'));
+    } catch (error) {
+        if (error.code !== 'MODULE_NOT_FOUND' || !error.message.startsWith("Cannot find module './generated-client'")) throw error;
+        throw new Error('Generate the SQLite client with npm run prisma:generate.');
+    }
     return new PrismaClient({
         adapter: new PrismaBetterSqlite3({ url: database.url, timeout: 20_000 }),
     });

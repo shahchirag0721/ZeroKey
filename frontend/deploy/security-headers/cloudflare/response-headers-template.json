@@ -3,7 +3,7 @@
   "headers": [
     {
       "name": "Content-Security-Policy",
-      "value": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; img-src 'self' data: https://quickchart.io https://www.google.com; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self' https://api.zerokey.com; trusted-types zerokey default; require-trusted-types-for 'script'; form-action 'self'; upgrade-insecure-requests"
+      "value": "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; img-src 'self' data: https://quickchart.io https://icons.bitwarden.net; font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; trusted-types default dompurify; require-trusted-types-for 'script'; form-action 'self'; upgrade-insecure-requests"
     },
     {
       "name": "Strict-Transport-Security",

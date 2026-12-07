@@ -15,16 +15,17 @@ The inventory SHA-256 identifies the manifest bytes. The staging verifier compar
 
 ## Reconstruct dependency inputs
 
-The active frontend and backend lockfiles match `first-patch`. The `second-patch` variant contains six additional development dependency replacements. Keep it in a disposable candidate checkout. The `noble-2.4.0` variant also changes the Noble dependency declaration in both package manifests. [Noble 2.4.0 qualification](NOBLE_2_4_0_QUALIFICATION.md)
+The active cloud variant is `codespaces-fix`. It preserves the first-patch frontend bytes and Prisma 7.4.2. The backend lock adds the three required Studio peers and their two development-only dependencies. The earlier first-patch, second-patch and Noble variants retain their recorded Windows release digests. The active variant has its own manifest and lock digests and will receive a separate Linux package inventory after staging. [Noble 2.4.0 qualification](NOBLE_2_4_0_QUALIFICATION.md)
 
-Use the following commands from a checkout containing the verified first-patch base. The materializer reconstructs byte-identical frontend and backend manifests and lockfiles under a fresh ignored `runtime/` directory. It checks both the base and reconstructed SHA-256 values before writing. [Lock materializer](cloud-release-lineage.locks.mjs)
+The materializer accepts the original first-patch or current cloud inputs. It reconstructs historical files byte for byte, verifies the recorded SHA-256 values, and writes to a fresh ignored `runtime/` directory. The retained variants record the original peer-incomplete backend graphs. Use the active cloud variant for a strict clean installation. [Lock materializer](cloud-release-lineage.locks.mjs)
 
 ```sh
 node docs/security/zerokey-v2-milestone-02/cloud-release-lineage.locks.mjs verify
+node docs/security/zerokey-v2-milestone-02/cloud-release-lineage.locks.mjs check-current codespaces-fix
 node docs/security/zerokey-v2-milestone-02/cloud-release-lineage.locks.mjs materialize second-patch
 ```
 
-Use the resulting files in a dedicated, clean Linux build checkout of the reviewed source. Record its Git commit and the materialized lock hashes. Use Node 24.23.0 and locked `npm ci` installs for both projects. Build the Rust readback candidate with `ZEROKEY_RUST_VAULT_READBACK=candidate npm --prefix frontend run build:secure`. For the ESM build, unset `ZEROKEY_RUST_VAULT_READBACK` and run `npm --prefix frontend run build:secure`. Preserve each dist before building the next. Use the checked-in WASM artifact and verify its expected digest. Stage only with the build checkout's matching dependency locks and generated PostgreSQL client. Record the Linux Node executable checksum, OS and architecture, compiler inputs, both lockfile digests, artifact inventory and SBOM, then correlate test receipts with that inventory. [Build and fixture procedure](OPERATIONAL_ACCEPTANCE.md)
+Use a dedicated clean Linux checkout of the reviewed source for the new package. The cloud runner installs and generates the backend under Node 22.18.0 and builds the frontend and stages the package under Node 24.23.0. It verifies the Rust candidate and ESM rollback, and produces a CycloneDX SBOM for each project before recording the package inventory. Correlate test receipts with that Linux inventory. [Build and fixture procedure](CLOUD_QUALIFICATION.md)
 
 A Linux rebuild receives a separate release identity. The dependency files can match historical Windows lockfile bytes while platform-specific dependencies, native artifacts, Node and the final package inventory differ. Use a compatible Windows x64 host with the pinned Windows Node executable and retained package for each exact Windows gate. Treat the four recorded memory preflights and both patch HTTP smoke results as their original evidence. All six Windows browser lifecycle outcomes remain pending.
 

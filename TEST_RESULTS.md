@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## Milestone 02 Codespaces clean-checkout repair
+
+The published qualification baseline reproduced three missing Studio peers in the strict backend lock-only SBOM. After the fix, strict offline npm CI dry runs resolved 244 backend and 579 frontend components. Both full lock-only CycloneDX SBOMs and both repository lockfile checks passed. The production-only backend SBOM excludes Prisma Studio and the five new development entries. Historical lockfile reconstruction and the new cloud digest check passed for all five variants.
+
+Both pinned Prisma 7.4.2 clients regenerated without a database URL and loaded all 46 canonical models. Comparing fresh SQLite output with the previously tracked files identified exactly six stale paths. Git ignored the new outputs. The disposable SQLite MFA fixture and the existing secret guard canaries passed.
+
+The four host header configs passed the parity check. Controlled copies with an obsolete Trusted Types directive or cross-origin API policy were rejected on each host. The clean source snapshot built the Rust/WASM candidate and ESM rollback under Node 24.23.0 with the existing installed toolchain. Routing, bundle secret scanning and packaged readback checks passed. The full local npm install remains unverified because tarballs were unavailable offline and registry DNS failed. [File inventory, lineage and cloud rerun](docs/security/zerokey-v2-milestone-02/CODESPACES_CLEAN_CHECKOUT.md)
+
 ## Milestone 02 Git secret remediation · 2026-12-07
 
 Gitleaks 8.30.1 retained the default checks. With the additional ZeroKey rule it reported four heuristics and seven genuine occurrences on the shared baseline, 12 heuristics and zero legacy weak-family hits in the selected 1,372-file source snapshot, and zero findings on the empty index. The historical replay independently counted one literal across the seven locations with no exact current source copy. All scanner output retained only redacted values or location metadata.

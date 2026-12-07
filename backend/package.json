@@ -68,7 +68,7 @@
     "migrate:vault-folder-at-rest": "node scripts/migrate-vault-folder-at-rest.js",
     "migrate:totp-replay-column": "node scripts/migrate-totp-replay-column.js",
     "prisma:validate": "prisma validate",
-    "prisma:generate": "prisma generate",
+    "prisma:generate": "prisma generate --config prisma.generate.config.ts",
     "prisma:generate:postgresql": "node scripts/generate-postgresql-client.js",
     "db:prepare:postgresql-rehearsal": "node scripts/prepare-postgresql-rehearsal.js",
     "db:indexes:sqlite": "node scripts/apply-sqlite-read-indexes.js",
@@ -99,8 +99,11 @@
     "pg-connection-string": "2.14.1"
   },
   "devDependencies": {
+    "@types/react": "19.2.7",
     "nodemon": "^3.1.14",
-    "prisma": "^7.4.2"
+    "prisma": "^7.4.2",
+    "react": "19.2.3",
+    "react-dom": "19.2.3"
   },
   "overrides": {
     "body-parser": "2.4.0",

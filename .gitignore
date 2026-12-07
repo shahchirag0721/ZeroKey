@@ -56,7 +56,8 @@ backend/logs/
 # npm cache
 .npm-cache/
 
-# Derived PostgreSQL Prisma schema and generated client
+# Generated Prisma clients and derived PostgreSQL schema
+/backend/prisma/generated-client/
 /backend/prisma/postgresql/
 /backend/prisma/generated-postgresql-client/
 

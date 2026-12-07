@@ -4,16 +4,16 @@ const path = require('node:path');
 const ROOT = path.resolve(__dirname, '..');
 const TARGETS = [
   {
+    type: 'vercel',
+    path: path.join(ROOT, 'vercel.json'),
+  },
+  {
     type: 'netlify',
     path: path.join(ROOT, 'deploy', 'security-headers', 'netlify', '_headers'),
   },
   {
     type: 'nginx',
     path: path.join(ROOT, 'deploy', 'security-headers', 'nginx', 'frontend-security-headers.conf'),
-  },
-  {
-    type: 'vercel',
-    path: path.join(ROOT, 'vercel.json'),
   },
   {
     type: 'cloudflare',
@@ -151,10 +151,8 @@ function assertCsp(csp, filePath, failures) {
     failures.push(`${filePath}: document CSP must allow only same-origin scripts.`);
   }
   const trustedTypes = directives.filter((directive) => /^trusted-types(?: |$)/.test(directive));
-  const allowedPolicies = trustedTypes[0]?.split(' ').slice(1) ?? [];
-  if (trustedTypes.length !== 1 || !allowedPolicies.includes('default') || !allowedPolicies.includes('dompurify')
-      || allowedPolicies.some((name) => !['default', 'dompurify', 'zerokey'].includes(name))) {
-    failures.push(`${filePath}: Trusted Types must allow only the frontend, sanitizer and retained policy names.`);
+  if (trustedTypes.length !== 1 || trustedTypes[0] !== 'trusted-types default dompurify') {
+    failures.push(`${filePath}: Trusted Types must allow exactly the frontend default and DOMPurify policies.`);
   }
   const connectionPolicies = directives.filter((directive) => /^connect-src(?: |$)/.test(directive));
   if (connectionPolicies.length !== 1 || connectionPolicies[0] !== "connect-src 'self'") {
@@ -180,11 +178,21 @@ function assertHsts(hsts, filePath, failures) {
 
 function main() {
   const failures = [];
+  let vercelHeaders;
 
   for (const target of TARGETS) {
     const content = readFileOrThrow(target.path);
     const headerMap = extractHeaderMap(target, content);
     assertRequiredHeaders(headerMap, target.path, failures);
+    if (target.type === 'vercel') {
+      vercelHeaders = headerMap;
+    } else {
+      for (const header of REQUIRED_SECURITY_HEADERS) {
+        if (headerMap.get(header) !== vercelHeaders.get(header)) {
+          failures.push(`${target.path}: header "${header}" differs from frontend/vercel.json.`);
+        }
+      }
+    }
 
     const csp = String(headerMap.get('content-security-policy') || '');
     const hsts = String(headerMap.get('strict-transport-security') || '');

@@ -9,14 +9,16 @@ Enforce strict CSP + HSTS at the frontend origin (CDN/reverse proxy), without `u
 - Nginx reverse-proxy include:
   - `frontend/deploy/security-headers/nginx/frontend-security-headers.conf`
 - Vercel headers config:
-  - `frontend/deploy/security-headers/vercel/vercel.json`
+  - `frontend/vercel.json`, the project-root file read by Vercel and the build
 - Cloudflare response-header template:
   - `frontend/deploy/security-headers/cloudflare/response-headers-template.json`
 
 ## Required Review Before Deploy
-- Align `connect-src` origin with the actual API origin.
+- Route the API through the frontend origin. The document policy restricts `connect-src` and `script-src` to that origin.
+- Keep the four document policies identical. Trusted Types permits the application's `default` policy and DOMPurify's `dompurify` policy.
 - If third-party scripts are added, update the explicit allowlist.
 - Validate the header policy in staging using browser console + network tab checks.
+- Qualify the response headers on the hosted WASM worker assets separately. Vite preview sets a worker-specific CSP that allows WASM evaluation. The document policy stays strict.
 
 ## Local Static Validation
 - Command:
@@ -25,6 +27,8 @@ Enforce strict CSP + HSTS at the frontend origin (CDN/reverse proxy), without `u
   - `npm run prepare:security-headers`
 - Secure build shortcut:
   - `npm run build:secure`
+- Verify shipped asset paths and SPA/API exclusions after building:
+  - `npm run verify:deployment-routing`
 - Check asserts:
   - CSP contains `default-src 'self'`, `object-src 'none'`, `frame-ancestors 'none'`
   - CSP does not contain `unsafe-inline` or `unsafe-eval`

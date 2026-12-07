@@ -1,8 +1,8 @@
 # M02 cloud qualification
 
-The existing [private ZeroKey repository](https://github.com/shahchirag0721/ZeroKey) has a verified `main` at `32210c83c1984d0e8f7368180bde81f1217827f1`. The qualification branch has no remote commit. Source review resolved four heuristic findings as false positives. The updated scanner confirmed a separate genuine historical credential exposure. Synchronization is still blocked by credential reconciliation and the outgoing scan. [Finding dispositions and next actions](GIT_SECRET_REMEDIATION.md)
+The published baseline used for the first qualification run was `0a3c40ede7835958ac6b6f177a6c9056fdef2e78` on `m02/cloud-qualification`. Use a checkout containing the reviewed clean-checkout fix for the next run. [Published qualification branch](https://github.com/shahchirag0721/ZeroKey/tree/m02/cloud-qualification) · [Clean-checkout repair](CODESPACES_CLEAN_CHECKOUT.md)
 
-On 7 December 2026, the owner account's GitHub billing UI showed the 120 included core-hours and 15 GB-month storage allowance, no December Codespaces usage data, and a zero-dollar Codespaces budget with Usage blocked. Recheck before starting the first run. The Git gate still prevents activation. [Billing evidence](GIT_SECRET_REMEDIATION.md#codespaces-billing-verified-in-github)
+On 7 December 2026 the owner's GitHub account showed an allowance of 120 core-hours and 15 GB-month of storage and a zero-dollar Codespaces budget with Usage blocked. Check remaining usage before starting or resuming an instance. [Billing evidence](GIT_SECRET_REMEDIATION.md#codespaces-billing-verified-in-github)
 
 ## Open an included Codespace after synchronization
 
@@ -17,10 +17,10 @@ bash scripts/cloud/run-m02.sh api
 bash scripts/cloud/run-m02.sh redis
 bash scripts/cloud/run-m02.sh rust
 bash scripts/cloud/setup-m02.sh browser
-bash scripts/cloud/run-m02.sh stage
+bash scripts/cloud/run-m02.sh stage codespaces-fix
 ```
 
-The Node archives are pinned to official SHA-256 values. The Linux build uses the checked-in WASM artifact and verifies its digest through the compiled readback fixture. The stage command prints the package directory and inventory digest. Pass that exact pair to `run-m02.sh`. Each command starts a fresh disposable PostgreSQL cluster and emits its own receipt. Keep the Windows and Linux inventory identifiers separate. The stage command defaults to the first-patch locks. To build the second patch or a historical Noble variant, materialize the variant, copy its manifests and lockfiles into a disposable checkout, install those locks, then pass its name to `bash scripts/cloud/run-m02.sh stage <variant>`. The stage command verifies the exact lockfile and manifest hashes before packaging. [Release lineage and lock materialization](cloud-release-lineage.md)
+The Node archives are pinned to official SHA-256 values. The install step validates peers and generates both Prisma clients from source. The stage defaults to `codespaces-fix`, verifies both build routing configs and the checked-in WASM artifact, and emits strict lockfile CycloneDX SBOMs with development dependencies included. It prints the Linux package directory and inventory digest. Supply that exact pair to each PostgreSQL fixture. Keep the Windows and Linux inventories separate. [Release lineage and lock materialization](cloud-release-lineage.md)
 
 ```bash
 bash scripts/cloud/run-m02.sh smoke "$STAGE" "$INVENTORY_SHA256" rust

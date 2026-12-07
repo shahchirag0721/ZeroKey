@@ -25,10 +25,13 @@ done
 mode=${1:-}
 case "$mode" in
   install)
-    NODE_ENV=development npm --prefix frontend ci --no-audit --no-fund
-    (export PATH="$(dirname "$node22"):$PATH"; NODE_ENV=development npm --prefix backend ci --no-audit --no-fund)
-    (cd backend; env DATABASE_URL=file:../runtime/qualification-generate.sqlite "$node22" node_modules/prisma/build/index.js generate)
-    npm --prefix backend run prisma:generate:postgresql
+    NODE_ENV=development npm --prefix frontend ci --include=dev --strict-peer-deps --legacy-peer-deps=false --no-audit --no-fund
+    (
+      export PATH="$(dirname "$node22"):$PATH"
+      NODE_ENV=development npm --prefix backend ci --include=dev --strict-peer-deps --legacy-peer-deps=false --no-audit --no-fund
+      npm --prefix backend run prisma:generate
+      npm --prefix backend run prisma:generate:postgresql
+    )
     ;;
   api)
     for fixture in totp-login recovery-e2e api-tenant api-personal-vault api-account-services emergency-flow share-lifecycle; do
@@ -63,10 +66,12 @@ case "$mode" in
     ;;
   stage)
     build=$(mktemp -d "$PWD/runtime/m02-linux-build.XXXXXXXX")
-    node docs/security/zerokey-v2-milestone-02/cloud-release-lineage.locks.mjs check-current "${2:-first-patch}"
+    node docs/security/zerokey-v2-milestone-02/cloud-release-lineage.locks.mjs check-current "${2:-codespaces-fix}"
     ZEROKEY_RUST_VAULT_READBACK=candidate npm --prefix frontend run build:secure
+    npm --prefix frontend run verify:deployment-routing
     mv -- frontend/dist "$build/candidate"
     env -u ZEROKEY_RUST_VAULT_READBACK npm --prefix frontend run build:secure
+    npm --prefix frontend run verify:deployment-routing
     mv -- frontend/dist "$build/rollback"
     node frontend/scripts/verify-website-readback-candidate.mjs "$build/candidate"
     node frontend/scripts/verify-website-readback-candidate.mjs "$build/rollback" --esm
@@ -74,7 +79,11 @@ case "$mode" in
       mkdir -p -- "$build/dependencies/$project"
       cp -- "$project/package-lock.json" "$build/dependencies/$project/"
       cp -a -- "$project/node_modules" "$build/dependencies/$project/"
-      (cd "$project"; npm sbom --package-lock-only --sbom-format cyclonedx --offline) > "$build/$project.cdx.json"
+      (
+        if [[ $project == backend ]]; then export PATH="$(dirname "$node22"):$PATH"; fi
+        cd "$project"
+        NODE_ENV=development npm sbom --include=dev --package-lock-only --sbom-format cyclonedx --offline --legacy-peer-deps=false
+      ) > "$build/$project.cdx.json"
     done
     stage="runtime/${build##*/}-stage"
     node scripts/stage-crypto-release.mjs --stage "$stage" --candidate "$build/candidate" \
