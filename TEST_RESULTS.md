@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## M02 native parser workspace · ACTIVE / HOLD
+
+The release gate lacked a tracked native harness. Reviewed the three entry points, shared checks, generator, seed bytes, manifest, tooling and lock in [crypto/fuzz](crypto/fuzz/README.md). Added binary checkout rules, stricter inventory checks and fixed replay. No production manifest or lock changed.
+
+Windows x86-64, rustc 1.94.1 and Python 3.12.10 passed generator verification (8 recovery, 7 readback and 13 organization fixtures, 6,064 bytes), formatting, offline locked library check, Clippy with warnings denied and all three fixed replay tests. All ten cached registry archives matched the test lock checksums. Locked default and feature trees confirmed isolation. All four production locks exclude the test package and libfuzzer-sys.
+
+No repeat conformance run. No Linux, nightly, cargo-fuzz binary or sanitizer execution evidence. The separate ECC review workflows were unavailable locally. The next gate requires instrumented Linux receipts.
+
 ## Milestone 02 Codespaces clean-checkout repair
 
 The published qualification baseline reproduced three missing Studio peers in the strict backend lock-only SBOM. After the fix, strict offline npm CI dry runs resolved 244 backend and 579 frontend components. Both full lock-only CycloneDX SBOMs and both repository lockfile checks passed. The production-only backend SBOM excludes Prisma Studio and the five new development entries. Historical lockfile reconstruction and the new cloud digest check passed for all five variants.

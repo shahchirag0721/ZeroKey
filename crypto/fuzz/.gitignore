@@ -1,0 +1,6 @@
+/artifacts/
+/corpus/
+/coverage/
+/runs/
+/target/
+/__pycache__/

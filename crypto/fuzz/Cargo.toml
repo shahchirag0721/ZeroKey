@@ -1,0 +1,43 @@
+[package]
+name = "zerokey-parser-fuzz"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.94.1"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+resolver = "3"
+
+[features]
+fuzzing = ["dep:libfuzzer-sys"]
+
+[dependencies]
+libfuzzer-sys = { version = "=0.4.10", optional = true }
+zerokey-crypto-core = { path = "../core" }
+
+[[bin]]
+name = "recovery_kit_framing"
+path = "fuzz_targets/recovery_kit_framing.rs"
+required-features = ["fuzzing"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "personal_vault_readback"
+path = "fuzz_targets/personal_vault_readback.rs"
+required-features = ["fuzzing"]
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "organization_wire"
+path = "fuzz_targets/organization_wire.rs"
+required-features = ["fuzzing"]
+test = false
+doc = false
+bench = false

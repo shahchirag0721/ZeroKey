@@ -86,7 +86,7 @@ ZEROKEY_TEST_PG_BIN="$(pg_config --bindir)" node --test --test-concurrency=1 \
 
 ### Native Rust qualification
 
-There is no tracked `cargo-fuzz` target, native fuzz workspace or sanitizer-nightly pin in this checkout. The deterministic parser tests and existing WASM differential tools cover malformed input and compatibility. That evidence does not meet the native sanitizer gate. An approved native fuzz harness and locked toolchain are implementation prerequisites for coverage-guided native execution. Target the bounded Recovery Kit framing, Personal Vault readback wire decoder and Organization wire decoder first. Keep cryptographic inputs synthetic. Use a Linux x86-64 host with LLVM/Clang, a qualified pinned nightly and pinned `cargo-fuzz` when the target exists. The repository’s stable pin is `1.94.1`. Run existing native conformance separately with `bash scripts/cloud/run-m02.sh rust` and `cargo +1.94.1 test --locked --manifest-path crypto/native/Cargo.toml`. [cargo-fuzz supported tooling](https://rust-fuzz.github.io/book/cargo-fuzz/setup.html)
+The [native parser workspace](../../../crypto/fuzz/README.md) covers Recovery Kit framing, Personal Vault readback and Organization wire decoding. See its Codespaces setup and bounded fixed replay. Stable Windows replay passed. Native sanitizer qualification remains pending genuine Linux execution evidence for all three targets. M02 remains **ACTIVE / HOLD**.
 
 ## GitHub Actions and evidence synchronization
 
