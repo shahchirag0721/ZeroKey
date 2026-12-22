@@ -1,0 +1,12 @@
+account	ß123-01234-01234-01234-01234-01234	AKSS1230123401234012340123401234
+account	akıſﬃ-01234-01234-01234-01234-01234	AKISFFI0123401234012340123401234
+account	🗝️é1234-01234-01234-01234-01234-01234	AKE12340123401234012340123401234
+recovery	aaaaaa-bbbbbb-cccccc-ſddddd	aaaaaa-bbbbbb-cccccc-ſddddd
+recovery	aaaaaa-bbbbbb-cccccc-ddddd2	AAAAAA-BBBBBB-CCCCCC-DDDDD2
+recovery	é/é/🗝️/क	é/é/🗝️/क
+item	AAECAwQFBgcICQoL	all
+item	AAECAwQFBgcICQoLDA0ODw==	legacy
+item	AAECAwQFBgcICQoLDA0ODw	legacy
+item	AAECAwQFBgcICQoLDA0ODx==	reject
+item	AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8	legacy
+item	AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8g	reject

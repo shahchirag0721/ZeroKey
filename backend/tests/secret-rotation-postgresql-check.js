@@ -76,6 +76,16 @@ function admitsCombinedBrowser(phase) {
         `Combined browser/PostgreSQL admission stopped at ${availableMiB} MiB free. Requires ${minimumMiB} MiB.`);
 }
 
+// Some local fixtures run from extracted sources. Keep missing provenance explicit.
+function sourceRevision() {
+    const git = args => spawnSync('git', args, { cwd: path.resolve(__dirname, '../..'),
+        encoding: 'utf8', windowsHide: true, timeout: 10000, env: { ...process.env, GIT_OPTIONAL_LOCKS: '0' } });
+    const head = git(['rev-parse', '--verify', 'HEAD']);
+    if (head.status !== 0 || !/^[0-9a-f]{40}$/.test(head.stdout.trim())) return { sourceCommit: null, sourceModified: null };
+    const changes = git(['status', '--porcelain', '--untracked-files=normal']);
+    return { sourceCommit: head.stdout.trim(), sourceModified: changes.status === 0 ? changes.stdout.length > 0 : null };
+}
+
 async function main() {
     if (Boolean(values.schema) === Boolean(values['schema-dir']) || !values.scratch || !values['pg-bin']) {
         throw new Error('Provide PostgreSQL binaries, one schema-only fixture source, and a new scratch directory.');
@@ -83,7 +93,9 @@ async function main() {
     const workload = selectWorkload(values);
     const playwrightEngine = values['playwright-engine'];
     scratch = createPrivateDirectory(values.scratch);
-    if (workload) outcome = { workload: workload.name, engine: workload.browser ? playwrightEngine || 'chromium' : null };
+    if (workload) outcome = { ...sourceRevision(), workload: workload.name, requestedSeconds: workload.seconds,
+        releaseVariant: values['release-stage'] ? (values['release-rollback'] ? 'rollback' : 'candidate') : null,
+        engine: workload.browser ? playwrightEngine || 'chromium' : null };
     const wantsPlaywright = Boolean(values['playwright-module'] || playwrightEngine);
     if (wantsPlaywright) {
         assert.ok(values['playwright-module'] && playwrightEngine && workload?.browser &&
@@ -256,8 +268,10 @@ async function main() {
                     });
                 });
                 if (workload.receipt) {
-                    const report = JSON.parse(fs.readFileSync(path.join(scratch, workload.receipt), 'utf8'));
-                    verifyWorkloadEvidence(workload, report);
+                    const bytes = fs.readFileSync(path.join(scratch, workload.receipt));
+                    outcome.receipt = workload.receipt;
+                    outcome.receiptSha256 = createHash('sha256').update(bytes).digest('hex');
+                    verifyWorkloadEvidence(workload, JSON.parse(bytes.toString('utf8')), outcome);
                 }
                 return;
             }

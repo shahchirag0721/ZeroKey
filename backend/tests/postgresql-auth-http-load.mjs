@@ -226,12 +226,15 @@ async function checkSustainedAuth({ accounts, addAccount, request, prisma, secon
         metrics.unsubscribe(record);
         lag.disable();
     }
+    // Exclude database sampling and the post-run idle observations from active time.
+    const elapsed = performance.now() - workStarted;
     const end = sample('end of requests');
+    stopForMemory(end);
     const memorySamples = [results.preWorkload, ...results.samples, end];
     const response = results.waves.flatMap(wave => wave.response);
     const db = await prisma.$queryRaw`SELECT count(*)::int AS count FROM pg_stat_activity WHERE datname = current_database()`;
     results.summary = {
-        durationMs: Math.round(performance.now() - workStarted), requested: response.length,
+        durationMs: Math.floor(elapsed), requested: response.length,
         completed: response.filter(item => item.status === 200).length,
         busy: response.filter(item => item.busy).length, rateLimited: response.filter(item => item.status === 429).length,
         failures: results.waves.reduce((sum, wave) => sum + wave.failures, 0),
@@ -253,7 +256,9 @@ async function checkSustainedAuth({ accounts, addAccount, request, prisma, secon
         results.settled.push(sample('idle after final response'));
         checkpoint(results);
     }
-    results.complete = !results.stopped && results.summary.completed > 0 && results.summary.durationMs >= seconds * 1000;
+    results.complete = !results.stopped && results.summary.requested > 0
+        && results.summary.completed === results.summary.requested && results.summary.workerFailures === 0
+        && results.summary.durationMs >= seconds * 1000 && results.samples.length > 0;
     checkpoint(results);
     console.log('Isolated sustained auth ' + JSON.stringify({ ...results.summary, stopped: results.stopped, complete: results.complete }));
     assert.equal(results.summary.failures + results.summary.workerFailures, 0, 'Unexpected sustained workload failure');

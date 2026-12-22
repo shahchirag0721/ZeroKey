@@ -511,7 +511,7 @@ async function checkSameAccountTabAdmission(page, second, credentials) {
 }
 
 async function verifyIndependentAccountUnlockCapacity(origin, availableBeforeBrowserMiB) {
-    const report = { browser: browserVersion, browserWasm: qualifyBrowserWasm, minimumMiB: unlockMinimumMiB, completed: 0,
+    const report = { browserEngine, releaseInventorySha256, browser: browserVersion, browserWasm: qualifyBrowserWasm, minimumMiB: unlockMinimumMiB, completed: 0,
         admission: { phase: 'browser launch', availableMiB: availableBeforeBrowserMiB } };
     const accounts = [];
     const available = () => Math.floor(availableMemoryBytes() / 1048576);
@@ -1518,7 +1518,7 @@ async function verifyBrowserMemorySoak(origin, availableBeforeBrowserMiB) {
     const mib = 1024 ** 2;
     const minimumMiB = browserMinimumMiB;
     const result = { node: process.version, browser: browserVersion, browserWasm: qualifyBrowserWasm,
-        releaseInventorySha256,
+        browserEngine, releaseInventorySha256,
         requestedSeconds: browserSoakSeconds, minimumMiB, availableBeforeBrowserMiB, completedCycles: 0,
         phases: [], hostSamples: [], stopped: null, complete: false };
     const receipt = path.join(fixtureScratch, 'browser-memory-soak.json');
@@ -1679,7 +1679,7 @@ async function verifyControlledPerformance(origin) {
     const mib = 1048576;
     const writeReceipt = () => writeFileSync(path.join(fixtureScratch, 'controlled-performance.json'), JSON.stringify({
         node: process.version, browser: browserVersion, provider: process.env.ZEROKEY_ARGON2_PROVIDER,
-        browserWasm: qualifyBrowserWasm, releaseInventorySha256,
+        browserEngine, browserWasm: qualifyBrowserWasm, releaseInventorySha256,
         logicalCpuCount: cpus().length, totalMemoryMiB: Math.floor(totalMemoryBytes() / mib), completedRepeats, admissionStopped,
         simultaneousUnlock, processSamplingErrors, failureStage, signupProfiles, recoveryProfiles, resetResponses: recoveryDurations,
         upgradeProfiles, resources,
@@ -1978,7 +1978,7 @@ try {
         smoke.stdout.on('data', chunk => { report += chunk; });
         const [status] = await once(smoke, 'close');
         assert.equal(status, 0, 'Staged smoke verification failed.');
-        const summary = JSON.parse(report);
+        const summary = { ...JSON.parse(report), releaseInventorySha256 };
         if (expectedReadback) {
             const document = await fetch(origin + '/login', { headers: { Accept: 'text/html' } });
             assert.equal(document.headers.get('content-security-policy'), cspPolicy);
@@ -2032,10 +2032,10 @@ try {
         if (sustainedSeconds) {
             const file = path.join(fixtureScratch, 'auth-http-sustained.json');
             await checkAuthHttpLoad(origin, prisma, { seconds: sustainedSeconds,
-                checkpoint: report => writeFileSync(file, JSON.stringify(report, null, 2)) });
+                checkpoint: report => writeFileSync(file, JSON.stringify({ ...report, releaseInventorySha256 }, null, 2)) });
         } else {
             const results = await checkAuthHttpLoad(origin, prisma);
-            writeFileSync(path.join(fixtureScratch, 'auth-http-load.json'), JSON.stringify(results, null, 2), { flag: 'wx' });
+            writeFileSync(path.join(fixtureScratch, 'auth-http-load.json'), JSON.stringify({ ...results, releaseInventorySha256 }, null, 2), { flag: 'wx' });
         }
     } else if (workloadName === 'browser-backup') {
         await verifyEncryptedBackup(origin);

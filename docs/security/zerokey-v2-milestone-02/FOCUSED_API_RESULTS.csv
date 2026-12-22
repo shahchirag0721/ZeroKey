@@ -1,0 +1,186 @@
+Receipt SHA-256,Method and route,Evidence source,Observed contract,Foreign tenant denied,Step-up action exercised
+3d275d2910d9af554fbb3c88c0a3a8958c7724797ea6e6ecf49c5c306c34572d,GET /,prior public,Public service health response.,,
+77bb6165aaebefa04a8ef27b01b9f413aa345040bcd2e4a89e0c4f219ca8f674,GET /api/admin/organizations/:orgId/access-reviews,new case in mixed batch,"HTTP 200, reviews",yes,
+e705b97526b5d1d7023f23bf9787b60ed73c57690991cd1301396a2a6b2b4ef4,POST /api/admin/organizations/:orgId/access-reviews,new batch,"HTTP 201, review",yes,admin_access_review_create
+77bb6165aaebefa04a8ef27b01b9f413aa345040bcd2e4a89e0c4f219ca8f674,GET /api/admin/organizations/:orgId/access-reviews/:reviewId,new case in mixed batch,"HTTP 404, ADMIN_ACCESS_REVIEW_NOT_FOUND",yes,
+77bb6165aaebefa04a8ef27b01b9f413aa345040bcd2e4a89e0c4f219ca8f674,POST /api/admin/organizations/:orgId/access-reviews/:reviewId/close,new case in mixed batch,"HTTP 404, ADMIN_ACCESS_REVIEW_NOT_FOUND",yes,admin_access_review_close
+e705b97526b5d1d7023f23bf9787b60ed73c57690991cd1301396a2a6b2b4ef4,POST /api/admin/organizations/:orgId/access-reviews/:reviewId/decisions,new batch,"HTTP 404, ADMIN_ACCESS_REVIEW_NOT_FOUND",yes,admin_access_review_decision
+d237ae57b0e4449ee7dcf28ea6537a45d8866f6aa1ffad607aa5ea29f706a53b,GET /api/admin/organizations/:orgId/access-reviews/:reviewId/export,new batch,"HTTP 503, ADMIN_AUDIT_EXPORT_SIGNING_NOT_CONFIGURED without signer, HTTP 200 and valid signature with synthetic signer",yes,admin_access_review_export
+77bb6165aaebefa04a8ef27b01b9f413aa345040bcd2e4a89e0c4f219ca8f674,POST /api/admin/organizations/:orgId/access-reviews/export/verify,new case in mixed batch,"HTTP 400, ADMIN_VALIDATION_FAILED",yes,
+77bb6165aaebefa04a8ef27b01b9f413aa345040bcd2e4a89e0c4f219ca8f674,GET /api/admin/organizations/:orgId/approvals,new case in mixed batch,"HTTP 200, approvals",yes,
+77bb6165aaebefa04a8ef27b01b9f413aa345040bcd2e4a89e0c4f219ca8f674,POST /api/admin/organizations/:orgId/approvals,new case in mixed batch,"HTTP 400, ADMIN_VALIDATION_FAILED",yes,admin_critical_approval_create
+e705b97526b5d1d7023f23bf9787b60ed73c57690991cd1301396a2a6b2b4ef4,POST /api/admin/organizations/:orgId/approvals/:approvalId/approve,new batch,"HTTP 404, ORG_NOT_FOUND",yes,admin_critical_approval_approve
+d237ae57b0e4449ee7dcf28ea6537a45d8866f6aa1ffad607aa5ea29f706a53b,GET /api/admin/organizations/:orgId/audit/export,new batch,"HTTP 503, ADMIN_AUDIT_EXPORT_SIGNING_NOT_CONFIGURED without signer, HTTP 200 and valid signature with synthetic signer",yes,admin_audit_export
+77bb6165aaebefa04a8ef27b01b9f413aa345040bcd2e4a89e0c4f219ca8f674,POST /api/admin/organizations/:orgId/audit/verify,new case in mixed batch,"HTTP 400, ADMIN_VALIDATION_FAILED",yes,
+e705b97526b5d1d7023f23bf9787b60ed73c57690991cd1301396a2a6b2b4ef4,POST /api/admin/organizations/:orgId/billing/invoices,new batch,"HTTP 201, invoice",yes,admin_billing_invoice_create
+e705b97526b5d1d7023f23bf9787b60ed73c57690991cd1301396a2a6b2b4ef4,POST /api/admin/organizations/:orgId/billing/invoices/:invoiceId/status,new batch,"HTTP 404, ORG_NOT_FOUND",yes,admin_billing_invoice_status_update
+781daeb9c2b1faf4064d6469391cd46ed77ebf19985d5d030183890bad6550a2,POST /api/admin/organizations/:orgId/billing/lifecycle/apply,new case in mixed batch,"HTTP 400, ADMIN_BILLING_LIFECYCLE_ACTION_INVALID",yes,admin_billing_lifecycle_apply
+e705b97526b5d1d7023f23bf9787b60ed73c57690991cd1301396a2a6b2b4ef4,POST /api/admin/organizations/:orgId/billing/lifecycle/preview,new batch,"HTTP 400, ADMIN_BILLING_LIFECYCLE_ACTION_INVALID",yes,
+781daeb9c2b1faf4064d6469391cd46ed77ebf19985d5d030183890bad6550a2,GET /api/admin/organizations/:orgId/billing/provider-actions,new case in mixed batch,"HTTP 200, providerActions",yes,
+781daeb9c2b1faf4064d6469391cd46ed77ebf19985d5d030183890bad6550a2,POST /api/admin/organizations/:orgId/billing/provider-actions/:eventId/status,new case in mixed batch,"HTTP 400, ADMIN_BILLING_PROVIDER_ACTION_STATUS_INVALID",yes,admin_billing_provider_action_status_update
+781daeb9c2b1faf4064d6469391cd46ed77ebf19985d5d030183890bad6550a2,POST /api/admin/organizations/:orgId/billing/provider-sync/import,new case in mixed batch,"HTTP 400, ADMIN_BILLING_PROVIDER_SNAPSHOT_EMPTY",yes,admin_billing_provider_sync_import
+781daeb9c2b1faf4064d6469391cd46ed77ebf19985d5d030183890bad6550a2,GET /api/admin/organizations/:orgId/billing/reconciliation,new case in mixed batch,"HTTP 200, report",yes,
+e705b97526b5d1d7023f23bf9787b60ed73c57690991cd1301396a2a6b2b4ef4,POST /api/admin/organizations/:orgId/billing/reconciliation/run,new batch,"HTTP 200, report",yes,admin_billing_reconciliation_run
+e705b97526b5d1d7023f23bf9787b60ed73c57690991cd1301396a2a6b2b4ef4,PUT /api/admin/organizations/:orgId/billing/subscription,new batch,"HTTP 200, subscription",yes,admin_billing_subscription_update
+e705b97526b5d1d7023f23bf9787b60ed73c57690991cd1301396a2a6b2b4ef4,POST /api/admin/organizations/:orgId/break-glass/test,new batch,"HTTP 200, coverage",yes,admin_break_glass_test
+781daeb9c2b1faf4064d6469391cd46ed77ebf19985d5d030183890bad6550a2,GET /api/admin/organizations/:orgId/continuity,new case in mixed batch,"HTTP 200, packages",yes,
+30bea4e2aa15485dae4f70a2d17161967159ea4121f3ff331a8236bce0d719dd,POST /api/admin/organizations/:orgId/continuity/packages,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_continuity_package_create
+30bea4e2aa15485dae4f70a2d17161967159ea4121f3ff331a8236bce0d719dd,POST /api/admin/organizations/:orgId/continuity/packages/:packageId/status,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_continuity_package_status_update
+30bea4e2aa15485dae4f70a2d17161967159ea4121f3ff331a8236bce0d719dd,GET /api/admin/organizations/:orgId/delegated-persona-templates,new case in mixed batch,"HTTP 200, templates",yes,
+e705b97526b5d1d7023f23bf9787b60ed73c57690991cd1301396a2a6b2b4ef4,DELETE /api/admin/organizations/:orgId/delegated-persona-templates/:templateId,new batch,"HTTP 404, ORG_NOT_FOUND",yes,admin_delegated_persona_template_delete
+30bea4e2aa15485dae4f70a2d17161967159ea4121f3ff331a8236bce0d719dd,PUT /api/admin/organizations/:orgId/delegated-persona-templates/:templateId,new case in mixed batch,"HTTP 400, ADMIN_VALIDATION_FAILED",yes,admin_delegated_persona_template_save
+e705b97526b5d1d7023f23bf9787b60ed73c57690991cd1301396a2a6b2b4ef4,PUT /api/admin/organizations/:orgId/delegated-personas/:memberId,new batch,"HTTP 404, ORG_NOT_FOUND",yes,admin_delegated_persona_update
+30bea4e2aa15485dae4f70a2d17161967159ea4121f3ff331a8236bce0d719dd,POST /api/admin/organizations/:orgId/delegated-personas/:memberId/apply-template,new case in mixed batch,"HTTP 400, ADMIN_VALIDATION_FAILED",yes,admin_delegated_persona_template_apply
+30bea4e2aa15485dae4f70a2d17161967159ea4121f3ff331a8236bce0d719dd,GET /api/admin/organizations/:orgId/identity,new case in mixed batch,"HTTP 200, settings",yes,
+1dc5b27c893c623fc60d4f12c4d6fd5589a4768d66100fefed09cb1f09e74279,PUT /api/admin/organizations/:orgId/identity,new case in mixed batch,"HTTP 200, settings",yes,admin_identity_settings_update
+30bea4e2aa15485dae4f70a2d17161967159ea4121f3ff331a8236bce0d719dd,POST /api/admin/organizations/:orgId/identity/test,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_identity_provider_test
+30bea4e2aa15485dae4f70a2d17161967159ea4121f3ff331a8236bce0d719dd,POST /api/admin/organizations/:orgId/incidents,new case in mixed batch,"HTTP 400, ADMIN_VALIDATION_FAILED",yes,admin_incident_case_create
+d237ae57b0e4449ee7dcf28ea6537a45d8866f6aa1ffad607aa5ea29f706a53b,POST /api/admin/organizations/:orgId/incidents/:incidentId/assign,new batch,"HTTP 404, ADMIN_INCIDENT_NOT_FOUND",yes,admin_incident_case_assign
+d237ae57b0e4449ee7dcf28ea6537a45d8866f6aa1ffad607aa5ea29f706a53b,POST /api/admin/organizations/:orgId/incidents/:incidentId/events,new batch,"HTTP 404, ADMIN_INCIDENT_NOT_FOUND",yes,admin_incident_case_timeline_append
+1dc5b27c893c623fc60d4f12c4d6fd5589a4768d66100fefed09cb1f09e74279,GET /api/admin/organizations/:orgId/incidents/:incidentId/siem-correlation,new case in mixed batch,"HTTP 404, ADMIN_INCIDENT_NOT_FOUND, scoped existing incident read and cross-tenant absence",yes,
+d237ae57b0e4449ee7dcf28ea6537a45d8866f6aa1ffad607aa5ea29f706a53b,POST /api/admin/organizations/:orgId/incidents/:incidentId/status,new batch,"HTTP 404, ADMIN_INCIDENT_NOT_FOUND",yes,admin_incident_case_status_update
+d237ae57b0e4449ee7dcf28ea6537a45d8866f6aa1ffad607aa5ea29f706a53b,GET /api/admin/organizations/:orgId/incidents/export,new batch,"HTTP 503, ADMIN_AUDIT_EXPORT_SIGNING_NOT_CONFIGURED without signer, HTTP 200 and valid signature with synthetic signer",yes,admin_incident_case_export
+113ab1af1c115738701186df6104e34d143240d3e6623e494acb207b65b86833,POST /api/admin/organizations/:orgId/incidents/export/verify,new case in mixed batch,"HTTP 400, ADMIN_VALIDATION_FAILED",yes,
+113ab1af1c115738701186df6104e34d143240d3e6623e494acb207b65b86833,PUT /api/admin/organizations/:orgId/policies,new case in mixed batch,"HTTP 200, policy",yes,admin_policy_update
+113ab1af1c115738701186df6104e34d143240d3e6623e494acb207b65b86833,POST /api/admin/organizations/:orgId/policies/evaluate,new case in mixed batch,"HTTP 200, decision",yes,
+113ab1af1c115738701186df6104e34d143240d3e6623e494acb207b65b86833,GET /api/admin/organizations/:orgId/reports/compliance,new case in mixed batch,"HTTP 200, controlMappings",yes,
+113ab1af1c115738701186df6104e34d143240d3e6623e494acb207b65b86833,GET /api/admin/organizations/:orgId/reports/compliance/attestations,new case in mixed batch,"HTTP 200, attestations",yes,
+113ab1af1c115738701186df6104e34d143240d3e6623e494acb207b65b86833,POST /api/admin/organizations/:orgId/reports/compliance/attestations,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_report_compliance_attestation_create
+113ab1af1c115738701186df6104e34d143240d3e6623e494acb207b65b86833,GET /api/admin/organizations/:orgId/reports/compliance/attestations/:attestationId,new case in mixed batch,"HTTP 404, ADMIN_REPORT_COMPLIANCE_ATTESTATION_NOT_FOUND",yes,
+113ab1af1c115738701186df6104e34d143240d3e6623e494acb207b65b86833,POST /api/admin/organizations/:orgId/reports/compliance/attestations/:attestationId/decision,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_report_compliance_attestation_decision
+7817d2f328eafdd0c1d87279b6f5d6c1af5656bb9c32ccb8c5e190aac91abe29,GET /api/admin/organizations/:orgId/reports/compliance/control-mappings,new case in mixed batch,"HTTP 200, controlMappings",yes,
+7817d2f328eafdd0c1d87279b6f5d6c1af5656bb9c32ccb8c5e190aac91abe29,PUT /api/admin/organizations/:orgId/reports/compliance/control-mappings,new case in mixed batch,"HTTP 200, controlMappings",yes,admin_report_compliance_control_mappings_update
+d237ae57b0e4449ee7dcf28ea6537a45d8866f6aa1ffad607aa5ea29f706a53b,GET /api/admin/organizations/:orgId/reports/compliance/export,new batch,"HTTP 503, ADMIN_AUDIT_EXPORT_SIGNING_NOT_CONFIGURED without signer, HTTP 200 and valid signature with synthetic signer",yes,admin_report_compliance_export
+7817d2f328eafdd0c1d87279b6f5d6c1af5656bb9c32ccb8c5e190aac91abe29,POST /api/admin/organizations/:orgId/reports/compliance/export/verify,new case in mixed batch,"HTTP 400, ADMIN_VALIDATION_FAILED",yes,
+7817d2f328eafdd0c1d87279b6f5d6c1af5656bb9c32ccb8c5e190aac91abe29,GET /api/admin/organizations/:orgId/reports/compliance/review-workflow,new case in mixed batch,"HTTP 200, reviewWorkflow",yes,
+7817d2f328eafdd0c1d87279b6f5d6c1af5656bb9c32ccb8c5e190aac91abe29,PUT /api/admin/organizations/:orgId/reports/compliance/review-workflow,new case in mixed batch,"HTTP 200, reviewWorkflow",yes,admin_report_compliance_review_workflow_update
+7817d2f328eafdd0c1d87279b6f5d6c1af5656bb9c32ccb8c5e190aac91abe29,GET /api/admin/organizations/:orgId/reports/evidence-packs,new case in mixed batch,"HTTP 200, evidencePacks",yes,
+7817d2f328eafdd0c1d87279b6f5d6c1af5656bb9c32ccb8c5e190aac91abe29,GET /api/admin/organizations/:orgId/reports/evidence-packs/:evidencePackId/export,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,admin_report_evidence_pack_export
+7817d2f328eafdd0c1d87279b6f5d6c1af5656bb9c32ccb8c5e190aac91abe29,GET /api/admin/organizations/:orgId/reports/evidence-packs/automation,new case in mixed batch,"HTTP 200, automation",yes,
+7817d2f328eafdd0c1d87279b6f5d6c1af5656bb9c32ccb8c5e190aac91abe29,PUT /api/admin/organizations/:orgId/reports/evidence-packs/automation,new case in mixed batch,"HTTP 200, automation",yes,admin_report_evidence_pack_automation_update
+1dc5b27c893c623fc60d4f12c4d6fd5589a4768d66100fefed09cb1f09e74279,POST /api/admin/organizations/:orgId/reports/evidence-packs/export/verify,new case in mixed batch,"HTTP 400, verification.valid=false",yes,
+7817d2f328eafdd0c1d87279b6f5d6c1af5656bb9c32ccb8c5e190aac91abe29,POST /api/admin/organizations/:orgId/reports/evidence-packs/generate,new case in mixed batch,"HTTP 200, evidencePack",yes,admin_report_evidence_pack_generate
+511ba6b419db55d7af8bc96d05297bd79dea8d2627c4717f08b67ac18aef6e51,POST /api/admin/organizations/:orgId/reports/generate,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_report_generate
+1dc5b27c893c623fc60d4f12c4d6fd5589a4768d66100fefed09cb1f09e74279,POST /api/admin/organizations/:orgId/scim/sync,new case in mixed batch,"HTTP 409, ORG_SCIM_NOT_ENABLED",yes,admin_scim_sync_run
+511ba6b419db55d7af8bc96d05297bd79dea8d2627c4717f08b67ac18aef6e51,GET /api/admin/organizations/:orgId/secrets,new case in mixed batch,"HTTP 200, secrets",yes,
+511ba6b419db55d7af8bc96d05297bd79dea8d2627c4717f08b67ac18aef6e51,POST /api/admin/organizations/:orgId/secrets,new case in mixed batch,"HTTP 400, ADMIN_VALIDATION_FAILED",yes,admin_secret_upsert
+1dc5b27c893c623fc60d4f12c4d6fd5589a4768d66100fefed09cb1f09e74279,DELETE /api/admin/organizations/:orgId/secrets/:secretId,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,admin_secret_revoke
+511ba6b419db55d7af8bc96d05297bd79dea8d2627c4717f08b67ac18aef6e51,GET /api/admin/organizations/:orgId/siem,new case in mixed batch,"HTTP 200, settings",yes,
+511ba6b419db55d7af8bc96d05297bd79dea8d2627c4717f08b67ac18aef6e51,GET /api/admin/organizations/:orgId/siem/dead-letter,new case in mixed batch,"HTTP 200, deadLetters",yes,
+511ba6b419db55d7af8bc96d05297bd79dea8d2627c4717f08b67ac18aef6e51,POST /api/admin/organizations/:orgId/siem/dead-letter/:deadLetterId/replay,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,admin_siem_delivery_replay
+511ba6b419db55d7af8bc96d05297bd79dea8d2627c4717f08b67ac18aef6e51,GET /api/admin/organizations/:orgId/siem/deliveries,new case in mixed batch,"HTTP 200, deliveries",yes,
+511ba6b419db55d7af8bc96d05297bd79dea8d2627c4717f08b67ac18aef6e51,PUT /api/admin/organizations/:orgId/siem/destinations/:provider,new case in mixed batch,"HTTP 400, ADMIN_VALIDATION_FAILED",yes,admin_siem_destination_update
+511ba6b419db55d7af8bc96d05297bd79dea8d2627c4717f08b67ac18aef6e51,POST /api/admin/organizations/:orgId/siem/process-queue,new case in mixed batch,"HTTP 200, processedCount",yes,admin_siem_queue_process
+1dc5b27c893c623fc60d4f12c4d6fd5589a4768d66100fefed09cb1f09e74279,GET /api/admin/organizations/:orgId/siem/providers/:provider/onboarding-contract,new case in mixed batch,"HTTP 200, contract",yes,
+ec5c69d46488e5bdddca1528a25c5c27c1fefaaef5237fb1f471f2313434e60d,POST /api/admin/organizations/:orgId/siem/replay/:deliveryId,new batch,"HTTP 404, ORG_NOT_FOUND",yes,admin_siem_delivery_replay
+ec5c69d46488e5bdddca1528a25c5c27c1fefaaef5237fb1f471f2313434e60d,POST /api/admin/organizations/:orgId/siem/test,new batch,"HTTP 400, ADMIN_VALIDATION_FAILED",yes,admin_siem_delivery_test
+2a9a1080784271a1f4ec60adc1e0eb74dc054734e82eb635b162555ae37fe914,POST /api/auth/2fa/disable,new batch,"HTTP 400, validation error",,disable_mfa
+2a9a1080784271a1f4ec60adc1e0eb74dc054734e82eb635b162555ae37fe914,POST /api/auth/2fa/enable,new batch,"HTTP 400, validation error",,
+2a9a1080784271a1f4ec60adc1e0eb74dc054734e82eb635b162555ae37fe914,POST /api/auth/2fa/recovery/regenerate,new batch,"HTTP 400, validation error",,recovery_settings_change
+2a9a1080784271a1f4ec60adc1e0eb74dc054734e82eb635b162555ae37fe914,POST /api/auth/2fa/setup,new batch,"HTTP 200, otpauthUri",,
+3d275d2910d9af554fbb3c88c0a3a8958c7724797ea6e6ecf49c5c306c34572d,POST /api/auth/argon2/calibrate,prior public,Valid calibration response and upper benchmark clamp.,,
+2a9a1080784271a1f4ec60adc1e0eb74dc054734e82eb635b162555ae37fe914,POST /api/auth/kdf/profile/upgrade,new batch,"HTTP 400, validation error",,upgrade_kdf_profile
+2a9a1080784271a1f4ec60adc1e0eb74dc054734e82eb635b162555ae37fe914,POST /api/auth/master-key/rotate,new batch,"HTTP 400, validation error",,rotate_master_key
+2a9a1080784271a1f4ec60adc1e0eb74dc054734e82eb635b162555ae37fe914,DELETE /api/auth/passkeys/:passkeyId,new batch,"HTTP 404, validation error",,remove_passkey
+3d275d2910d9af554fbb3c88c0a3a8958c7724797ea6e6ecf49c5c306c34572d,POST /api/auth/passkeys/login/options,prior public,Unsupported public ceremony fails closed.,,
+3d275d2910d9af554fbb3c88c0a3a8958c7724797ea6e6ecf49c5c306c34572d,POST /api/auth/passkeys/login/verify,prior public,Unsupported public ceremony fails closed.,,
+3d275d2910d9af554fbb3c88c0a3a8958c7724797ea6e6ecf49c5c306c34572d,GET /api/auth/passkeys/status,prior public,Unavailable capability is reported explicitly.,,
+2a9a1080784271a1f4ec60adc1e0eb74dc054734e82eb635b162555ae37fe914,POST /api/auth/step-up/challenge,new batch,"HTTP 400, validation error",,
+2a9a1080784271a1f4ec60adc1e0eb74dc054734e82eb635b162555ae37fe914,POST /api/auth/step-up/verify,new batch,"HTTP 400, validation error",,
+2a9a1080784271a1f4ec60adc1e0eb74dc054734e82eb635b162555ae37fe914,POST /api/auth/vault-root-key/rotate,new batch,"HTTP 400, validation error",,rotate_vault_root_key
+3d275d2910d9af554fbb3c88c0a3a8958c7724797ea6e6ecf49c5c306c34572d,GET /api/billing/context,prior public,Public country/currency response falls back to locale when the mocked geolocation provider is unavailable.,,
+3d275d2910d9af554fbb3c88c0a3a8958c7724797ea6e6ecf49c5c306c34572d,POST /api/billing/webhooks/provider,prior public,Unconfigured webhook fails closed before any billing mutation.,,
+5206c87e6c95df50c8b083f693be565e5ef00a08422b8b62b69a3953a1b2733a,POST /api/breach/incidents/:id/resolve,new case in mixed batch,"HTTP 404, validation error",,
+5206c87e6c95df50c8b083f693be565e5ef00a08422b8b62b69a3953a1b2733a,POST /api/breach/monitor,new case in mixed batch,"HTTP 400, validation error",,
+5206c87e6c95df50c8b083f693be565e5ef00a08422b8b62b69a3953a1b2733a,DELETE /api/breach/monitor/:id,new case in mixed batch,"HTTP 404, validation error",,
+5206c87e6c95df50c8b083f693be565e5ef00a08422b8b62b69a3953a1b2733a,POST /api/breach/scan,new case in mixed batch,"HTTP 400, validation error",,
+5206c87e6c95df50c8b083f693be565e5ef00a08422b8b62b69a3953a1b2733a,GET /api/breach/summary,new case in mixed batch,"HTTP 200, stats",,
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,GET /api/orgs,new batch,"HTTP 200, organizations",,
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,POST /api/orgs,new batch,"HTTP 400, ORG_VALIDATION_FAILED",,
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,DELETE /api/orgs/:orgId,new batch,"HTTP 200, status",yes,
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,GET /api/orgs/:orgId/activity,new batch,"HTTP 200, events",yes,
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,GET /api/orgs/:orgId/approvals/config,new batch,"HTTP 200, config",yes,
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,PUT /api/orgs/:orgId/approvals/config,new batch,"HTTP 200, config",yes,org_policy_update
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,POST /api/orgs/:orgId/approvals/grants/:memberId/:vaultId/decision,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,GET /api/orgs/:orgId/approvals/queue,new batch,"HTTP 200, pending",yes,
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,GET /api/orgs/:orgId/continuity/packages,new batch,"HTTP 200, packages",yes,
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,POST /api/orgs/:orgId/continuity/packages,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_continuity_package_create
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,PUT /api/orgs/:orgId/continuity/packages/:packageId/status,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_continuity_package_status_update
+d2c19d2dd761817fec6290d48c60eddd8a2f6f015a33d36ffe61b2889118d25e,POST /api/orgs/:orgId/grants,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,POST /api/orgs/:orgId/grants/deny,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,GET /api/orgs/:orgId/grants/pending-issuance,new batch,"HTTP 200, pending",yes,
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,POST /api/orgs/:orgId/groups,new batch,"HTTP 201, name",yes,
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,DELETE /api/orgs/:orgId/groups/:groupId,new batch,"HTTP 404, ORG_NOT_FOUND",yes,
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,PUT /api/orgs/:orgId/groups/:groupId,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,POST /api/orgs/:orgId/groups/:groupId/members,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,DELETE /api/orgs/:orgId/groups/:groupId/members/:memberId,new batch,"HTTP 404, ORG_NOT_FOUND",yes,
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,POST /api/orgs/:orgId/identity/providers/test,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_identity_provider_test
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,GET /api/orgs/:orgId/identity/provisioning-events,new batch,"HTTP 200, events",yes,
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,POST /api/orgs/:orgId/identity/scim-sync-now,new batch,"HTTP 409, ORG_SCIM_NOT_ENABLED",yes,admin_scim_sync_run
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,POST /api/orgs/:orgId/invites,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,
+70e865f12fa90f63d9c3af904bec1c59d694d68fa88afcf11dc08ea34431b74a,DELETE /api/orgs/:orgId/items/:itemId,new batch,"HTTP 404, ORG_NOT_FOUND",yes,
+5c53a1b001d9c41aa3da334dcb0cb3c531badeafae2beadc65b3bdbb7bb0ffd3,PUT /api/orgs/:orgId/items/:itemId,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,
+5c53a1b001d9c41aa3da334dcb0cb3c531badeafae2beadc65b3bdbb7bb0ffd3,POST /api/orgs/:orgId/items/:itemId/move,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,
+5c53a1b001d9c41aa3da334dcb0cb3c531badeafae2beadc65b3bdbb7bb0ffd3,POST /api/orgs/:orgId/items/:itemId/restore,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,
+5c53a1b001d9c41aa3da334dcb0cb3c531badeafae2beadc65b3bdbb7bb0ffd3,POST /api/orgs/:orgId/members/:memberId/offboard,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,org_member_offboard
+5c53a1b001d9c41aa3da334dcb0cb3c531badeafae2beadc65b3bdbb7bb0ffd3,PUT /api/orgs/:orgId/members/:memberId/role,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,org_member_role_update
+5c53a1b001d9c41aa3da334dcb0cb3c531badeafae2beadc65b3bdbb7bb0ffd3,PUT /api/orgs/:orgId/members/:memberId/status,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,org_member_status_update
+649e06c30ccedfee7f590462d8131fdd046e8a5ccf572e9501e57df25775b8f4,POST /api/orgs/:orgId/members/leave,new batch,"HTTP 409, ORG_LAST_OWNER",yes,org_member_offboard
+5c53a1b001d9c41aa3da334dcb0cb3c531badeafae2beadc65b3bdbb7bb0ffd3,GET /api/orgs/:orgId/policies,new case in mixed batch,"HTTP 200, policy",yes,
+5c53a1b001d9c41aa3da334dcb0cb3c531badeafae2beadc65b3bdbb7bb0ffd3,PUT /api/orgs/:orgId/policies,new case in mixed batch,"HTTP 200, policy",yes,admin_policy_update
+5c53a1b001d9c41aa3da334dcb0cb3c531badeafae2beadc65b3bdbb7bb0ffd3,GET /api/orgs/:orgId/policy-engine/rules,new case in mixed batch,"HTTP 200, rules",yes,
+5c53a1b001d9c41aa3da334dcb0cb3c531badeafae2beadc65b3bdbb7bb0ffd3,PUT /api/orgs/:orgId/policy-engine/rules,new case in mixed batch,"HTTP 200, rules",yes,org_policy_update
+5c53a1b001d9c41aa3da334dcb0cb3c531badeafae2beadc65b3bdbb7bb0ffd3,GET /api/orgs/:orgId/reports/compliance,new case in mixed batch,"HTTP 200, controlMappings",yes,
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,POST /api/orgs/:orgId/reports/compliance/attestations,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_report_compliance_attestation_create
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,POST /api/orgs/:orgId/reports/compliance/attestations/:attestationId/decision,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_report_compliance_attestation_decision
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,PUT /api/orgs/:orgId/reports/compliance/control-mappings,new batch,"HTTP 200, controlMappings",yes,admin_report_compliance_control_mappings_update
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,GET /api/orgs/:orgId/reports/compliance/review-workflow,new batch,"HTTP 200, reviewWorkflow",yes,
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,PUT /api/orgs/:orgId/reports/compliance/review-workflow,new batch,"HTTP 200, reviewWorkflow",yes,admin_report_compliance_review_workflow_update
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,GET /api/orgs/:orgId/reports/evidence-packs,new batch,"HTTP 200, evidencePacks",yes,
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,GET /api/orgs/:orgId/reports/evidence-packs/:evidencePackId/export,new batch,"HTTP 404, ORG_NOT_FOUND",yes,admin_report_evidence_pack_export
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,GET /api/orgs/:orgId/reports/evidence-packs/automation,new batch,"HTTP 200, automation",yes,
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,PUT /api/orgs/:orgId/reports/evidence-packs/automation,new batch,"HTTP 200, automation",yes,admin_report_evidence_pack_automation_update
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,POST /api/orgs/:orgId/reports/evidence-packs/export/verify,new batch,"HTTP 400, verification.valid=false",yes,
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,POST /api/orgs/:orgId/reports/evidence-packs/generate,new batch,"HTTP 200, evidencePack",yes,admin_report_evidence_pack_generate
+01413f520b1d4b6e09074e51198f7c80cb7d50d87ef53a789418d6c942e6cd43,POST /api/orgs/:orgId/reports/generate,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_report_generate
+1d4a2d52f6452a38298891e9948237edda570e7363576ba0e06e41d5ab24481a,GET /api/orgs/:orgId/reports/schedules,new case in mixed batch,"HTTP 200, schedules",yes,
+1d4a2d52f6452a38298891e9948237edda570e7363576ba0e06e41d5ab24481a,PUT /api/orgs/:orgId/reports/schedules,new case in mixed batch,"HTTP 200, schedules",yes,org_policy_update
+649e06c30ccedfee7f590462d8131fdd046e8a5ccf572e9501e57df25775b8f4,POST /api/orgs/:orgId/reports/schedules/:scheduleId/run-now,new batch,"HTTP 404, ORG_NOT_FOUND",yes,
+1d4a2d52f6452a38298891e9948237edda570e7363576ba0e06e41d5ab24481a,GET /api/orgs/:orgId/reports/templates,new case in mixed batch,"HTTP 200, templates",yes,
+1d4a2d52f6452a38298891e9948237edda570e7363576ba0e06e41d5ab24481a,PUT /api/orgs/:orgId/reports/templates,new case in mixed batch,"HTTP 200, templates",yes,
+1d4a2d52f6452a38298891e9948237edda570e7363576ba0e06e41d5ab24481a,GET /api/orgs/:orgId/roles/matrix,new case in mixed batch,"HTTP 200, roles",yes,
+1d4a2d52f6452a38298891e9948237edda570e7363576ba0e06e41d5ab24481a,GET /api/orgs/:orgId/security/key-hierarchy,new case in mixed batch,"HTTP 200, keyHierarchy",yes,
+1d4a2d52f6452a38298891e9948237edda570e7363576ba0e06e41d5ab24481a,GET /api/orgs/:orgId/security/public-keys,new case in mixed batch,"HTTP 200, keyTransparency",yes,
+1d4a2d52f6452a38298891e9948237edda570e7363576ba0e06e41d5ab24481a,POST /api/orgs/:orgId/security/public-keys,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,org_member_key_register
+1d4a2d52f6452a38298891e9948237edda570e7363576ba0e06e41d5ab24481a,GET /api/orgs/:orgId/security/public-keys/:memberId/proof,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,
+1d4a2d52f6452a38298891e9948237edda570e7363576ba0e06e41d5ab24481a,GET /api/orgs/:orgId/security/public-keys/root-contract,new case in mixed batch,"HTTP 200, rootContract",yes,
+1d4a2d52f6452a38298891e9948237edda570e7363576ba0e06e41d5ab24481a,GET /api/orgs/:orgId/settings/identity,new case in mixed batch,"HTTP 200, settings",yes,
+b23c4e36467724e56c9e26b7f4528edd56ad44b8143f8740a8c8dc3c13ada1f4,PUT /api/orgs/:orgId/settings/identity,new case in mixed batch,"HTTP 200, settings",yes,admin_identity_settings_update
+b23c4e36467724e56c9e26b7f4528edd56ad44b8143f8740a8c8dc3c13ada1f4,GET /api/orgs/:orgId/settings/integrations,new case in mixed batch,"HTTP 200, settings",yes,
+b23c4e36467724e56c9e26b7f4528edd56ad44b8143f8740a8c8dc3c13ada1f4,PUT /api/orgs/:orgId/settings/integrations,new case in mixed batch,"HTTP 200, settings",yes,admin_siem_destination_update
+b23c4e36467724e56c9e26b7f4528edd56ad44b8143f8740a8c8dc3c13ada1f4,GET /api/orgs/:orgId/settings/integrations/deliveries,new case in mixed batch,"HTTP 200, deliveries",yes,
+b23c4e36467724e56c9e26b7f4528edd56ad44b8143f8740a8c8dc3c13ada1f4,POST /api/orgs/:orgId/settings/integrations/deliveries/:deliveryId/replay,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,admin_siem_delivery_replay
+b23c4e36467724e56c9e26b7f4528edd56ad44b8143f8740a8c8dc3c13ada1f4,GET /api/orgs/:orgId/settings/integrations/deliveries/dead-letter,new case in mixed batch,"HTTP 200, deadLetters",yes,
+649e06c30ccedfee7f590462d8131fdd046e8a5ccf572e9501e57df25775b8f4,POST /api/orgs/:orgId/settings/integrations/deliveries/dead-letter/:deadLetterId/replay,new batch,"HTTP 404, ORG_NOT_FOUND",yes,admin_siem_delivery_replay
+b23c4e36467724e56c9e26b7f4528edd56ad44b8143f8740a8c8dc3c13ada1f4,POST /api/orgs/:orgId/settings/integrations/deliveries/process-queue,new case in mixed batch,"HTTP 200, processedCount",yes,admin_siem_queue_process
+b23c4e36467724e56c9e26b7f4528edd56ad44b8143f8740a8c8dc3c13ada1f4,POST /api/orgs/:orgId/settings/integrations/deliveries/test,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,admin_siem_delivery_test
+649e06c30ccedfee7f590462d8131fdd046e8a5ccf572e9501e57df25775b8f4,GET /api/orgs/:orgId/settings/integrations/providers/:provider/onboarding-contract,new batch,"HTTP 200, contract",yes,
+649e06c30ccedfee7f590462d8131fdd046e8a5ccf572e9501e57df25775b8f4,PUT /api/orgs/:orgId/vaults/:vaultId,new batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,
+b23c4e36467724e56c9e26b7f4528edd56ad44b8143f8740a8c8dc3c13ada1f4,PUT /api/orgs/:orgId/vaults/:vaultId/governance,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,org_policy_update
+b5e723636ecdf0b9be216c4326c85910a037dab6caab70b5e532914fb702d9b8,POST /api/orgs/:orgId/vaults/:vaultId/items,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,
+b5e723636ecdf0b9be216c4326c85910a037dab6caab70b5e532914fb702d9b8,POST /api/orgs/:orgId/vaults/:vaultId/keys/rotate-commit,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,org_vault_key_rotate
+b5e723636ecdf0b9be216c4326c85910a037dab6caab70b5e532914fb702d9b8,POST /api/orgs/:orgId/vaults/:vaultId/keys/rotate-executor/run,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,org_vault_key_rotate
+b5e723636ecdf0b9be216c4326c85910a037dab6caab70b5e532914fb702d9b8,POST /api/orgs/:orgId/vaults/:vaultId/keys/rotate-resume,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,org_vault_key_rotate
+b5e723636ecdf0b9be216c4326c85910a037dab6caab70b5e532914fb702d9b8,POST /api/orgs/:orgId/vaults/:vaultId/keys/rotate-start,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,org_vault_key_rotate
+b5e723636ecdf0b9be216c4326c85910a037dab6caab70b5e532914fb702d9b8,GET /api/orgs/:orgId/vaults/:vaultId/keys/rotate-status,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,
+b5e723636ecdf0b9be216c4326c85910a037dab6caab70b5e532914fb702d9b8,PUT /api/orgs/:orgId/vaults/:vaultId/permissions,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",yes,
+649e06c30ccedfee7f590462d8131fdd046e8a5ccf572e9501e57df25775b8f4,DELETE /api/orgs/:orgId/vaults/:vaultId/permissions/:subjectType/:subjectId,new batch,"HTTP 404, ORG_NOT_FOUND",yes,
+b5e723636ecdf0b9be216c4326c85910a037dab6caab70b5e532914fb702d9b8,POST /api/orgs/:orgId/vaults/:vaultId/rotate-key-state,new case in mixed batch,"HTTP 404, ORG_NOT_FOUND",yes,org_vault_key_rotate
+b5e723636ecdf0b9be216c4326c85910a037dab6caab70b5e532914fb702d9b8,POST /api/orgs/invites/:inviteId/accept,new case in mixed batch,"HTTP 404, ORG_INVITE_INVALID",,
+b5e723636ecdf0b9be216c4326c85910a037dab6caab70b5e532914fb702d9b8,POST /api/orgs/invites/:inviteId/reject,new case in mixed batch,"HTTP 404, ORG_INVITE_INVALID",,
+b5e723636ecdf0b9be216c4326c85910a037dab6caab70b5e532914fb702d9b8,POST /api/orgs/invites/accept,new case in mixed batch,"HTTP 400, ORG_VALIDATION_FAILED",,
+c52c3c4d66a1b49f2a1db813f29f59613817849ff714146460319ab22d244ec4,GET /api/orgs/invites/incoming,new batch,"HTTP 200, invites",,
+649e06c30ccedfee7f590462d8131fdd046e8a5ccf572e9501e57df25775b8f4,POST /api/pwned/batch,new batch,"HTTP 200, ranges",,
+649e06c30ccedfee7f590462d8131fdd046e8a5ccf572e9501e57df25775b8f4,POST /api/pwned/check,new batch,"HTTP 200, entries",,
+3d275d2910d9af554fbb3c88c0a3a8958c7724797ea6e6ecf49c5c306c34572d,POST /api/pwned/public-check,prior public,Missing or invalid request fields rejected with the exact public response.,,
+5206c87e6c95df50c8b083f693be565e5ef00a08422b8b62b69a3953a1b2733a,POST /api/share,new case in mixed batch,"HTTP 400, validation error",,share_plaintext_reveal

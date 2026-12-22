@@ -1,6 +1,6 @@
 # M02 cloud qualification
 
-The initial cloud baseline was `0a3c40ede7835958ac6b6f177a6c9056fdef2e78`. The reviewed clean-checkout repair was published as `ed7fd4820c652b1767b2d24ae3fb9b2842b064f9` on `m02/cloud-qualification`. The testing framework changes below are a subsequent local repair. **M02 remains ACTIVE / HOLD.** [Published qualification branch](https://github.com/shahchirag0721/ZeroKey/tree/m02/cloud-qualification) · [Clean-checkout repair](CODESPACES_CLEAN_CHECKOUT.md)
+The initial cloud baseline was `0a3c40ede7835958ac6b6f177a6c9056fdef2e78`. The reviewed clean-checkout repair was published as `ed7fd4820c652b1767b2d24ae3fb9b2842b064f9` on `m02/cloud-qualification`. The runner repair was published as `273e634` and the native workspace as `453bd86`. **Cloud testing is paused.** Commands below are reference material for a separately resumed session. **M02 remains ACTIVE / HOLD.** [Published qualification branch](https://github.com/shahchirag0721/ZeroKey/tree/m02/cloud-qualification) · [Clean-checkout repair](CODESPACES_CLEAN_CHECKOUT.md)
 
 ## Existing Codespaces evidence
 
@@ -16,6 +16,8 @@ The operator reported 43,854 verified files for inventory SHA-256 `dd3b499d5b11e
 | Heavy browser attempts | A temporary Playwright allowlist edit let the heavy modes reach dispatch. The Firefox 180-second soak had 13,219 MiB before launch, zero cycles, zero samples and `complete: false`. Its prior exit status 0 provides no acceptance evidence. Sandboxed Chromium stopped before application navigation. |
 
 ## Testing framework repair
+
+The [December 23 local review](MILESTONE_REVIEW.md) adds fixture result validation beyond the published runner. Future staged results identify the harness commit, modified state, selected release variant, workload and SHA-256 of the measured file. The wrapper checks those fields against the invocation, inventory, actual file and applicable engine, duration and workload observations. A child pass from modified or unknown source cannot qualify the clean revision. Preserve older and patched receipts unchanged with their provenance. The new code has only local synthetic and syntax evidence.
 
 - PostgreSQL bound its TCP listener to loopback but still attempted to create the default Unix socket lock in `/var/run/postgresql`. The fixture now disables Unix sockets explicitly and attests loopback TCP, role, port, data directory and empty socket directories. Windows preserves detached `pg_ctl` output handles. The disposable Windows PostgreSQL 16 transport test verified correct SCRAM authentication, rejection of an incorrect password and clean shutdown.
 - The launcher and child share one workload registry. A completed browser soak requires six same-document cycles, the requested elapsed duration and actual host, browser and page samples. Performance verifies two repeats, resource samples and the same-account unlock guard. Independent-account capacity verifies both unlocks and can run on Firefox because those assertions use no CDP. Unsupported measurements and resource admission failures exit 2. Other failures exit 1. Fixture diagnostics use redacted JSON in private scratch directories.

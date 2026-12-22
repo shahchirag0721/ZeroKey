@@ -147,10 +147,10 @@ NODE
     export ORG_INTEGRATION_QUEUE_WORKER_ENABLED=false ORG_ROTATION_WORKER_ENABLED=false
     export ZEROKEY_FIXTURE_BROWSER_WASM=true ZEROKEY_FIXTURE_VAULT_RESTORE=true
     case "$mode" in
-      smoke) flags=(--release-smoke); receipt=packaged-http-smoke.json ;;
-      browser) flags=(--browser-lifecycle); receipt=browser-lifecycle-result.json ;;
-      recovery-kit) flags=(--browser-recovery-kit); receipt=browser-lifecycle-result.json ;;
-      backup) flags=(--browser-backup); receipt=browser-backup-result.json ;;
+      smoke) flags=(--release-smoke) ;;
+      browser) flags=(--browser-lifecycle) ;;
+      recovery-kit) flags=(--browser-recovery-kit) ;;
+      backup) flags=(--browser-backup) ;;
       browser-performance|browser-unlock-capacity|auth-http-load) flags=("--$mode") ;;
       browser-memory-soak|auth-http-sustained) flags=("--$mode" "${6:-180}") ;;
     esac
@@ -166,31 +166,7 @@ NODE
       echo "Fixture exited with status $status. Review the redacted JSON receipts under $receipt_dir." >&2
       exit "$status"
     fi
-    node --input-type=module - "$scratch/qualification-result.json" "$expected" <<'NODE'
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-const [, , file, expected] = process.argv;
-const report = JSON.parse(readFileSync(file, 'utf8'));
-assert.equal(report.status, 'passed');
-assert.equal(report.releaseInventorySha256, expected);
-NODE
-    if [[ $mode == browser || $mode == recovery-kit || $mode == backup ]]; then
-      node --input-type=module - "$scratch/$receipt" "$expected" "$readback" "$mode" <<'NODE'
-import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-const [, , file, expected, readback, mode] = process.argv;
-const report = JSON.parse(readFileSync(file, 'utf8'));
-assert.equal(report.passed, true);
-assert.equal(report.releaseInventorySha256, expected);
-if (mode === 'backup') {
-    assert.equal(report.encryptedExportAndDecryption, true);
-} else {
-    assert.ok(report.documentWasmBlocked && report.websiteReadback === readback);
-    assert.deepEqual(report.vaultRestore, { envelopeVersions: [2, 1], decryptedAfterFreshMfa: true });
-    if (mode === 'recovery-kit') assert.ok(report.recoveredWithOfflineReaderKeys && report.rejectedWrongKitAndPassphrase);
-}
-NODE
-    fi
+    node scripts/cloud/verify-m02-receipt.mjs "$scratch" "$expected" "$readback" "$mode" "$engine" "${6:-180}"
     printf 'Verified Linux fixture receipt: %s\n' "$scratch/qualification-result.json"
     ;;
   *) echo 'Usage: bash scripts/cloud/run-m02.sh install|api|rust|redis|stage|chromium-preflight|smoke|browser|recovery-kit|backup|browser-performance|browser-unlock-capacity|browser-memory-soak|auth-http-load|auth-http-sustained [stage SHA256 rust|esm engine seconds]' >&2; exit 2 ;;

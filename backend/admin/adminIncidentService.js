@@ -215,6 +215,8 @@ function serializeIncidentCasesToMetadata(cases) {
 }
 
 function normalizeIncidentRecordFromSqlRow(row) {
+    // Creation defaults must never manufacture an incident from an empty lookup.
+    if (!row || !normalizeIncidentId(row.id)) return null;
     const safe = toObjectOrEmpty(row);
     return normalizeIncidentRecord({
         id: safe.id,

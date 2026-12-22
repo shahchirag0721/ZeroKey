@@ -1,6 +1,6 @@
 # ZeroKey V2 — Unified Rust Architecture, Verification and Execution Roadmap
 
-**Evidence snapshot: 5 December 2026 (IST). Document revision: 3.**
+**Revision 4 · 23 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
 
 **Seedha status:** M01 verified aur closed hai. M02 mein Shared Rust Core, staged WASM bindings aur Windows native workflows ka substantial implementation hai, lekin M02 abhi **ACTIVE / HOLD** hai. M03–M12 planned hain; unka complete implementation claim nahi hai. Production readiness **HOLD** hai.
 
@@ -74,11 +74,11 @@ flowchart LR
 | Order / gate | Concrete action | Required proof before marking done | Current state |
 | --- | --- | --- | --- |
 | Q01 Evidence baseline | Snapshot source, feature flags, lockfiles, generated policy and exact candidate/rollback hashes. Match new native bootstrap, Kit writer and Organization source to receipts. | Source-to-artifact manifest and an explicit tested/untested list. | Fresh workspace and caller manifest, byte-matched readback rebuild, seven retained Windows ABI files and full candidate/rollback trees verified. |
-| Q02 Browser startup | Reproduce Edge and Chrome startup independently on a host retaining the existing memory floor, and collect fault evidence before running crypto. | Each engine reaches the fixture page, with sandbox and normal protections retained. | Higher-headroom retry separated Chrome's restricted Crashpad failure from the native command run that reached the memory floor. Edge exited 0 without navigation in both environments. Browser startup remains open. |
+| Q02 Browser startup | Reproduce Edge and Chrome startup independently on a host retaining the existing memory floor, and collect fault evidence before running crypto. | Each engine reaches the fixture page, with sandbox and normal protections retained. | The corrected runner later passed standalone Edge navigation. Chrome reached the marker but stopped below the RAM floor. The Linux sandbox prevented Chromium startup. Combined release lifecycles remain open. |
 | Q03 Noble candidate | Run the exact Noble 2.4.0 candidate through the combined disposable PostgreSQL/browser lifecycle. | Registration, fresh MFA, unlock, recovery, KDF upgrade, item readback, cancellation and retained 2.0.1 rollback pass on that pair. | The new executable preflight blocked the exact candidate and rollback at 811 MiB and 836 MiB. Separate run receipts pin the expected inventories. Both browser lifecycles remain open. |
 | Q04 Rust staged callers | Qualify actual recovery/KDF/vault callers in a browser with real disposable transport and approved WASM digest. | No verifier fallback on failure, one mutation, authenticated readback, lock/logout/switching, stale rejection and rollback selection. | Packaged HTTP on disposable PostgreSQL and compiled worker evidence are retained for the exact 43,742-file pair. The fixture now captures the package and entry digests, asserts Rust or ESM selection and checks document CSP in the browser. Both fresh runs were blocked before launch. |
-| Q05 Native SDK interoperability | Maintain current isolated native behavior and bindings where needed for website compatibility. | Bidirectional fixtures, identity bindings, issuer/recipient/signature verification, low-order key rejection, cleanup and resource bounds. | Windows native vault and Organization interoperability, C and Kotlin/JVM checks passed. Platform runtime gates remain open. |
-| Q06 Historical corpus | Complete authorized archived-format review using synthetic/minimized copies and unchanged format semantics. | Unicode/UTF-16, whitespace, Base64, non-aligned Argon memory, 256 MiB boundary, legacy nonce, JSON signing, invalid UTF-8 and all preserved envelopes. | Broad synthetic evidence; archive-dependent acceptance still open. |
+| Q05 Native SDK interoperability | Maintain current isolated native behavior and bindings where needed for website compatibility. | Bidirectional fixtures, identity bindings, issuer/recipient/signature verification, low-order key rejection, cleanup and resource bounds. | Earlier Windows native vault and Organization interoperability, C and Kotlin/JVM checks passed. Fresh [locked build and generation](security/zerokey-v2-milestone-02/UNIFFI_REVIEW.md) passed. Platform runtime gates remain open. |
+| Q06 Historical corpus | Complete authorized archived-format review using synthetic/minimized copies and unchanged format semantics. | Unicode/UTF-16, whitespace, Base64, non-aligned Argon memory, 256 MiB boundary, legacy nonce, JSON signing, invalid UTF-8 and all preserved envelopes. | Shared example and synthetic V1 restore checks passed. Independent archive-dependent acceptance remains open. |
 | Q07 Platform and workload | Execute supported browser/device/native matrix and sustained, concurrent and faulted flows. | Target-specific p50/p95/p99 where sample size supports them, CPU/memory/cleanup, queued refusal and no weakened KDF. | Physical Android/iOS, Safari, Apple/native and Linux runtime breadth open. |
 | Q08 Independent and supply-chain review | Review exact Rust, FFI, WASM, provider, offline-reader and paired-release artifacts, and produce SBOM, provenance and trusted signatures. | Independent reviewer findings closed and trusted distribution and complete rollback verified. | Frontend and backend lockfile-based CycloneDX SBOMs and candidate source and asset hashes are available. Independent review, complete cross-platform qualification and approved release signing remain open. |
 | Q09 Activation and closure | Prepare reviewed pair, protected backup/restore and rollback; obtain deployment authorization, then private owner acceptance. | Activated artifact hashes, runtime guards and owner sign-in/MFA/vault/recovery results tied to that release. | Blocked on earlier gates and operational approval. |
@@ -301,7 +301,7 @@ Keep nonextractable browser keys with their host. Avoid moving secrets into WASM
 
 **Status: VERIFIED AND CLOSED, preserved from December 3 acceptance.** Keep native Node Argon2id, exact historical KDF parameters, independent master/recovery wraps, owner data, active MFA, PostgreSQL/Redis protections and backup/restore evidence. Historical incidents remain recorded rather than erased by closure.
 
-**Verification:** prior owner-correlated fresh MFA/session, vault unlock/imported-item decryption, independent wraps, isolated rollback and database restart evidence. [Formal acceptance](../docs/security/zerokey-v2-milestone-01/MILESTONE_01_FINAL_ACCEPTANCE.md). This batch did not repeat private owner checks.
+**Verification:** prior owner-correlated fresh MFA/session, vault unlock/imported-item decryption, independent wraps, isolated rollback and database restart evidence. [Formal acceptance](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md#m01-formal-decision). This batch did not repeat private owner checks.
 
 **Next:** retain the verified baseline and detect concrete regressions during M02. Do not reset owner data to recreate a green baseline.
 
@@ -313,9 +313,9 @@ Keep nonextractable browser keys with their host. Avoid moving secrets into WASM
 
 **Verification:** Q01–Q09, plus known-answer/differential/property/negative/fuzz testing, resource ceilings, stale results, real browser callers, native features and supported-platform matrix. A module becomes authoritative only after responsibility/callers, implementation, historical parity, regressions, resource/serialization cost, custody, supported provider/platform, one-policy authority, fallback/rollback, removal ledger and authorized integration all pass.
 
-**Latest qualification.** Focused disposable handler evidence now covers 85 of 270 API routes. The 44,074-file patched candidate retains its disposable PostgreSQL HTTP receipt. A separately pinned 44,075-file candidate added six dependency patches and passed compiled readback, file integrity and its disposable PostgreSQL HTTP smoke. Both exact browser tracks require current and historical restore decryption through a fresh MFA sign-in. Fresh locked Shared Core, Platform and native Windows dependency graphs resolved. Browser lifecycle, UniFFI resolution, Redis TLS and ACLs, remaining advisories, native fuzzing and operational acceptance remain open. [Qualification evidence](../TEST_RESULTS.md#milestone-02-handler-continuation-and-release-qualification--2026-12-06)
+**Latest qualification.** The [local continuation](security/zerokey-v2-milestone-02/LOCAL_QUALIFICATION.md) brings focused evidence from 85 to all 270 routes. Every route remains partial. The 44,074-file patched candidate retains its disposable PostgreSQL HTTP receipt. A separately pinned 44,075-file candidate added six dependency patches and passed compiled readback, file integrity and its disposable PostgreSQL HTTP smoke. Both exact browser tracks require current and historical restore decryption through a fresh MFA sign-in. Fresh locked Shared Core, Platform and native Windows dependency graphs resolved. Locked Windows UniFFI resolution, compilation and generation passed. Browser lifecycle, Redis TLS and ACLs, platform runtime, remaining advisories, native sanitizers and operational acceptance remain open. [Qualification evidence](../TEST_RESULTS.md#milestone-02-handler-continuation-and-release-qualification--2026-12-06)
 
-The local cloud qualification configuration uses separate Linux artifact identities and retains the six Windows release-track identities. The included-use allowance and zero-dollar budget were verified. GitHub synchronization and cloud execution remain gated on resolution of the confirmed historical credential exposure. [Cloud qualification procedure](security/zerokey-v2-milestone-02/CLOUD_QUALIFICATION.md)
+The historical ref repair and publication of `453bd86` supersede the December 7 synchronization hold. The six Windows tracks retain distinct identities. Linux operator reports, patched harness results and clean revision qualification remain separate. Cloud testing is paused. [Latest gate decisions](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md)
 
 **Exit:** exact reviewed release pair and reader trust, tested rollback/restore, authorized activation, owner acceptance, all mandatory gates resolved. Do not equate “technical section complete” with milestone closure. [Detailed acceptance](../docs/security/zerokey-v2-milestone-02/ACCEPTANCE_MATRIX.md).
 
@@ -326,6 +326,21 @@ The local cloud qualification configuration uses separate Linux artifact identit
 **Verification:** independent entropy inputs, exact codecs and Unicode behavior, interrupted/duplicate registration, concurrent uniqueness, committed profile authentication, fresh MFA/login, exact saved-key custody, V1/V2 reads and explicit migration rollback. Validate registration independently on the backend.
 
 **Exit:** new credentials and Kit are versioned, qualified and explicitly adopted; existing owner keys remain compatible. No silent rotation or reinterpretation of V1.
+
+#### Implementation sequence after authorization
+
+**Planning only.** M02 must first meet its mandatory gates and record formal closure. Obtain a separate decision authorizing M03 before any schema, SDK, registration, key or reader changes. The current V1 signup and recovery flows are the compatibility baseline.
+
+| Order | Proposed work | Evidence required to advance |
+| --- | --- | --- |
+| 1. Freeze the compatibility contract | Inventory V1 readers, host key custody, supported historical input, registration retries and rollback behavior. Define versioned V2 profile, codec and error contracts. | Independent review of supported and unknown versions, Unicode and byte semantics, retained V1 vectors and cancellation boundaries. |
+| 2. Establish client credentials | Generate independent 256-bit Account and Recovery Secrets locally for new profiles. Implement canonical Rust codecs with browser adapter parity, independent root wraps and prepared-key confirmation. | Independent entropy inputs, exact round trips and rejection cases, consistent authenticated root and no plaintext keys in transport, storage logs or telemetry. |
+| 3. Make enrollment atomic | Validate version, identity and profile independently on the backend. Commit one complete account and its enrollment records with uniqueness enforcement. Reconcile an interrupted response against the committed identity before retry. | Concurrent duplicates have one winner. Cancellation and failed validation leave no partial identity. Fresh login and MFA recover the committed profile and decrypt a saved item. |
+| 4. Separate identity scopes | Bind the client identity and Organization member to the correct account and tenant. Require distinct privileged enrollment with no inherited privileges or shared-vault activation. | Wrong-account, wrong-tenant, cancelled and duplicate enrollment checks plus independent role verification. |
+| 5. Qualify Recovery Kit V2 | Introduce a separately versioned writer and offline reader. Keep permanent V1 reading and optional verified export. Confirm the exact saved copy before users rely on it. | Fresh and existing-account recovery, incorrect-file and wrong-passphrase behavior, offline trust, cancellation and preserved V1 recovery. |
+| 6. Gate optional migration | Require explicit owner consent, verified backup and recovery before transition. Preserve issued credentials until an authorized commit, authenticated readback and safe rollback are proven. | Interrupted migration and rollback preserve access and current data. Record independent review, owner acceptance and a separate adoption decision. |
+
+Authentication protocol changes belong to M04. Shared-vault rollout and device product development retain their own milestones. No M03 implementation or test execution has begun.
 
 ### M04 — Authentication and Authorization Engine
 
@@ -521,7 +536,7 @@ The three pasted files were inspected locally. Their hashes below identify the *
 
 | Requirement family | Unified location / preserved detail |
 | --- | --- |
-| Original 12 milestones and their substantive scope | Section 7; existing [master scope](../docs/security/zerokey-v2-milestone-01/ZEROKEY_V2_MASTER_ARCHITECTURE.md). |
+| Original 12 milestones and their substantive scope | Section 7; existing [master scope](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md#m01-formal-decision). |
 | S2 algorithm/key preservation and helper ownership | Sections 5, 8; full registry/key inventory links retained. |
 | S3 sections 1–6: mission, baseline and architecture | Sections 1–5, 10; current/staged/future separated. |
 | S3 sections 7–23: 13 Rust module groups | Section 5 plus each assigned milestone. |
@@ -538,6 +553,8 @@ Important evidence sources: [original audit](../AUDIT_REPORT.md), [remediation t
 Resolve conflicting historical text by preserving it as history and recording the newer artifact-specific result. Do not reuse old “native blocked” notes after the Windows receipt, or old browser passes to claim the newest candidate passed. Source observed without matching receipts remains IMPLEMENTED / QUALIFICATION PENDING.
 
 ## 12. Verification performed for this consolidated file
+
+**December 23 update.** Compared the implementation tracker, acceptance matrix and stored evidence. Fixed receipt validation locally and completed nine new synthetic cases across two batches. No hosted, device, conformance or owner tests ran. [Scope and results](../TEST_RESULTS.md#m02-receipt-validation-and-milestone-review)
 
 **Fresh local checks on 5 December 2026:** Node `v24.23.0`; synthetic data; no database access. Existing compiled WASM artifacts were executed, not rebuilt from the entire current working tree.
 
@@ -573,8 +590,12 @@ Check each command's exit code before proceeding. These commands depend on local
 
 **Not rerun here:** current-source native builds, complete backend/frontend suites, browser/PostgreSQL workflows, physical devices, live owner acceptance, production deployment, independent audit, exhaustive dependency scanning, sustained capacity and real fuzz campaigns. The scoped tests do not certify untested new source. Document/link checks are recorded in `TEST_RESULTS.md` after this file is written.
 
+### Local continuation on 23 December 2026
+
+M02 Q05 through Q08 on `453bd86` with the preserved incoming patch. The [current record](security/zerokey-v2-milestone-02/LOCAL_QUALIFICATION.md) details the small SQLite batches, incident and export fixes, Node/Rust historical cases, Windows UniFFI build and isolated development candidate. There are 57 open advisory IDs against the retained ranges in that candidate. No runtime authority, release promotion or rollback identity changed. Independent review, activation and owner confirmation remain open. Earlier evidence below or above refers only to its stated build.
+
 ### Ongoing update template
 
 For every next batch record: date; milestone/gate; changed files/symbols and source revision/hash; exact artifact/dependency/platform; synthetic test command and result; failure/blocked reason; current authority and rollback; remaining action; independent reviewer coverage; activation/owner decision where applicable. Update this file, `REMEDIATION_TRACKER.md`, `TEST_RESULTS.md` and the relevant detailed acceptance row together.
 
-**Next permitted implementation work:** Q01 evidence reconciliation and Q02–Q07 controlled M02 qualification. **Closure stays HOLD until its actual acceptance gates pass.**
+**Current queue.** Reconcile Q01 evidence, test aligned dependency parents separately and address outstanding M02 scenario dimensions. Cloud execution is paused. M03 remains planning only.

@@ -52,8 +52,8 @@ test('empty, immature, unmeasured and memory-stopped soak results cannot pass', 
     assert.throws(() => verifyWorkloadEvidence(mode, empty));
     assert.throws(() => verifyWorkloadEvidence(mode, { ...empty, stopped: { reason: 'memory' } }), QualificationBlocked);
     const complete = { ...empty, complete: true, activeDurationMs: 180_015, sameDocumentDuringCycles: true,
-        completedCycles: 6, hostSamples: [{ availableMiB: 850 }, { availableMiB: 840 }], phases: Array.from({ length: 6 }, () =>
-            ({ phase: 'settled after logout', browser: { browserWorkingSetBytes: 100 }, page: { heap: { usedSize: 5 } } })) };
+        completedCycles: 6, hostSamples: [{ availableMiB: 850 }, { availableMiB: 840 }], phases: Array.from({ length: 6 }, (_, index) =>
+            ({ phase: 'settled after logout', cycle: index + 1, browser: { browserWorkingSetBytes: 100 }, page: { heap: { usedSize: 5 } } })) };
     assert.doesNotThrow(() => verifyWorkloadEvidence(mode, complete));
     for (const change of [{ activeDurationMs: 179_999 }, { completedCycles: 5 }, { phases: [] }, { hostSamples: [] }, { sameDocumentDuringCycles: false }]) {
         assert.throws(() => verifyWorkloadEvidence(mode, { ...complete, ...change }));
@@ -71,7 +71,9 @@ test('adjacent workloads require real outcomes and retain memory blocks', () => 
     assert.throws(() => verifyWorkloadEvidence(performance, { completedRepeats: 0, resources: [] }));
     assert.throws(() => verifyWorkloadEvidence(performance, { processSamplingErrors: 1 }), QualificationBlocked);
     const auth = selectWorkload({ 'auth-http-load': true });
-    const waves = [1, 5, 10, 25].map(concurrency => ({ concurrency, failures: 0, busy: concurrency === 25 ? 7 : 0 }));
+    const waves = [1, 5, 10, 25].map(concurrency => ({ concurrency, completed: concurrency === 25 ? 18 : concurrency,
+        failures: 0, busy: concurrency === 25 ? 7 : 0, rateLimited: 0, wallMs: 800, minFreeMiB: 850,
+        peakRecoveryWorkers: 1, peakWorkers: Math.min(2, concurrency), peakQueue: 0 }));
     assert.doesNotThrow(() => verifyWorkloadEvidence(auth, { baselineVerified: true, waves }));
     assert.throws(() => verifyWorkloadEvidence(auth, { baselineVerified: true, waves: waves.slice(0, 2) }));
 });

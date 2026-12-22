@@ -1,18 +1,18 @@
 # ZeroKey V2 Milestone 02 acceptance matrix
 
-The cloud runner and hosted evidence are current through December 8, 2026. **COMPLETE** means the stated section requirement is satisfied by cited evidence. **PARTIAL** means implemented or tested in part. **PENDING** means the required result is still open. **BLOCKED** means a specific prerequisite prevents the gate. Source and isolated evidence are distinct from live acceptance.
+Hosted evidence remains at the December 8 checkpoint. The [December 23 local review](MILESTONE_REVIEW.md) reconciles the newer parser workspace, receipt checks and outstanding gates. Cloud testing is paused. The [local continuation](LOCAL_QUALIFICATION.md) records the remaining 185 focused route observations, two Admin fixes, archived-format checks, development dependency candidate and Windows UniFFI build. **COMPLETE** means the stated section requirement is satisfied by cited evidence. **PARTIAL** means implemented or tested in part. **PENDING** means the required result is still open. **BLOCKED** means a specific prerequisite prevents the gate. Source and isolated evidence are distinct from live acceptance.
 
-**Milestone 02 decision** · HOLD. **Production readiness** · HOLD. Milestone 03 has not started.
+**Milestone 02 decision** · ACTIVE / HOLD. **Production readiness** · HOLD. Milestone 03 has not started.
 
-The [implementation tracker](../zerokey-v2-milestone-01/ZEROKEY_V2_IMPLEMENTATION_TRACKER.md) owns overall status and the [reconciled master roadmap](../zerokey-v2-milestone-01/ZEROKEY_V2_MASTER_ARCHITECTURE.md) owns milestone scope. This table supplies the evidence for the active milestone. The [technical disposition](TECHNICAL_COMPLETION.md) maps the open sections to implementation, infrastructure, review, approval and owner acceptance.
+The owner checkout’s implementation tracker and reconciled master roadmap govern overall status and scope. See the [source record and formal closure](MILESTONE_REVIEW.md#m01-formal-decision) and the [qualification roadmap](../../ZEROKEY_V2_UNIFIED_RUST_ROADMAP.md). The [technical disposition](TECHNICAL_COMPLETION.md) separates scoped implementation from operational acceptance.
 
 | Section | Requirement | Status | Evidence and next gate |
 | ---: | --- | --- | --- |
 | 1 | Primary Objective | PARTIAL | Stages E, G and H have source evidence. Full platform and owner acceptance remain open. |
-| 2 | Record Completed Owner Acceptance | COMPLETE | [Milestone 01 final acceptance](../zerokey-v2-milestone-01/MILESTONE_01_FINAL_ACCEPTANCE.md). |
+| 2 | Record Completed Owner Acceptance | COMPLETE | [Milestone 01 final acceptance](MILESTONE_REVIEW.md#m01-formal-decision). |
 | 3 | Milestone 02 Authorization | COMPLETE | Source verification authorized. Deployment authorization remains separate. |
 | 4 | Establish the Actual Current State | COMPLETE | [Runtime and component baseline](CRYPTO_ARCHITECTURE.md). |
-| 5 | Preserve Historical Findings | COMPLETE | Historical findings retained in [Milestone 01 decision](../zerokey-v2-milestone-01/MILESTONE_01_FINAL_ACCEPTANCE.md). |
+| 5 | Preserve Historical Findings | COMPLETE | Historical findings retained in [Milestone 01 decision](MILESTONE_REVIEW.md#m01-formal-decision). |
 | 6 | Use Installed ECC Skills | COMPLETE | Existing audit-remediation and ECC review, implementation and verification workflow used. |
 | 7 | Discover Existing Helpers and Cryptographic Call Sites | COMPLETE | [Three-domain call-site and ownership map](CRYPTO_ARCHITECTURE.md). |
 | 8 | Use Actual Performance Evidence | PARTIAL | Matched Edge/PostgreSQL lifecycle and lock measurements are recorded. Cross-device latency and resource evidence remain open. [Measured workflows](ARGON2_COMPATIBILITY_REFINEMENT.md#measured-application-workflows) |
@@ -49,12 +49,12 @@ The [implementation tracker](../zerokey-v2-milestone-01/ZEROKEY_V2_IMPLEMENTATIO
 | 39 | Matched Benchmark Methodology | PARTIAL | Matched browser derivation and real PostgreSQL lifecycle protocols recorded. Larger browser and mixed-workload samples remain open. |
 | 40 | Complete Browser Compatibility Matrix | PARTIAL | Edge/Chrome and Firefox 153 worker, reader, compiled session lifecycle and fresh MFA passed. Firefox separately passed two-account browser recovery and KDF upgrade in Settings. Windows Playwright WebKit 26.5 passed real MFA and decryption. Safari and physical Android/iOS require target devices. [Firefox lifecycle](../../../runtime/milestone-02-full-firefox-recheck-fb6fac16f1f34c67b26cdf6b4c6a7dbf/browser-lifecycle-result.json) |
 | 41 | Full Application Performance Verification | PARTIAL | Matched Edge/PostgreSQL measurements exist. The current cloud Chromium batch requires a supported sandbox host. Firefox cannot supply the required CDP measurements. Same-context soak and cross-device evidence remain open. [Measured workflows](RESOURCE_QUALIFICATION.md#matched-application-measurements) · [Cloud commands](CLOUD_QUALIFICATION.md#outstanding-heavy-workloads) |
-| 42 | Controlled Server and Mixed-Workload Testing | PARTIAL | The Windows soak stopped at 699.1 MiB. The operator reported 244 of 244 over 180.59 seconds on Codespaces with zero failures or busy responses, and bounded refusal at concurrency 25. The cloud branch's browser unlock capacity and exact runner receipts remain open. [Cloud evidence](CLOUD_QUALIFICATION.md#existing-codespaces-evidence) |
-| 43 | Dependency and Artifact Verification | PARTIAL | The prior 44,057-file package and fixture-signature evidence are preserved. The updated 44,389-file package and Node executable hash passed local verification. Approved signer, independent trust distribution and final activation verification remain open. [Technical disposition](TECHNICAL_COMPLETION.md#release-lineage) |
-| 44 | Permanent Cryptographic Regression Corpus | PARTIAL | Permanent fixtures for Argon2, worker, Recovery Kit and legacy recovery. Expand into full milestone corpus. |
+| 42 | Controlled Server and Mixed-Workload Testing | PARTIAL | The Windows soak stopped at 699.1 MiB. The operator reported 244 of 244 over 180.59 seconds on Codespaces with zero failures or busy responses, and bounded refusal at concurrency 25. The local runner now checks outcomes against actual waves, stops, active time, samples and worker limits. Synthetic receipt cases passed. The original operator receipts, exact runner and browser unlock evidence remain open. [Cloud evidence](CLOUD_QUALIFICATION.md#existing-codespaces-evidence) |
+| 43 | Dependency and Artifact Verification | PARTIAL | The prior 44,057-file package and fixture-signature evidence are preserved. The updated 44,389-file package and Node executable hash passed local verification. The [dependency review](DEPENDENCY_REVIEW.csv) covers 78 IDs. The isolated candidate removes 21 retained range matches and leaves 57 IDs open. Fresh graph assessment, approved signer, independent trust distribution and final activation verification remain open. [Technical disposition](TECHNICAL_COMPLETION.md#release-lineage) |
+| 44 | Permanent Cryptographic Regression Corpus | PARTIAL | Existing permanent fixtures now include [28 synthetic parser inputs](../../../crypto/fuzz/README.md). Three Windows stable replay tests passed. The new [shared examples and archive checks](LOCAL_QUALIFICATION.md#historical-compatibility) passed. Full historical coverage and Linux sanitizer receipts are outstanding. |
 | 45 | Permanent Worker and Operation Regression | PARTIAL | Real packaged worker forced termination, stale-result rejection, restart and same-account tab contention verified in Edge. Distinct account switching and session revocation passed earlier. Wider device coverage remains open. [Current resource report](RESOURCE_QUALIFICATION.md#cleanup-and-reproducibility) |
 | 46 | Performance Regression Protection | PARTIAL | Matched Edge fallback samples for Noble 2.0.1 and 2.4.0 record wall time, CPU, peak working set, private commit and settled memory. Larger sustained runs remain open. [Matched Noble measurements](NOBLE_2_4_0_QUALIFICATION.md#edge-worker-and-resource-comparison) |
-| 47 | Complete Integration Regression | PARTIAL | The earlier 52-command native regression passed across its main run and two reruns. This batch passed 3 affected SQLite suites, PostgreSQL root rotation/restoration, and staged-browser scope, vault and MFA evidence against the current API. Remaining browser and higher-load breadth is open. |
+| 47 | Complete Integration Regression | PARTIAL | The earlier 52-command native regression passed across its main run and two reruns. This batch passed 3 affected SQLite suites, PostgreSQL root rotation/restoration, and staged-browser scope, vault and MFA evidence against the current API. The [focused ledger](FOCUSED_API_RESULTS.csv) brings scoped API evidence to 270/270. Scenario breadth, browser and higher-load evidence remain open. |
 | 48 | Controlled Provider Rollout | PARTIAL | Noble 2.4.0 is pinned in the isolated, verified 44,649-file package. Packaged HTTP and extended PostgreSQL recovery, credential-transition and root-rotation checks passed. The latest combined browser lifecycle stopped at 694 MiB under the 700 MiB guard. Development promotion is pending a passing combined receipt. The 44,389-file rollback and development lockfiles resolve 2.0.1. Approved signing, owner backup and authorized activation remain open. [Staging receipts](NOBLE_2_4_0_QUALIFICATION.md#extended-postgresql-regression-and-remaining-browser-gate) |
 | 49 | Preserve Current Owner Data | COMPLETE | Owner data, active MFA and paused Organization workers are outside these isolated changes. |
 | 50 | Final Owner Acceptance for Milestone 02 | BLOCKED | Requires reviewed operationally approved deployment, then private owner acceptance. |
@@ -73,7 +73,7 @@ The [implementation tracker](../zerokey-v2-milestone-01/ZEROKEY_V2_IMPLEMENTATIO
 
 | Stage | Status | Evidence and remaining work |
 | --- | --- | --- |
-| A · Milestone 01 closure | COMPLETE | [Authoritative acceptance](../zerokey-v2-milestone-01/MILESTONE_01_FINAL_ACCEPTANCE.md). |
+| A · Milestone 01 closure | COMPLETE | [Authoritative acceptance](MILESTONE_REVIEW.md#m01-formal-decision). |
 | B · Architecture discovery | COMPLETE | [Component ownership and domain boundaries](CRYPTO_ARCHITECTURE.md). |
 | C · Matched provider benchmarking | COMPLETE | [Matched primitive evidence](ARGON2_COMPATIBILITY_REFINEMENT.md). Workflow timing belongs to Stage F. |
 | D · Compatibility gate | PARTIAL | Vectors, envelope checks and exact 33-byte context verified. Final candidate/platform breadth remains open. |
@@ -88,15 +88,17 @@ The [implementation tracker](../zerokey-v2-milestone-01/ZEROKEY_V2_IMPLEMENTATIO
 
 ## Section 58 individual completion gates
 
+**11 complete, 7 partial, 1 pending, 1 blocked.** The [current review](MILESTONE_REVIEW.md#m02-decision) separates inherited evidence, operator reports, locally executed checks and missing acceptance.
+
 | Gate | Status | Evidence |
 | --- | --- | --- |
-| Milestone 01 formally closed | COMPLETE | [Live closure](../zerokey-v2-milestone-01/MILESTONE_01_FINAL_ACCEPTANCE.md). |
+| Milestone 01 formally closed | COMPLETE | [Live closure](MILESTONE_REVIEW.md#m01-formal-decision). |
 | Current owner data preserved | COMPLETE | Source and disposable-only verification. |
 | Selected browser provider verified | PARTIAL | Normal build and staged Edge SIMD/Chrome scalar verified. Packaged Firefox matched the native reference with unchanged 33-byte context. Remaining supported-browser and owner release gates open. |
 | Meaningful application-level browser improvement or explicitly accepted baseline | PARTIAL | Equivalent Edge workflows showed gains for login, unlock, recovery and KDF upgrade. Broader performance qualification remains open. |
 | Server native optimization preserved | COMPLETE | Milestone 01 Node 24 provider remains in service. |
 | Cryptographic parameters preserved | COMPLETE | Existing suite and exact content unchanged in current paths. |
-| Historical compatibility | PARTIAL | Historical vectors and recovery verified. End-to-end candidate matrix open. |
+| Historical compatibility | PARTIAL | Shared credential, nonce and signing examples, both V3 grant generations and synthetic V1 restore passed. Independent archive review and end-to-end candidate matrix remain open. |
 | Unified provider architecture | COMPLETE | The scoped provider architecture runs shared policy across browser and Node, with identified platform tests remaining in the browser provider gate. |
 | Refined shared helpers adopted | COMPLETE | Root, Organization framing, signed Organization bytes and scope guards have active callers. Admin audit bytes retain their independent format. |
 | Policy registry enforced | COMPLETE | Root policy binds browser resource admission and server profile validation. Organization shared policy covers the current grant and historical read paths. Future algorithms remain unavailable. |
@@ -107,7 +109,7 @@ The [implementation tracker](../zerokey-v2-milestone-01/ZEROKEY_V2_IMPLEMENTATIO
 | Personal Vault security boundary preserved | COMPLETE | Local keys remain in browser. |
 | Organization contracts and applicable regressions | COMPLETE | Shared signature contract, grant interop/rejection and PostgreSQL tenant selection verified for the authorized foundations. |
 | Admin Console contracts and applicable regressions | COMPLETE | PostgreSQL scoped routes, delegated capability, operational secret custody and disposable no-decrypt/step-up checks establish the current foundation. |
-| All required regressions | PARTIAL | Focused evidence exists. Full matrix pending. |
+| All required regressions | PARTIAL | Focused observations exist on 270/270 routes. All are partial. Full scenario and platform matrix pending. |
 | Actual intended runtime | PENDING | Live application remains on Milestone 01 provider stack. |
 | Required private owner acceptance | BLOCKED | Requires deployment of approved Milestone 02 artifacts. |
 
@@ -148,9 +150,9 @@ The [implementation tracker](../zerokey-v2-milestone-01/ZEROKEY_V2_IMPLEMENTATIO
 
 ## Shared Rust Core expansion gates
 
-The latest handler round added 54 distinct routes across Authentication, account services, Organization, Admin and Sharing. Focused evidence now covers 85 of 270 routes. All rows remain partial. The exact 44,074-file patch retains its packaged PostgreSQL HTTP receipt. A separate 44,075-file candidate passed file integrity, compiled readback and packaged PostgreSQL HTTP checks with six additional dependency patches. Both browser tracks require current and historical restore decryption following fresh MFA. Fresh Shared Core, Platform and native Windows dependency graphs resolved. Browser execution, Redis TLS and ACLs, native fuzzing, UniFFI resolution, and operational acceptance remain open. [Latest evidence and owners](../../../TEST_RESULTS.md#milestone-02-handler-continuation-and-release-qualification--2026-12-06)
+The earlier handler round reached 85 of 270. [Local evidence](LOCAL_QUALIFICATION.md#focused-http-regressions) reconciles another eight retained cases and 177 new disposable cases. All 270 now have focused observations and remain partial. The exact 44,074-file patch retains its packaged PostgreSQL HTTP receipt. A separate 44,075-file candidate passed file integrity, compiled readback and packaged PostgreSQL HTTP checks with six additional dependency patches. Both browser tracks require current and historical restore decryption following fresh MFA. Fresh Shared Core, Platform and native Windows dependency graphs resolved. [UniFFI](UNIFFI_REVIEW.md) resolved and built offline on Windows with both features and generated Kotlin and Swift. Browser execution, Redis TLS and ACLs, native sanitizers, platform execution and operational acceptance remain open. [Latest evidence and owners](../../../TEST_RESULTS.md#milestone-02-handler-continuation-and-release-qualification--2026-12-06)
 
-The first cloud branch and clean-checkout fix are published. The operator reported Codespaces package, Firefox, API and backend capacity evidence. HTTP smoke and Firefox used a patched harness. The permanent runner repairs passed focused local regression and Windows PostgreSQL 16 transport tests. Exact Chromium artifacts, resource measurements and native sanitizer coverage remain open. The latter has no tracked native fuzz target or sanitizer toolchain pin. [Cloud evidence and remaining gates](CLOUD_QUALIFICATION.md)
+The first cloud branch and clean-checkout fix are published. The operator reported Codespaces package, Firefox, API and backend capacity evidence. HTTP smoke and Firefox used a patched harness. The permanent runner repairs passed focused local regression and Windows PostgreSQL 16 transport tests. Exact Chromium artifacts, resource measurements and native sanitizer coverage remain open. Commit `453bd86` added three native targets and pinned `nightly-2026-06-15`. Fixed replay passed on Windows. No Linux sanitizer run is recorded. [Cloud evidence and remaining gates](CLOUD_QUALIFICATION.md)
 
 The December 6 runner correction passed standalone Edge navigation. Chrome reached the marker and was blocked at 599 MiB. All 270 routes now have scoped runtime observations, and all 160 protected writes rejected invalid, expired and revoked sessions with a matching CSRF cookie and header. Complete per-handler verification remains open. The focused grant campaign guided JavaScript mutation with V8 coverage and compared admitted cases to Rust/WASM. The workspace lockfiles now clear both Windows `cross-spawn` advisories, while clean release builds, remaining development dependency findings, native fuzz coverage, Redis TLS/ACL and the four exact browser/PostgreSQL tracks remain open. [Current evidence and disposition](../../../TEST_RESULTS.md#milestone-02-remaining-qualification--2026-12-06)
 

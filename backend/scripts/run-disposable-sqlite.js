@@ -12,6 +12,7 @@ const entryPoints = {
     'totp-login': 'tests/totp-login-check.js',
     'api-policy': 'tests/api-policy-runtime-check.js',
     'api-public': 'tests/api-public-runtime-check.js',
+    'api-m02': 'tests/api-m02-focused.js',
     'api-tenant': 'tests/api-tenant-runtime-check.js',
     'api-personal-vault': 'tests/api-personal-vault-runtime-check.js',
     'api-account-services': 'tests/api-account-services-runtime-check.js',

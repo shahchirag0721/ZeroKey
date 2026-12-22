@@ -1,5 +1,37 @@
 # ZeroKey verification results
 
+## M02 focused local continuation
+
+23 December 2026 · Windows x64 · base `453bd86` · **M01 VERIFIED AND CLOSED · M02 ACTIVE / HOLD**. Cloud testing paused. No M03 implementation. [Detailed record, commands and limitations](docs/security/zerokey-v2-milestone-02/LOCAL_QUALIFICATION.md)
+
+| Scope | Observed result |
+| --- | --- |
+| Preservation | The reviewed 14-file patch was captured separately. The previous 85-route union was reconciled with eight additional retained public observations. The previous receipts remain unchanged. |
+| Local API | Node 22.18.0, `node backend/scripts/run-disposable-sqlite.js api-m02 <case IDs>`, 21 serial batches with at most 12 cases. 177 distinct new cases, 102 individually successful observations from mixed batches and 75 from clean batches. Earlier failures and focused follow-ups retained. [185 route results](docs/security/zerokey-v2-milestone-02/FOCUSED_API_RESULTS.csv). All 270 routes remain partial. |
+| Admin application fixes | Missing lookup returned a synthesized case. Four missing-incident paths now returned 404. A seeded case was found only for its own tenant. Three export paths now use 503 for unavailable signing. All four export checks required refusal without a signer, then a verified signed 200 with an ephemeral signer. |
+| Compatibility | Node 24.23.0 historical script and Rust 1.94.1 integration tests (3/3) passed shared examples and archive byte checks. Three Node archive groups passed including strengthened full-record, normalization, UTF-8 and generation assertions. Synthetic fixtures only. |
+| UniFFI | 127 checksums, 124 Windows nodes, locked all-features debug build with one job and generated Kotlin/Swift sources passed. Generator invocation required the crate directory. [Versions, hashes and limitations](docs/security/zerokey-v2-milestone-02/UNIFFI_REVIEW.md) |
+| Dependency review | Compared all 80 development matches across 78 advisory IDs. In a separate candidate 21 IDs are outside their recorded ranges, 57 remain. Script-free strict installs with npm 10.9.3 verified 243 and 532 development-inclusive packages. Actual development-omitting installs counted 129 and 200 packages with no development entries. Both synthetic tool checks passed. [ID ledger](docs/security/zerokey-v2-milestone-02/DEPENDENCY_REVIEW.csv) |
+
+Node 24.23.0 parsed all 15 changed JavaScript sources. Python syntax, Rust test formatting and Git Bash syntax passed. Initial Gitleaks output flagged 15 adjacent step-up action names and receipt digests in the CSV. Moving the digest column preserved all 185 records and each verified source hash. No scanner configuration or exception was added.
+
+The local review compared the 177 scenarios against the CSV and inspected historical fixtures. This does not fulfill independent assurance. Separate ECC review workflows were unavailable. No release promotion, new cloud, PostgreSQL, Redis, device, browser lifecycle, sanitizer, private owner or production execution. Earlier result counts below remain tied to their original checkpoints.
+
+## M02 receipt validation and milestone review
+
+23 December 2026 · Local changes based on `453bd86` · **ACTIVE / HOLD**. Cloud testing paused. This is a qualification evidence issue affecting sections 24, 26, 41, 42 and 46. A completion flag or wave list could pass without the underlying workload. There is no finding of changed production behavior.
+
+The shared fixture contract now checks the requested duration, response and worker accounting, actual samples, the memory boundaries and both performance repeats. The HTTP workload excludes the final database query from elapsed time. The browser fixture records the engine and release inventory. The launcher links the exact workload file to the source revision, modified state, inventory and candidate or rollback. The Linux wrapper verifies the receipt through [verify-m02-receipt.mjs](scripts/cloud/verify-m02-receipt.mjs). Patched results retain diagnostic value and cannot qualify a clean revision.
+
+| New local evidence | Outcome |
+| --- | --- |
+| Windows, Node 24.24.0, first six synthetic cases in `scripts/cloud/verify-m02-receipt.test.mjs` | 6 passed at the initial edit. Covered HTTP outcome and duration mismatches, capacity accounting, browser measurements, source and receipt mismatches, release and browser identity, and functional checks. |
+| Windows, repository Node 24.23.0, `node --test --test-name-pattern="^strict qualification" scripts/cloud/verify-m02-receipt.test.mjs` | 3 new cases passed after follow-up review. Covered patched sources, canonical names, smoke CSP, unavailable worker telemetry, duplicate cycles and missing repeat measurements. Earlier cases were not repeated. |
+| Final syntax checks on this edit | Node 24.23.0 parsed the seven changed or new JS files. Git Bash syntax check passed for `scripts/cloud/run-m02.sh`. |
+| Existing evidence reconciliation | Read eight saved disposable API reports under the full checkout's `runtime/m02-deep` and `runtime/m02-deep-completion`. The union of their evidence keys matched 85 distinct method and route pairs in `runtime/m02-deep/api-coverage.csv`. All 270 ledger rows are partial. No handler was re-executed. |
+
+The review compared the receipt producers with the new checks. Independent release review is outstanding. No new cloud, PostgreSQL, Redis, browser, conformance, platform, sanitizer, production or owner checks ran. A synthetic receipt test does not qualify a workload. See the [gate reconciliation](docs/security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md).
+
 ## M02 native parser workspace · ACTIVE / HOLD
 
 The release gate lacked a tracked native harness. Reviewed the three entry points, shared checks, generator, seed bytes, manifest, tooling and lock in [crypto/fuzz](crypto/fuzz/README.md). Added binary checkout rules, stricter inventory checks and fixed replay. No production manifest or lock changed.

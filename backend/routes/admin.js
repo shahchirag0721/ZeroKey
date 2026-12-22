@@ -3553,7 +3553,7 @@ router.get(
         if (!signResult.ok) {
             return errorResponse(
                 res,
-                500,
+                503,
                 signResult.error || 'Compliance export signing is not configured.',
                 signResult.code || 'ADMIN_REPORT_COMPLIANCE_EXPORT_SIGNING_NOT_CONFIGURED'
             );
@@ -4462,7 +4462,7 @@ router.get(
         if (!signResult.ok) {
             return errorResponse(
                 res,
-                500,
+                503,
                 signResult.error || 'Incident export signing is not configured.',
                 signResult.code || 'ADMIN_INCIDENT_EXPORT_SIGNING_NOT_CONFIGURED'
             );
@@ -5880,7 +5880,7 @@ router.get(
         if (!signResult.ok) {
             return errorResponse(
                 res,
-                500,
+                503,
                 signResult.error || 'Access review export signing is not configured.',
                 signResult.code || 'ADMIN_ACCESS_REVIEW_EXPORT_SIGNING_NOT_CONFIGURED'
             );

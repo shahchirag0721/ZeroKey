@@ -1,5 +1,21 @@
 # ZeroKey remediation tracker
 
+### M02 local continuation · 2026-12-23
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. [Section 58](docs/security/zerokey-v2-milestone-02/ACCEPTANCE_MATRIX.md#section-58-individual-completion-gates) remains 11 complete, seven partial, one pending and one blocked. Cloud testing paused. M03 has not started.
+
+- **Admin incident correctness, medium.** The SQL reader applied creation defaults to an absent result. `backend/admin/adminIncidentService.js` now returns null on a missing row or ID. Missing lookups and tenant-bound existing reads passed on disposable SQLite.
+- **Admin signing availability, low.** Three `backend/routes/admin.js` export paths reported internal failure for absent configuration. They now return 503 consistently. Both absent and ephemeral signer assertions passed. No unsigned export or weaker control was introduced.
+- **Regression evidence, partial.** The [focused results](TEST_RESULTS.md#m02-focused-local-continuation) reconcile the remaining 85 Organization, 74 Admin and 26 other routes. Each of 270 has scoped evidence. Positive state transitions, member roles, faults and concurrency remain incomplete. Shared Unicode, legacy envelopes, damaged-copy behavior and synthetic V1 decryption passed. Independent corpus review and exact-release restores remain mandatory.
+- **Build and supply chain, open.** The locked Windows UniFFI build and generator passed. Swift and device runtime remain open. The [development candidate](docs/security/zerokey-v2-milestone-02/LOCAL_QUALIFICATION.md#dependency-dispositions) resolves 21 recorded IDs in isolation. Of 57 remaining, eight are high. Preserve existing artifacts and assess an aligned Prisma graph, Chevrotain and minimatch parents with new locks, inventory, SBOM and independent review before promotion.
+- **Next local action.** Reconcile any available original operator receipts and qualify the isolated parent dependency changes. Keep [all other gates](docs/security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md#implementation-and-remaining-gates), including native sanitizer evidence, trust, recovery, runtime and owner acceptance, open. Earlier entries reflect their original checkpoints.
+
+### Milestone review · 2026-12-23
+
+- M01 formally closed on December 3. M02 remains **ACTIVE / HOLD** with 11 of 20 section 58 gates complete, seven partial, intended runtime pending and private acceptance blocked. Production readiness remains **HOLD**. [Acceptance review](docs/security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md)
+- Incomplete HTTP or browser measurements could be mistaken for qualification. Tightened the local fixture contract and linked future results to source and artifact identity. Nine new synthetic checks passed in two batches. No previously passed workload was repeated. Cloud testing is paused and existing evidence is preserved. [Local verification](TEST_RESULTS.md#m02-receipt-validation-and-milestone-review)
+- Reconcile the original operator receipts first. The 185 routes without focused evidence and the still-partial 85 need targeted coverage. Retain the intended deployment, trust and owner gates. [M03 roadmap](docs/ZEROKEY_V2_UNIFIED_RUST_ROADMAP.md#m03--registration-and-identity-foundation) is planning only and requires M02 closure plus separate authorization.
+
 ### Milestone 02 cloud runner remediation · 2026-12-08
 
 - The owner reported successful package, Firefox, Recovery Kit, encrypted backup, API and backend capacity runs in Codespaces. HTTP smoke and Firefox used a temporary TCP-only fixture repair. Sustained auth completed 244 of 244 requests in 180.59 seconds. At concurrency 25, 18 finished and 7 returned bounded busy responses. [Inventory and provenance](docs/security/zerokey-v2-milestone-02/CLOUD_QUALIFICATION.md#existing-codespaces-evidence)
