@@ -1,5 +1,16 @@
 # ZeroKey verification results
 
+## M02 aligned dependencies and additional local checks
+
+23 December 2026 IST · Local Windows work based on `09027d9` · **ACTIVE / HOLD**. [Detailed evidence and commands](docs/security/zerokey-v2-milestone-02/ALIGNED_QUALIFICATION.md) · [Inventory and per-ID reconciliation](docs/security/zerokey-v2-milestone-02/ALIGNED_RESULTS.json)
+
+- Node 22.18.0 and npm 10.9.3. Strict peer resolution passed after correcting the React type pair. Both installed tool graphs and separate runtime graphs passed lockfile policy. Four CycloneDX 1.5 SBOMs produced. The original development candidate and release inputs are preserved.
+- Two normal development-omitting installs included 130 backend and two frontend optional peer entries. Separate projected installs passed physical exclusion, required package checks and dependency listing with 132 and 200 packages. The fresh 740-name range lookup matched two backend build IDs and zero runtime IDs. No promotion.
+- Prisma 7.10.1 generated SQLite and PostgreSQL clients with the exact aligned locks. An empty SQL response was treated as a failed comparison. Explicit local datasource configuration produced matching SQL hashes against 7.4.2. Both disposable database readback, write and forced transaction rollback checks passed. No owner data or existing database used.
+- In-memory Vite 7.3.8 build passed after correcting the virtual input path. TypeScript ESLint and library checks passed. Node watch restarted an isolated synthetic script. No frontend server or full website build.
+- `node backend/scripts/run-disposable-sqlite.js api-m02-roles` passed 15 HTTP checks and six expected events on the checkout graph. Node 24.23.0 ran `frontend/scripts/verify-m02-historical-edge.mjs`. Both groups passed. No full conformance or route replay.
+- No hosted workload, sanitizer, release deployment, device or private acceptance run. Independent review pending. Separate ECC workflows unavailable. Earlier results below remain historical.
+
 ## M02 focused local continuation
 
 23 December 2026 · Windows x64 · base `453bd86` · **M01 VERIFIED AND CLOSED · M02 ACTIVE / HOLD**. Cloud testing paused. No M03 implementation. [Detailed record, commands and limitations](docs/security/zerokey-v2-milestone-02/LOCAL_QUALIFICATION.md)

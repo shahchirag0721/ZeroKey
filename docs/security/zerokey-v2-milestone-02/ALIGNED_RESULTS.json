@@ -1,0 +1,163 @@
+{
+  "base": "09027d9845395be7c34f7ddf1a525f87d71c4fb3",
+  "inputs": {
+    "intermediate": {
+      "date": "Tue, 22 Dec 2026 20:26:31 GMT",
+      "publicNames": 745,
+      "receiptSHA256": "2cdfd77061ca382392e9ece0aa9d2297e415b2967b6c492052a43f4fec8369a7",
+      "reports": [
+        "GHSA-7589-6fvf-x4pw",
+        "GHSA-c859-jr93-m5j4",
+        "GHSA-f763-mv98-7rv9",
+        "GHSA-g3hv-75wg-m249",
+        "GHSA-p4f5-76q4-ffq7",
+        "GHSA-rfgr-cjwv-66j6"
+      ]
+    },
+    "aligned": {
+      "date": "Tue, 22 Dec 2026 20:28:45 GMT",
+      "publicNames": 740,
+      "receiptSHA256": "e8d3d76c41d38fa8a12dd9def673ad74127ec7f8288372bcf232a071a320c983",
+      "reports": [
+        "GHSA-7589-6fvf-x4pw",
+        "GHSA-f763-mv98-7rv9"
+      ]
+    }
+  },
+  "graphs": {
+    "frontend": {
+      "checked": 583,
+      "sbomComponents": 583,
+      "matched": [],
+      "manifestSHA256": "16fb5b49b0177e4c20457762f57cc26f44b51bb541d41f63021e60a484f61a6d",
+      "lockSHA256": "d7fe1357d832af0ea332f39166a9d5614a075682e1ea21d2a48807102a511894",
+      "sbomSHA256": "291de1023349dd2d1d111375459bb24a456c885fd3b36d91bffef3b75e8a5430",
+      "installedWindows": 534
+    },
+    "backend": {
+      "checked": 263,
+      "sbomComponents": 263,
+      "matched": [
+        {
+          "name": "effect",
+          "path": "node_modules/effect",
+          "version": "3.20.0",
+          "url": "https://github.com/advisories/GHSA-7589-6fvf-x4pw",
+          "severity": "high",
+          "range": "<=3.22.0"
+        },
+        {
+          "name": "mysql2",
+          "path": "node_modules/mysql2",
+          "version": "3.24.4",
+          "url": "https://github.com/advisories/GHSA-f763-mv98-7rv9",
+          "severity": "high",
+          "range": "<=3.24.6"
+        }
+      ],
+      "manifestSHA256": "7c914a5d77ef20d82483deea96242906ef0bf33baef84335cca818c521206bea",
+      "lockSHA256": "6ef08832713129a146b46490ebcc0a2fcbb72598ab4cdeaecde26fec1a4e744b",
+      "sbomSHA256": "8dea246093927adc004f49f3263595b5aad2056b73325afa1e9b76a4f996bc04",
+      "installedWindows": 263
+    },
+    "runtime-frontend": {
+      "checked": 200,
+      "sbomComponents": 200,
+      "matched": [],
+      "manifestSHA256": "24d16cd6775ff922bcb4eb18ea96af2af260ab791dc2d37cfa0c367cc763b25e",
+      "lockSHA256": "7ac16b7f8f1ace2de32f5520d1de3a65ccbf778b1a2a3cca6cf68131533cc903",
+      "sbomSHA256": "d690438927faca05d5e40a657b789944f447e4987c3371a8829270d770953865",
+      "installedWindows": 200
+    },
+    "runtime-backend": {
+      "checked": 132,
+      "sbomComponents": 132,
+      "matched": [],
+      "manifestSHA256": "482a5fd031c823367f23beab274d5b94ae0f59869b0404f7e7580534785e482e",
+      "lockSHA256": "dbbda52c1e0b55e4a08362c6730b52b4e6f46624062a1b4c5dd9afc889ddf33b",
+      "sbomSHA256": "7c4abbfd628014bc155d4b5565de6199ebe1db1d2b81d429ba005dc058c92813",
+      "installedWindows": 132
+    }
+  },
+  "retainedAdvisoryLedgerSHA256": "92d8e8b43a0d3ab121ceb013b9690dfe2b6ebb3a65266fd07d72ef553a9faad9",
+  "retainedIDs": {
+    "GHSA-23c5-xmqv-rm74": "OUTSIDE RETAINED RANGE",
+    "GHSA-26pp-8wgv-hjvm": "ABSENT",
+    "GHSA-2gcr-mfcq-wcc3": "ABSENT",
+    "GHSA-38f7-945m-qr2g": "OUTSIDE RETAINED RANGE",
+    "GHSA-3f6p-5ww8-9rcr": "OUTSIDE RETAINED RANGE",
+    "GHSA-3gg2-335m-rxc6": "ABSENT",
+    "GHSA-3hrh-pfw6-9m5x": "ABSENT",
+    "GHSA-3jxr-9vmj-r5cp": "OUTSIDE RETAINED RANGE",
+    "GHSA-3ppc-4f35-3m26": "OUTSIDE RETAINED RANGE",
+    "GHSA-458j-xx4x-4375": "ABSENT",
+    "GHSA-46wx-v44x-9hh2": "ABSENT",
+    "GHSA-4h7h-rv7c-7m2v": "ABSENT",
+    "GHSA-4m76-xfj5-7975": "ABSENT",
+    "GHSA-4x5r-pxfx-6jf8": "OUTSIDE RETAINED RANGE",
+    "GHSA-5pq2-9x2x-5p6w": "ABSENT",
+    "GHSA-5qjj-4xww-7phc": "OUTSIDE RETAINED RANGE",
+    "GHSA-69xw-7hcm-h432": "ABSENT",
+    "GHSA-6g55-p6wh-862q": "OUTSIDE RETAINED RANGE",
+    "GHSA-6j4f-fj2g-mc7p": "OUTSIDE RETAINED RANGE",
+    "GHSA-6wqw-2p9w-4vw4": "ABSENT",
+    "GHSA-73wf-gq98-2v4g": "OUTSIDE RETAINED RANGE",
+    "GHSA-7589-6fvf-x4pw": "OPEN",
+    "GHSA-79qm-7rj5-m7r9": "ABSENT",
+    "GHSA-7r86-cg39-jmmj": "OUTSIDE RETAINED RANGE",
+    "GHSA-88fw-hqm2-52qc": "ABSENT",
+    "GHSA-8j4g-w8fx-2239": "ABSENT",
+    "GHSA-92pp-h63x-v22m": "ABSENT",
+    "GHSA-9r54-q6cx-xmh5": "ABSENT",
+    "GHSA-9vqf-7f2p-gf9v": "ABSENT",
+    "GHSA-c83g-rgw3-j3cx": "OUTSIDE RETAINED RANGE",
+    "GHSA-c859-jr93-m5j4": "OUTSIDE RETAINED RANGE",
+    "GHSA-crvj-82cr-hjcx": "ABSENT",
+    "GHSA-f23p-vx2j-j53r": "ABSENT",
+    "GHSA-f577-qrjj-4474": "ABSENT",
+    "GHSA-f886-m6hf-6m8v": "OUTSIDE RETAINED RANGE",
+    "GHSA-frvp-7c67-39w9": "ABSENT",
+    "GHSA-fxqj-rqcc-2cmp": "OUTSIDE RETAINED RANGE",
+    "GHSA-g3hv-75wg-m249": "OUTSIDE RETAINED RANGE",
+    "GHSA-g6gw-c38x-mqfc": "ABSENT",
+    "GHSA-ggr8-5vv4-36mx": "OUTSIDE RETAINED RANGE",
+    "GHSA-gq3j-xvxp-8hrf": "ABSENT",
+    "GHSA-gqvv-2mrq-wpjv": "ABSENT",
+    "GHSA-h7mg-cq63-vhpq": "ABSENT",
+    "GHSA-hm8q-7f3q-5f36": "ABSENT",
+    "GHSA-hxh3-vqpv-xpqv": "ABSENT",
+    "GHSA-j6c9-x7qj-28xf": "ABSENT",
+    "GHSA-jpvv-r467-5p4w": "ABSENT",
+    "GHSA-jxxr-4gwj-5jf2": "OUTSIDE RETAINED RANGE",
+    "GHSA-mh99-v99m-4gvg": "OUTSIDE RETAINED RANGE",
+    "GHSA-mrhx-c7xc-m3w5": "OUTSIDE RETAINED RANGE",
+    "GHSA-mw96-cpmx-2vgc": "OUTSIDE RETAINED RANGE",
+    "GHSA-p498-v437-472g": "OUTSIDE RETAINED RANGE",
+    "GHSA-p6xx-57qc-3wxr": "ABSENT",
+    "GHSA-p77w-8qqv-26rm": "ABSENT",
+    "GHSA-q2hr-2g5m-vwhr": "OUTSIDE RETAINED RANGE",
+    "GHSA-q5qw-h33p-qvwr": "ABSENT",
+    "GHSA-qhr7-859c-m2p7": "OUTSIDE RETAINED RANGE",
+    "GHSA-qp7p-654g-cw7p": "ABSENT",
+    "GHSA-qx2v-qp2m-jg93": "OUTSIDE RETAINED RANGE",
+    "GHSA-r28c-9q8g-f849": "OUTSIDE RETAINED RANGE",
+    "GHSA-r354-f388-2fhh": "ABSENT",
+    "GHSA-r5fr-rjxr-66jc": "OUTSIDE RETAINED RANGE",
+    "GHSA-r5rp-j6wh-rvv4": "ABSENT",
+    "GHSA-rgw5-rvv9-x895": "OUTSIDE RETAINED RANGE",
+    "GHSA-rgwj-5xj2-c3m3": "OUTSIDE RETAINED RANGE",
+    "GHSA-rv63-4mwf-qqc2": "ABSENT",
+    "GHSA-v8w9-8mx6-g223": "ABSENT",
+    "GHSA-w332-q679-j88p": "ABSENT",
+    "GHSA-w62v-xxxg-mg59": "ABSENT",
+    "GHSA-wc8c-qw6v-h7f6": "ABSENT",
+    "GHSA-wgpf-jwqj-8h8p": "ABSENT",
+    "GHSA-wmmm-f939-6g9c": "ABSENT",
+    "GHSA-wwfh-h76j-fc44": "ABSENT",
+    "GHSA-xf4j-xp2r-rqqx": "ABSENT",
+    "GHSA-xgm2-5f3f-mvvc": "ABSENT",
+    "GHSA-xpcf-pg52-r92g": "ABSENT",
+    "GHSA-xrhx-7g5j-rcj5": "ABSENT",
+    "GHSA-xxjr-mmjv-4gpg": "OUTSIDE RETAINED RANGE"
+  }
+}

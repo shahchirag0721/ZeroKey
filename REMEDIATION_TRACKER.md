@@ -1,5 +1,13 @@
 # ZeroKey remediation tracker
 
+### M02 aligned dependency review · 2026-12-23
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. M03 has not started. Section 58 remains 11 complete, seven partial, one pending and one blocked. [Local results](TEST_RESULTS.md#m02-aligned-dependencies-and-additional-local-checks)
+
+- **Critical development-server finding.** Retained Vite 7.3.7 is affected by [GHSA-p4f5-76q4-ffq7](https://github.com/advisories/GHSA-p4f5-76q4-ffq7). Avoid network exposure. Only the isolated aligned candidate has the tested 7.3.8 fix. Full website and release qualification remain pending.
+- **High build dependency and isolation risk.** In the aligned candidate, npm optional peer installation included Prisma CLI and both flagged tools even with development dependencies omitted. [Runtime projection](scripts/m02-runtime-snapshot.mjs) and fresh separate installs verified their absence. Of the earlier 78 IDs, 77 no longer match. Effect 3.20.0 and a newly reported mysql2 3.24.4 match remain pinned by Prisma tooling. Keep both open. Require compatible parent resolution and independent packaging review.
+- **Regression scope.** Additional role-based group mutations, historical backup edge cases and 7.4.2 to 7.10.1 disposable database readback passed with no new application defect. [Commands and limitations](docs/security/zerokey-v2-milestone-02/ALIGNED_QUALIFICATION.md). Prioritize reviewing the package split, missing source receipts and remaining local behaviors. Cloud testing paused. Independent release, platform, sanitizer, runtime and owner gates unchanged.
+
 ### M02 local continuation · 2026-12-23
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. [Section 58](docs/security/zerokey-v2-milestone-02/ACCEPTANCE_MATRIX.md#section-58-individual-completion-gates) remains 11 complete, seven partial, one pending and one blocked. Cloud testing paused. M03 has not started.

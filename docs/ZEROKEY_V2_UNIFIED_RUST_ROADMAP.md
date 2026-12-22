@@ -594,8 +594,12 @@ Check each command's exit code before proceeding. These commands depend on local
 
 M02 Q05 through Q08 on `453bd86` with the preserved incoming patch. The [current record](security/zerokey-v2-milestone-02/LOCAL_QUALIFICATION.md) details the small SQLite batches, incident and export fixes, Node/Rust historical cases, Windows UniFFI build and isolated development candidate. There are 57 open advisory IDs against the retained ranges in that candidate. No runtime authority, release promotion or rollback identity changed. Independent review, activation and owner confirmation remain open. Earlier evidence below or above refers only to its stated build.
 
+### Dependency and fixture continuation on 23 December 2026
+
+M02 Q06 through Q08 on `09027d9`. The [aligned review](security/zerokey-v2-milestone-02/ALIGNED_QUALIFICATION.md) records stricter runtime installation isolation, Prisma 7.10.1 readback and transaction rollback against 7.4.2 on fresh SQLite and PostgreSQL 16.12, group write coverage and V1 archive edges. Two high build-tool advisories remain. No active release or production changes. Independent review and acceptance are outstanding.
+
 ### Ongoing update template
 
 For every next batch record: date; milestone/gate; changed files/symbols and source revision/hash; exact artifact/dependency/platform; synthetic test command and result; failure/blocked reason; current authority and rollback; remaining action; independent reviewer coverage; activation/owner decision where applicable. Update this file, `REMEDIATION_TRACKER.md`, `TEST_RESULTS.md` and the relevant detailed acceptance row together.
 
-**Current queue.** Reconcile Q01 evidence, test aligned dependency parents separately and address outstanding M02 scenario dimensions. Cloud execution is paused. M03 remains planning only.
+**Current queue.** Reconcile Q01 evidence, resolve the remaining Prisma tooling advisories, verify package isolation and address outstanding M02 scenario dimensions. Cloud execution is paused. M03 remains planning only.
