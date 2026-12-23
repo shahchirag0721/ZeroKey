@@ -58,7 +58,7 @@ node scripts/prepare-m02-api-runtime.mjs $aligned $stage
 if ($LASTEXITCODE) { throw 'Verification failed' }
 ```
 
-For the checkout use `$PWD.Path` as the root. For the verified separate install use `$stage`. This example runs only `retries`. The other selectors are `secrets` and `members`. Each invocation uses PostgreSQL locally. The last command is the separate SQLite parity check.
+For the checkout use `$PWD.Path` as the root. For the verified separate install use `$stage`. This example runs only `retries`. The original additional selectors are `secrets` and `members`. The [later batch](INVITE_PASSKEY.md) adds `invites`, `closed` and `passkeys`. Each invocation uses PostgreSQL locally. The last command is the separate SQLite parity check.
 
 ```powershell
 function Invoke-M02LocalScenario([string]$root, [string]$scenario) {

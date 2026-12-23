@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## M02 invitation and passkey workflows
+
+23 December 2026 IST, Windows x64, modified `20fd9db`. **ACTIVE / HOLD**. [Scenarios and commands](docs/security/zerokey-v2-milestone-02/INVITE_PASSKEY.md) and [evidence](docs/security/zerokey-v2-milestone-02/INVITE_PASSKEY_RESULTS.json).
+
+- Confirmed a stale passkey removal reported success in a controlled two-session interleaving. After the scoped delete-count check, only one request succeeded and one event was recorded.
+- Across three new workflows, 44 checks each on checkout SQLite, checkout PostgreSQL and separately installed Prisma 7.10.1 PostgreSQL met the assertions. The 132 HTTP observations include expected denials. Passkey ceremonies and actual grant delivery were outside the test.
+- Six offline scanner tests and three CLI checks passed. A combined lookup across four locks reported 57 distinct matches. Both aligned tool findings occur in that set. The separate 132-package runtime and frontend had zero matches at lookup time. Release gates are unchanged.
+
 ## M02 PostgreSQL API and Prisma runtime comparison
 
 23 December 2026 IST, Windows x64, modified `c7acf97`. **ACTIVE / HOLD**. [Execution and commands](docs/security/zerokey-v2-milestone-02/POSTGRESQL_API.md) and [results](docs/security/zerokey-v2-milestone-02/POSTGRESQL_API_RESULTS.json).

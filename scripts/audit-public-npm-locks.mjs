@@ -1,61 +1,43 @@
-import { createHash } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { readFile, realpath } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { audit, endpoint, inventory } from './npm-advisory-report.mjs';
 
-const endpoint = 'https://registry.npmjs.org/-/npm/v1/security/advisories/bulk';
-const require = createRequire(new URL('../frontend/package.json', import.meta.url));
-const semver = require('semver');
-const root = process.argv[2] ? resolve(process.argv[2]) : fileURLToPath(new URL('..', import.meta.url));
-const projects = {};
-const packages = new Map();
+const root = fileURLToPath(new URL('..', import.meta.url));
+const [arg, aligned, projected, ...extra] = process.argv.slice(2);
 
-for (const project of ['frontend', 'backend']) {
-  const bytes = await readFile(resolve(root, project, 'package-lock.json'));
-  const entries = [];
-  let excluded = 0;
-  for (const [path, entry] of Object.entries(JSON.parse(bytes).packages)) {
-    if (!path) continue;
-    const name = entry.name ?? path.slice(path.lastIndexOf('node_modules/') + 'node_modules/'.length);
-    if (!/^(@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(name) || !semver.valid(entry.version)
-      || !entry.resolved?.startsWith('https://registry.npmjs.org/') || !entry.integrity) {
-      excluded++;
-      continue;
-    }
-    entries.push({ name, version: entry.version, devOnly: entry.dev === true, path });
-    if (!packages.has(name)) packages.set(name, new Set());
-    packages.get(name).add(entry.version);
-  }
-  projects[project] = { lockSha256: createHash('sha256').update(bytes).digest('hex'), entries, excluded };
+async function load(dir, expected) {
+  const project = inventory(await readFile(join(dir, 'package-lock.json')));
+  if (expected && project.lockSha256 !== expected) throw new Error('unreviewed-comparison-lock');
+  return project;
 }
 
-const payload = Object.fromEntries([...packages].map(([name, versions]) => [name, [...versions].sort()]));
+async function candidate(path, pattern) {
+  if (!path) throw new Error('missing-comparison-directory');
+  const dir = await realpath(path);
+  if (resolve(path) !== dir || dirname(dir) !== await realpath(join(root, 'runtime')) || !pattern.test(basename(dir))) {
+    throw new Error('invalid-comparison-directory');
+  }
+  return join(dir, 'backend');
+}
+
 try {
-  const response = await fetch(endpoint, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload),
-    redirect: 'error', signal: AbortSignal.timeout(15_000),
-  });
-  if (!response.ok) throw new Error(`registry-http-${response.status}`);
-  const advisories = await response.json();
-  if (!advisories || typeof advisories !== 'object' || Array.isArray(advisories)) throw new Error('invalid-registry-result');
-  const results = Object.fromEntries(Object.entries(projects).map(([project, { entries, ...meta }]) => {
-    const matches = new Map();
-    for (const entry of entries) {
-      for (const advisory of advisories[entry.name] ?? []) {
-        if (!semver.validRange(advisory.vulnerable_versions)) throw new Error('invalid-advisory-range');
-        if (!semver.satisfies(entry.version, advisory.vulnerable_versions, { includePrerelease: true })) continue;
-        const key = `${advisory.id}:${entry.name}:${entry.version}`;
-        const devOnly = entry.devOnly && (matches.get(key)?.devOnly ?? true);
-        const paths = [...(matches.get(key)?.paths ?? []), entry.path];
-        matches.set(key, { name: entry.name, version: entry.version, paths, devOnly, id: advisory.id, severity: advisory.severity,
-          url: advisory.url, affected: advisory.vulnerable_versions });
-      }
-    }
-    return [project, { ...meta, entries: entries.length, affected: [...matches.values()] }];
-  }));
-  console.log(JSON.stringify({ status: 'completed', endpoint, packagesSubmitted: packages.size, results }, null, 2));
+  const compare = arg === '--m02-comparison';
+  if (extra.length || (!compare && (aligned || projected || arg?.startsWith('--')))) throw new Error('invalid-arguments');
+  const projects = {};
+  const base = compare || !arg ? root : resolve(arg);
+  for (const name of ['frontend', 'backend']) projects[name] = await load(join(base, name));
+  if (compare) {
+    const record = join(root, 'docs/security/zerokey-v2-milestone-02/ALIGNED_RESULTS.json');
+    const { graphs } = JSON.parse(await readFile(record));
+    projects.tools = await load(await candidate(aligned, /^m02-aligned-[a-zA-Z0-9]+$/), graphs.backend.lockSHA256);
+    projects.runtime = await load(await candidate(projected, /^m02-api-runtime-[a-zA-Z0-9]+$/), graphs['runtime-backend'].lockSHA256);
+  }
+  const report = await audit(projects);
+  console.log(JSON.stringify(report, null, 2));
+  if (report.status !== 'completed') process.exitCode = 2;
 } catch (error) {
-  console.log(JSON.stringify({ status: 'blocked', endpoint, error: error.cause?.code ?? error.message }));
+  const reason = error instanceof SyntaxError ? 'invalid-json' : error.cause?.code ?? error.code ?? error.message;
+  console.log(JSON.stringify({ status: 'blocked', endpoint, error: reason }));
   process.exitCode = 2;
 }

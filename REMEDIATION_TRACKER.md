@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 invitation and passkey review - 2026-12-23
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. No M03 work. [Evidence](TEST_RESULTS.md#m02-invitation-and-passkey-workflows) and [findings](docs/security/zerokey-v2-milestone-02/INVITE_PASSKEY.md).
+
+| Finding | Result and open work |
+| --- | --- |
+| Q07 P1 passkey removal history | The DELETE handler ignored a zero-row write after a competing removal. Conditional success and event count verified with separate fixture grants on both databases. No change to disabled WebAuthn ceremonies. |
+| Q07 organization scenarios | Bootstrap, invite scope, acceptance, expiry, cancellation and rejection checks passed across three configurations. Grant delivery, broader role checks and device evidence remain open. |
+| Q08 P2 advisory report | Reject malformed package rows, report exclusions, preserve ranges and count distinct URLs. The current four-lock review retains 57 IDs including two on aligned tools. Keep exact parent pins pending a compatible fix or reviewed migration. |
+
 ### M02 PostgreSQL API qualification - 2026-12-23
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. M03 has not started. Cloud paused. [Test results](TEST_RESULTS.md#m02-postgresql-api-and-prisma-runtime-comparison) and [scope and implementation](docs/security/zerokey-v2-milestone-02/POSTGRESQL_API.md).

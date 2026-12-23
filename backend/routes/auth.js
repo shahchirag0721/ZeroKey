@@ -1906,16 +1906,20 @@ router.delete('/passkeys/:passkeyId', auth, requireStepUp('remove_passkey'), asy
         }
 
         const existing = await prisma.userPasskey.findFirst({
-            where: {
-                id: passkeyId,
-                userId,
-            },
+            where: { id: passkeyId, userId },
+            select: { id: true, credentialId: true, nickname: true },
         });
         if (!existing) {
             return res.status(404).json({ error: 'Passkey not found.' });
         }
 
-        await prisma.userPasskey.deleteMany({ where: { id: passkeyId, userId } });
+        // Only the request that actually removed the credential may log success.
+        const removed = await prisma.userPasskey.deleteMany({
+            where: { id: passkeyId, userId, credentialId: existing.credentialId },
+        });
+        if (removed.count !== 1) {
+            return res.status(404).json({ error: 'Passkey not found.' });
+        }
         await logActivityEvent({
             userId,
             category: 'security',

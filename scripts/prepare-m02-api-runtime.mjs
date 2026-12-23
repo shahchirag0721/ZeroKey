@@ -50,7 +50,8 @@ source.push('crypto/policy/generated-v1.mjs', 'scripts/qualification-memory.cjs'
     'backend/prisma/client.js', 'backend/prisma/databaseUrl.js', 'backend/prisma/storeSql.js',
     'backend/tests/secret-rotation-postgresql-check.js', 'backend/tests/browser-qualification-contract.cjs',
     'backend/tests/api-m02-scenario.js', ...['scopedStepUp.js', 'm02-route-cases.json', 'm02-target.js',
-        'm02-retry-lifecycle.js', 'm02-secret-lifecycle.js', 'm02-member-lifecycle.js']
+        'm02-retry-lifecycle.js', 'm02-secret-lifecycle.js', 'm02-member-lifecycle.js',
+        'm02-invite-lifecycle.js', 'm02-closed-invites.js', 'm02-passkey-removal.js']
         .map(name => 'backend/tests/fixtures/' + name));
 
 const stage = output ? workspace(output, /^m02-api-runtime-[A-Za-z0-9]+$/)

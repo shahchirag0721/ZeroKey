@@ -1,0 +1,375 @@
+{
+  "base": "20fd9db6f2b3ab5f0de208ba5c0bda8219c79542",
+  "modified": true,
+  "dateIST": "2026-12-23",
+  "node": "22.18.0",
+  "npm": "10.9.3",
+  "platform": "Windows x64",
+  "databaseServer": "PostgreSQL 16.12",
+  "scope": "Summaries transcribed from successful synthetic runs. The first passkey run failed at request five before the handler fix. Comparisons are local and distinct from release acceptance.",
+  "patchFiles": [
+    {
+      "path": "backend/routes/auth.js",
+      "sha256": "53d7c0b2ca1db96a341b4c29e4e43e388db1c82b8b0ce7d31f763fd4cb90602e"
+    },
+    {
+      "path": "backend/tests/api-m02-scenario.js",
+      "sha256": "2f96e595a9e0df71e91931f5d0617cdbdbf7a3138f89e95833b932f9f4d0fb2c"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-closed-invites.js",
+      "sha256": "2375bf06e09307d5c02238b592409cc34869b8b4acc638cc2411950b697af0d7"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-invite-lifecycle.js",
+      "sha256": "156622961e897ceeadd07577d22b9403ed3ec63885dede06487e773456621910"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-passkey-removal.js",
+      "sha256": "c9dda388e9079fafea69cd8498fca337d373c96dc442446e5a58b546dc56c4fe"
+    },
+    {
+      "path": "backend/tests/secret-rotation-postgresql-check.js",
+      "sha256": "22c436fd9588143a3e2e9bd51a025346f08bc657ea78ff2e09c9602c936f5324"
+    },
+    {
+      "path": "scripts/audit-public-npm-locks.mjs",
+      "sha256": "1b2e319338800482b8b7181eca68427da738b80e859c53c7bc052f1d3125aa7f"
+    },
+    {
+      "path": "scripts/npm-advisory-report.mjs",
+      "sha256": "96f04cce4330d7f210f3f3a32aa7ea8f159147950bcd0ce66664dc80a9292374"
+    },
+    {
+      "path": "scripts/npm-advisory-report.test.mjs",
+      "sha256": "aec9b1d85c32818048e9aa519fadc5bd747f6e3ac192fa0cf448bc3544a21825"
+    },
+    {
+      "path": "scripts/prepare-m02-api-runtime.mjs",
+      "sha256": "e2e05874551312d839f1ae15fdacf322208bfaf947ec8fee1f04105c90904136"
+    }
+  ],
+  "stagedFiles": 111,
+  "stagedInputSHA256": "93592b9601c1cce13abab6c38cb343085b41d8412ef322135af1a3dcc3e065a6",
+  "batches": [
+    {
+      "fixture": "sqlite",
+      "prisma": "7.4.2",
+      "workflows": [
+        {
+          "scenario": "passkeys",
+          "calls": 9,
+          "blocked": 0,
+          "sessions": 2,
+          "removed": 1,
+          "removalEvents": 1,
+          "foreignPreserved": 1
+        },
+        {
+          "scenario": "invites",
+          "calls": 15,
+          "blocked": 0,
+          "created": 1,
+          "accepted": 1,
+          "foreignDenials": 3,
+          "terminalConflicts": 3,
+          "issuanceQueued": 1,
+          "issued": 0
+        },
+        {
+          "scenario": "closed",
+          "calls": 20,
+          "blocked": 0,
+          "expired": 1,
+          "revoked": 1,
+          "rejected": 1,
+          "newMemberships": 0
+        }
+      ],
+      "exitCodes": [
+        0,
+        0,
+        0
+      ],
+      "stoppedPostgresClusters": 0
+    },
+    {
+      "fixture": "postgresql",
+      "prisma": "7.4.2",
+      "workflows": [
+        {
+          "scenario": "passkeys",
+          "calls": 9,
+          "blocked": 0,
+          "sessions": 2,
+          "removed": 1,
+          "removalEvents": 1,
+          "foreignPreserved": 1
+        },
+        {
+          "scenario": "invites",
+          "calls": 15,
+          "blocked": 0,
+          "created": 1,
+          "accepted": 1,
+          "foreignDenials": 3,
+          "terminalConflicts": 3,
+          "issuanceQueued": 1,
+          "issued": 0
+        },
+        {
+          "scenario": "closed",
+          "calls": 20,
+          "blocked": 0,
+          "expired": 1,
+          "revoked": 1,
+          "rejected": 1,
+          "newMemberships": 0
+        }
+      ],
+      "exitCodes": [
+        0,
+        0,
+        0
+      ],
+      "stoppedPostgresClusters": 3
+    },
+    {
+      "fixture": "postgresql",
+      "prisma": "7.10.1",
+      "workflows": [
+        {
+          "scenario": "passkeys",
+          "calls": 9,
+          "blocked": 0,
+          "sessions": 2,
+          "removed": 1,
+          "removalEvents": 1,
+          "foreignPreserved": 1
+        },
+        {
+          "scenario": "invites",
+          "calls": 15,
+          "blocked": 0,
+          "created": 1,
+          "accepted": 1,
+          "foreignDenials": 3,
+          "terminalConflicts": 3,
+          "issuanceQueued": 1,
+          "issued": 0
+        },
+        {
+          "scenario": "closed",
+          "calls": 20,
+          "blocked": 0,
+          "expired": 1,
+          "revoked": 1,
+          "rejected": 1,
+          "newMemberships": 0
+        }
+      ],
+      "exitCodes": [
+        0,
+        0,
+        0
+      ],
+      "stoppedPostgresClusters": 3
+    }
+  ],
+  "advisories": {
+    "status": "completed",
+    "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+    "registryDate": "Wed, 23 Dec 2026 16:34:46 GMT",
+    "requestSha256": "fbaa35c46c738dc6285313d5af4eb5bc63311eb08f40e2a61123183279d7f6b3",
+    "responseSha256": "a9a371aab5262fc0ab4966d13912fafa0b78091247ad72d69fcddf7ca91dd7a0",
+    "packagesSubmitted": 757,
+    "versionsSubmitted": 835,
+    "distinctAdvisories": 57,
+    "results": {
+      "frontend": {
+        "lockSha256": "2cb878dfb423583b79bcc16aa50062aefc5262a754d0e2828987475a7da2eb79",
+        "classes": {
+          "dev": 380,
+          "devOptional": 2,
+          "runtime": 200
+        },
+        "excluded": 0,
+        "entries": 582,
+        "distinctAdvisories": 0,
+        "severity": {},
+        "pathScopes": []
+      },
+      "backend": {
+        "lockSha256": "79a550a7fe5eb70360bb591711814052d89a638eeb15f8e5fe59ca6b1537e45f",
+        "classes": {
+          "dev": 89,
+          "devOptional": 0,
+          "runtime": 129
+        },
+        "excluded": 0,
+        "entries": 218,
+        "distinctAdvisories": 57,
+        "severity": {
+          "high": 9,
+          "moderate": 43,
+          "low": 5
+        },
+        "pathScopes": [
+          "dev"
+        ],
+        "identicalIDsTo": "API_SCENARIO_RESULTS.json backendRecheck.matches",
+        "packages": {
+          "@hono/node-server@1.19.9": 4,
+          "deepmerge-ts@7.1.5": 1,
+          "effect@3.18.4": 2,
+          "hono@4.11.4": 44,
+          "lodash@4.17.21": 2,
+          "mysql2@3.15.3": 3,
+          "valibot@1.2.0": 1
+        }
+      },
+      "tools": {
+        "lockSha256": "6ef08832713129a146b46490ebcc0a2fcbb72598ab4cdeaecde26fec1a4e744b",
+        "classes": {
+          "dev": 1,
+          "devOptional": 130,
+          "runtime": 132
+        },
+        "excluded": 0,
+        "entries": 263,
+        "distinctAdvisories": 2,
+        "severity": {
+          "high": 2
+        },
+        "pathScopes": [
+          "devOptional"
+        ],
+        "matches": [
+          {
+            "name": "effect",
+            "version": "3.20.0",
+            "id": 1248071,
+            "url": "https://github.com/advisories/GHSA-7589-6fvf-x4pw",
+            "severity": "high",
+            "affected": "<=3.22.0",
+            "paths": [
+              "node_modules/effect"
+            ],
+            "scopes": [
+              "devOptional"
+            ],
+            "devOnly": false
+          },
+          {
+            "name": "mysql2",
+            "version": "3.24.4",
+            "id": 1253786,
+            "url": "https://github.com/advisories/GHSA-f763-mv98-7rv9",
+            "severity": "high",
+            "affected": "<=3.24.6",
+            "paths": [
+              "node_modules/mysql2"
+            ],
+            "scopes": [
+              "devOptional"
+            ],
+            "devOnly": false
+          }
+        ]
+      },
+      "runtime": {
+        "lockSha256": "dbbda52c1e0b55e4a08362c6730b52b4e6f46624062a1b4c5dd9afc889ddf33b",
+        "classes": {
+          "dev": 0,
+          "devOptional": 0,
+          "runtime": 132
+        },
+        "excluded": 0,
+        "entries": 132,
+        "distinctAdvisories": 0,
+        "severity": {},
+        "pathScopes": []
+      }
+    }
+  },
+  "publicNpmParents": {
+    "versions": {
+      "prisma": {
+        "date": "Wed, 23 Dec 2026 16:35:11 GMT",
+        "latest": "8.0.1",
+        "stableTags": [
+          "7.10.1",
+          "8.0.1"
+        ],
+        "sha256": "cd1160fd396c5cd629b48770a994897d7d32151d2c33e71e6e6a218f58f5be09"
+      },
+      "@prisma/config": {
+        "date": "Wed, 23 Dec 2026 16:35:11 GMT",
+        "latest": "7.10.1",
+        "stableTags": [
+          "6.19.3",
+          "7.10.1"
+        ],
+        "sha256": "adc326eed12174b350bf131f0ae0e4c9e3a9b2d5cd9930305ddd1bf0a045d402"
+      },
+      "@prisma/client": {
+        "date": "Wed, 23 Dec 2026 16:35:12 GMT",
+        "latest": "7.10.1",
+        "stableTags": [
+          "6.19.3",
+          "7.10.1"
+        ],
+        "sha256": "66ba6ccc36f00d382b4678eb83e792bd65ad691c67ba118a7247d62b03e55a87"
+      },
+      "@prisma/adapter-pg": {
+        "date": "Wed, 23 Dec 2026 16:35:12 GMT",
+        "latest": "7.10.1",
+        "stableTags": [
+          "5.11.0",
+          "6.19.3",
+          "7.10.1"
+        ],
+        "sha256": "193692223f8b4867ad7d52585e2d4789704bfd8ae404dfed27a1614fb5ea8229"
+      },
+      "@prisma/adapter-better-sqlite3": {
+        "date": "Wed, 23 Dec 2026 16:35:13 GMT",
+        "latest": "7.10.1",
+        "stableTags": [
+          "6.19.3",
+          "7.10.1"
+        ],
+        "sha256": "adc326eed12174b350bf131f0ae0e4c9e3a9b2d5cd9930305ddd1bf0a045d402"
+      }
+    },
+    "pins": {
+      "prisma@8.0.1": {
+        "date": "Wed, 23 Dec 2026 16:35:13 GMT",
+        "sha256": "7894fa7ccab96be5b30c607c888d5ac9a2f67ca26c5d0ac392bbc96c2ac24d24",
+        "selected": {
+          "mysql2": "3.26.1"
+        }
+      },
+      "prisma@7.10.1": {
+        "date": "Wed, 23 Dec 2026 16:35:13 GMT",
+        "sha256": "b81290d9ce130f797b90980677a04990052274b08f49900ffebf10e29b4e2d1d",
+        "selected": {
+          "mysql2": "3.24.4",
+          "@prisma/dev": "0.24.17",
+          "@prisma/config": "7.10.1",
+          "@prisma/engines": "7.10.1"
+        }
+      },
+      "@prisma/config@7.10.1": {
+        "date": "Wed, 23 Dec 2026 16:35:14 GMT",
+        "sha256": "9d373642d615ba3dc00e83fffbfa665c19afb3a396b3c767f8e3594a95abc78f",
+        "selected": {
+          "effect": "3.20.0"
+        }
+      }
+    }
+  },
+  "scannerTests": {
+    "offlineUnitTestsPassed": 6,
+    "offlineCliChecksPassed": 3
+  }
+}

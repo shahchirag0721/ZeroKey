@@ -6,6 +6,7 @@ const { assertScenarioTarget } = require('./fixtures/m02-target');
 if (require.main === module) require('../lib/disposableTestDatabase').assertDisposableSqliteTarget();
 assert.equal(process.env.NODE_ENV, 'test');
 process.env.ADMIN_STEP_UP_MODE = 'enforce';
+process.env.ORG_INVITE_DELIVERY_MODE = 'disabled';
 process.env.ORG_ROTATION_IN_PROCESS_WORKER_ENABLED = 'false';
 const prisma = require('../prisma/client');
 const { buildEmailIdentity } = require('../lib/security');
@@ -24,7 +25,11 @@ async function actor(label, role = 'owner', tenant, status = 'active') {
         name: label, slug: label, createdByUserId: userId,
     } })).id;
     const { id: memberId } = await prisma.organizationMember.create({ data: { organizationId: orgId, userId, role, status } });
-    const device = await prisma.userDevice.create({ data: { userId, deviceId: label + '-device', deviceNumber: 1, label } });
+    return session({ userId, orgId, memberId }, label, 1);
+}
+
+async function session({ userId, orgId, memberId }, label, deviceNumber) {
+    const device = await prisma.userDevice.create({ data: { userId, deviceId: label + '-device', deviceNumber, label } });
     const token = createSessionToken();
     const csrf = createCsrfToken();
     const { id: sessionId } = await prisma.userSession.create({ data: {
@@ -72,6 +77,9 @@ async function run(scenario, ...args) {
     const fixture = await assertScenarioTarget(prisma);
     const workflows = {
         revoked: tools => revoked(tools, args),
+        invites: tools => require('./fixtures/m02-invite-lifecycle')(tools),
+        closed: tools => require('./fixtures/m02-closed-invites')(tools),
+        passkeys: tools => require('./fixtures/m02-passkey-removal')({ ...tools, session }),
         organizations: tools => require('./fixtures/m02-organization-list')(tools),
         approvals: tools => require('./fixtures/m02-approval-lifecycle')(tools),
         retries: tools => require('./fixtures/m02-retry-lifecycle')(tools),
