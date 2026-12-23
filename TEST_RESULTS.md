@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## M02 preferences and dependency isolation
+
+24 December 2026 IST, modified `2d1204d`. **ACTIVE / HOLD**. [Reproduction](docs/security/zerokey-v2-milestone-02/PREFERENCES_RUNTIME.md) and [results](docs/security/zerokey-v2-milestone-02/PREFERENCES_RUNTIME_RESULTS.json).
+
+- Reproduced two lost settings on SQLite and extra fields in a synthetic client request. Corrected partial writes and client synchronization. A delayed older refresh was also reproduced and rejected after adding the page refresh guard. The 13 preference, 17 invitation notification and nine simulated range requests passed on both SQLite and PostgreSQL using checkout Prisma 7.4.2 and isolated 7.10.1. Only completed runs contribute to 156 observations. One SQLite setup ran out of memory before a successful retry.
+- Eight focused isolation tests, isolated Axios 1.23.0 client regression, Settings control assertion, TypeScript with the updated declarations, focused ESLint and 21 JavaScript syntax checks passed. The latest lookup cleared the new Axios match. The checkout retains 57 backend development matches. Both high aligned tool findings are within that set. All five historical lock pairs and two previous candidates reproduced.
+- No browser, sanitizer, hosted, deployment or owner acceptance run. Existing evidence and status are preserved.
+
 ## M02 invitation and passkey workflows
 
 23 December 2026 IST, Windows x64, modified `20fd9db`. **ACTIVE / HOLD**. [Scenarios and commands](docs/security/zerokey-v2-milestone-02/INVITE_PASSKEY.md) and [evidence](docs/security/zerokey-v2-milestone-02/INVITE_PASSKEY_RESULTS.json).

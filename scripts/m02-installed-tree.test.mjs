@@ -85,3 +85,9 @@ test('npm shims are allowed only before staging', t => {
     assert.equal(verifyInstalledTree(root), 2);
     assert.throws(() => verifyInstalledTree(root, { staged: true }), /Staged package contains .bin/);
 });
+
+test('mixed-case nested module directories cannot bypass physical package checks', t => {
+    const { root, write, dep } = fixture(t);
+    write(dep + '/lib/Node_Modules/extra/index.js', 1);
+    assert.throws(() => verifyInstalledTree(root), /module directory casing/);
+});

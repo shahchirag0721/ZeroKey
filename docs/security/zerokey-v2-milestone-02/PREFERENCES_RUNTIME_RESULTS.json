@@ -1,0 +1,558 @@
+{
+  "base": "2d1204dde6ae876a55d2d82b17b6a47beba508ee",
+  "modified": true,
+  "dateIST": "2026-12-24",
+  "node": "22.18.0",
+  "npm": "10.9.3",
+  "platform": "Windows x64",
+  "databaseServer": "PostgreSQL 16.12",
+  "scope": "Local synthetic runs only. Summaries transcribed from process results. Repeated observations across four configurations are not distinct routes.",
+  "patchFiles": [
+    {
+      "path": "backend/lib/notifications.js",
+      "sha256": "108e21c9acff7aefce7970a01224dd597e7e28e31c6be6029eb6c826a9537ab8"
+    },
+    {
+      "path": "backend/routes/preferences.js",
+      "sha256": "cfbb04213a3d7c50f54e1cb71444161d681d69515442c2fc6b77649abadff985"
+    },
+    {
+      "path": "backend/scripts/run-disposable-sqlite.js",
+      "sha256": "e16a6e72720705c9fb36c10507858d2f1f86e20e746e3538ff8f509b84da8edc"
+    },
+    {
+      "path": "backend/tests/api-m02-scenario.js",
+      "sha256": "cce170036c94d147e47b4213a67b74eaa428d50bc1d55bb869e3707296d3edf8"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-notice-preferences.js",
+      "sha256": "34280070c159e9bbf0b8d6866e25728ebb4a714a0885e106df380fe94a689349"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-preference-writes.js",
+      "sha256": "e95c28e7dead0553e8eef81ab832ea226144f709d3393c5a0b6dfc9370743189"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-projected-sqlite.cjs",
+      "sha256": "32fa39012c2551060fc21d7bce544bbf9a8a1f422f1293eae996340f9a1031bb"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-range-responses.js",
+      "sha256": "f6ca54cbf99cccfb2814d471e0406cc757940983e0728d733c05a54678a08164"
+    },
+    {
+      "path": "backend/tests/secret-rotation-postgresql-check.js",
+      "sha256": "aace7e72b999ed4c2139a5546fddd2933ab72356e6ea29ac903fb36442ad719b"
+    },
+    {
+      "path": "docs/security/zerokey-v2-milestone-02/cloud-release-lineage.locks.mjs",
+      "sha256": "54d17082c6d1bae65f1c6a3fae5fb0fb1bbb0690635c03303ac7ad4dbf1eb68c"
+    },
+    {
+      "path": "docs/security/zerokey-v2-milestone-02/retained-frontend-delta.json",
+      "sha256": "a89c1f251374bf0fd414dcdd10926394500b4cd94832a93d4bc4b20c1a10d89d"
+    },
+    {
+      "path": "frontend/package-lock.json",
+      "sha256": "e4eb345e820f5a1871121d3332a51834aae8e81a52df78117e9c9f593fd3d567"
+    },
+    {
+      "path": "frontend/package.json",
+      "sha256": "6da34201481ef2f5c2bcbc012098a13742226fd31e28d4abc7840d9e7deadd0e"
+    },
+    {
+      "path": "frontend/scripts/verify-security-preference-sync.mjs",
+      "sha256": "7eaf66556a436c639bed7adb19377f6136d5f68579f7eb2955d5e63bcc56b552"
+    },
+    {
+      "path": "frontend/scripts/verify-vault-ui.cjs",
+      "sha256": "caebda245b6a64526305d207ee6672ffcb040c09b7572d717dea7c8a12bd8c6c"
+    },
+    {
+      "path": "frontend/src/lib/notificationsApi.ts",
+      "sha256": "f37f3221629a901faf8465de2b11bb6c5fc43d9acba5a60ef4163ba6956d4d7c"
+    },
+    {
+      "path": "frontend/src/lib/preferenceSync.ts",
+      "sha256": "9f3845194ee9dabe155d2f92ddb9f803fd37be5dfd6c148b80bb988277123fc9"
+    },
+    {
+      "path": "frontend/src/lib/securityPreferencesApi.ts",
+      "sha256": "2211748fe9057e237a1462c9f0de16c69ef9d8dd06098a423d403c9032730d1d"
+    },
+    {
+      "path": "frontend/src/pages/dashboard/SettingsPage.tsx",
+      "sha256": "509feea6ff39390fc8077b6e00ce85ad453cc807d227aaccf869bd7674ffc613"
+    },
+    {
+      "path": "scripts/audit-public-npm-locks.mjs",
+      "sha256": "0695f14be7ec631fbf75e2247a0284de9cce76d893e95be3411ea07f8f5c19c9"
+    },
+    {
+      "path": "scripts/m02-aligned-package.mjs",
+      "sha256": "60c0d5cf18530c5cdb1742108f18a861989833fcb5f62d6f2d503910efc1382b"
+    },
+    {
+      "path": "scripts/m02-aligned-package.test.mjs",
+      "sha256": "c375d92fae34872815c2ebe2c5063b962a394063d342f2374ce4b56f9804e448"
+    },
+    {
+      "path": "scripts/m02-installed-tree.mjs",
+      "sha256": "f2e580e7b8f4527d562ccb5a6ad1b108029b5e0f227ce2a098c08c475712532f"
+    },
+    {
+      "path": "scripts/m02-installed-tree.test.mjs",
+      "sha256": "3366f7b5ac18f869df8f345a80c14ca19a046b78236cd3487acbc7c622d84ae1"
+    },
+    {
+      "path": "scripts/m02-retained-locks.mjs",
+      "sha256": "0030d831e76b7b0ae4061125672b116eb3a2e87bc08bb38bb3f1bb6b11a8d6b5"
+    },
+    {
+      "path": "scripts/npm-advisory-report.mjs",
+      "sha256": "e923b2b029c415f9d16f30b7dca1c0a2ff5df7e601eece9c836d39d4854191d6"
+    },
+    {
+      "path": "scripts/npm-advisory-report.test.mjs",
+      "sha256": "d5e81c7e946b84171f7f2a2e7fea294ba94c368016f3843c084fcc2e063114e7"
+    },
+    {
+      "path": "scripts/prepare-m02-api-runtime.mjs",
+      "sha256": "e6a430ad9cbe519579ca1f16fe25830fc5c4da7a48cd68674551ce71a65b8f3d"
+    }
+  ],
+  "priorFailures": [
+    "Checkout SQLite first interleaving lost both independent preferences. Both preservation checks were false before the handler change.",
+    "Checkout SQLite ranges exited nonzero during setup due to Node memory exhaustion. Only the subsequent completed run counts.",
+    "Before the client correction an autoLock-only PUT also sent autoLockMinutes 15, darkMode false and sessionExpiryMinutes 30.",
+    "An older Settings refresh remained eligible after a later refresh had completed. The simulated reversed response initially failed the outer read guard."
+  ],
+  "apiRuns": [
+    {
+      "graph": "checkout",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "preferences",
+      "calls": 13,
+      "blocked": 0,
+      "exit": 0,
+      "sessions": 2,
+      "interleavings": 4,
+      "preferenceEvents": 8,
+      "foreignWrites": 0
+    },
+    {
+      "graph": "checkout",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "notices",
+      "calls": 17,
+      "blocked": 0,
+      "exit": 0,
+      "invites": 2,
+      "suppressed": 1,
+      "delivered": 1,
+      "foreignDenied": 1,
+      "unread": 0
+    },
+    {
+      "graph": "checkout",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "ranges",
+      "calls": 9,
+      "blocked": 0,
+      "exit": 0,
+      "rejected": 4,
+      "simulatedResponses": 5,
+      "transientRetries": 1,
+      "invalidResponses": 2
+    },
+    {
+      "graph": "checkout",
+      "prisma": "7.4.2",
+      "fixture": "postgresql",
+      "scenario": "preferences",
+      "calls": 13,
+      "blocked": 0,
+      "exit": 0,
+      "sessions": 2,
+      "interleavings": 4,
+      "preferenceEvents": 8,
+      "foreignWrites": 0,
+      "scratch": "m02-pg-api-40e802aff9eb45d7980bb54480511112",
+      "postmasterPidAfterExit": false
+    },
+    {
+      "graph": "checkout",
+      "prisma": "7.4.2",
+      "fixture": "postgresql",
+      "scenario": "notices",
+      "calls": 17,
+      "blocked": 0,
+      "exit": 0,
+      "invites": 2,
+      "suppressed": 1,
+      "delivered": 1,
+      "foreignDenied": 1,
+      "unread": 0,
+      "scratch": "m02-pg-api-feee9934555647959fe92bd752a1f00e",
+      "postmasterPidAfterExit": false
+    },
+    {
+      "graph": "checkout",
+      "prisma": "7.4.2",
+      "fixture": "postgresql",
+      "scenario": "ranges",
+      "calls": 9,
+      "blocked": 0,
+      "exit": 0,
+      "rejected": 4,
+      "simulatedResponses": 5,
+      "transientRetries": 1,
+      "invalidResponses": 2,
+      "scratch": "m02-pg-api-57378805285c48118a693e60f4fec37b",
+      "postmasterPidAfterExit": false
+    },
+    {
+      "graph": "projection",
+      "prisma": "7.10.1",
+      "fixture": "sqlite",
+      "scenario": "preferences",
+      "calls": 13,
+      "blocked": 0,
+      "exit": 0,
+      "sessions": 2,
+      "interleavings": 4,
+      "preferenceEvents": 8,
+      "foreignWrites": 0
+    },
+    {
+      "graph": "projection",
+      "prisma": "7.10.1",
+      "fixture": "sqlite",
+      "scenario": "notices",
+      "calls": 17,
+      "blocked": 0,
+      "exit": 0,
+      "invites": 2,
+      "suppressed": 1,
+      "delivered": 1,
+      "foreignDenied": 1,
+      "unread": 0
+    },
+    {
+      "graph": "projection",
+      "prisma": "7.10.1",
+      "fixture": "sqlite",
+      "scenario": "ranges",
+      "calls": 9,
+      "blocked": 0,
+      "exit": 0,
+      "rejected": 4,
+      "simulatedResponses": 5,
+      "transientRetries": 1,
+      "invalidResponses": 2
+    },
+    {
+      "graph": "projection",
+      "prisma": "7.10.1",
+      "fixture": "postgresql",
+      "scenario": "preferences",
+      "calls": 13,
+      "blocked": 0,
+      "exit": 0,
+      "sessions": 2,
+      "interleavings": 4,
+      "preferenceEvents": 8,
+      "foreignWrites": 0,
+      "scratch": "m02-pg-api-811fbfd209414e819a1b9c79eb83f8dd",
+      "postmasterPidAfterExit": false
+    },
+    {
+      "graph": "projection",
+      "prisma": "7.10.1",
+      "fixture": "postgresql",
+      "scenario": "notices",
+      "calls": 17,
+      "blocked": 0,
+      "exit": 0,
+      "invites": 2,
+      "suppressed": 1,
+      "delivered": 1,
+      "foreignDenied": 1,
+      "unread": 0,
+      "scratch": "m02-pg-api-dff40eec9fcd45f6b401b33ecb11eb6f",
+      "postmasterPidAfterExit": false
+    },
+    {
+      "graph": "projection",
+      "prisma": "7.10.1",
+      "fixture": "postgresql",
+      "scenario": "ranges",
+      "calls": 9,
+      "blocked": 0,
+      "exit": 0,
+      "rejected": 4,
+      "simulatedResponses": 5,
+      "transientRetries": 1,
+      "invalidResponses": 2,
+      "scratch": "m02-pg-api-8717fa06a6484d3198f75333487a8621",
+      "postmasterPidAfterExit": false
+    }
+  ],
+  "observations": 156,
+  "projectedRuntime": {
+    "directory": "m02-api-runtime-DrOSKk",
+    "sourceFiles": 116,
+    "sourceSHA256": "943bec83371444ab49c05798add8d4e098cf348ea50ba4393307afdd99b52150",
+    "packages": 132,
+    "lockSHA256": "dbbda52c1e0b55e4a08362c6730b52b4e6f46624062a1b4c5dd9afc889ddf33b",
+    "sqliteDDL": "c2c15580e75623d77245d967fb9ae333fc4fe2be72adbad3f307f9b4584574b3",
+    "sqliteBinding": "f83faac0db0c2737b259073402d83e05eafdde7ff046582ecee280a66056586e"
+  },
+  "frontend": {
+    "axios": "1.23.0",
+    "installedPackages": 532,
+    "manifestSHA256": "6da34201481ef2f5c2bcbc012098a13742226fd31e28d4abc7840d9e7deadd0e",
+    "clientRegression": "passed with isolated Axios and synthetic adapter",
+    "sourceInstallRetained": "1.21.1",
+    "typescript": "5.9.3",
+    "sources": 305,
+    "isolatedAxiosTypes": true,
+    "typeDiagnostics": 0,
+    "focusedLintFiles": 4,
+    "settingsControlAssertion": "pass",
+    "browser": "not run",
+    "reversedRefreshOrder": "passed for security and notifications",
+    "typeScope": "305 app inputs before refresh ordering guard. All three affected libraries rechecked with zero diagnostics and clean ESLint after the guard."
+  },
+  "targetedIsolationTests": 8,
+  "advisoryBefore": {
+    "status": "completed",
+    "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+    "registryDate": "Wed, 23 Dec 2026 21:09:18 GMT",
+    "requestSha256": "fbaa35c46c738dc6285313d5af4eb5bc63311eb08f40e2a61123183279d7f6b3",
+    "responseSha256": "ba1d8664274d429522da185c77d1c6cf83a5475e5fa2ef51fecbc7f93b079f9d",
+    "packagesSubmitted": 757,
+    "versionsSubmitted": 835,
+    "distinctAdvisories": 58,
+    "results": {
+      "frontend": {
+        "lockSha256": "2cb878dfb423583b79bcc16aa50062aefc5262a754d0e2828987475a7da2eb79",
+        "classes": {
+          "dev": 380,
+          "devOptional": 2,
+          "runtime": 200
+        },
+        "excluded": 0,
+        "entries": 582,
+        "distinctAdvisories": 1,
+        "affected": [
+          {
+            "name": "axios",
+            "version": "1.21.1",
+            "id": 1254618,
+            "url": "https://github.com/advisories/GHSA-26pv-57r2-4g6r",
+            "severity": "moderate",
+            "affected": ">=1.0.0 <1.22.0",
+            "paths": [
+              "node_modules/axios"
+            ],
+            "scopes": [
+              "runtime"
+            ],
+            "devOnly": false
+          }
+        ]
+      }
+    },
+    "fileSHA256": "822f8e3d117b6eb23badad9d8542d144c8b703fc2fdbd5eef8824fde612e3733",
+    "omittedUnchangedGraphs": [
+      "backend",
+      "runtime",
+      "tools"
+    ]
+  },
+  "advisoryAfter": {
+    "status": "completed",
+    "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+    "registryDate": "Wed, 23 Dec 2026 21:15:26 GMT",
+    "requestSha256": "2ed50c98ab665160e57e5515ccbee63a3db16c2142b4bf5e166b662666f334ad",
+    "responseSha256": "a9a371aab5262fc0ab4966d13912fafa0b78091247ad72d69fcddf7ca91dd7a0",
+    "packagesSubmitted": 756,
+    "versionsSubmitted": 834,
+    "distinctAdvisories": 57,
+    "results": {
+      "frontend": {
+        "lockSha256": "e4eb345e820f5a1871121d3332a51834aae8e81a52df78117e9c9f593fd3d567",
+        "classes": {
+          "dev": 380,
+          "devOptional": 2,
+          "runtime": 199
+        },
+        "excluded": 0,
+        "entries": 581,
+        "distinctAdvisories": 0,
+        "affected": []
+      },
+      "backend": {
+        "lockSha256": "79a550a7fe5eb70360bb591711814052d89a638eeb15f8e5fe59ca6b1537e45f",
+        "classes": {
+          "dev": 89,
+          "devOptional": 0,
+          "runtime": 129
+        },
+        "excluded": 0,
+        "entries": 218,
+        "distinctAdvisories": 57,
+        "idsBySeverity": {
+          "high": 9,
+          "moderate": 43,
+          "low": 5
+        },
+        "developmentMatches": {
+          "@hono/node-server@1.19.9": [
+            "GHSA-wc8c-qw6v-h7f6",
+            "GHSA-92pp-h63x-v22m",
+            "GHSA-frvp-7c67-39w9",
+            "GHSA-jpvv-r467-5p4w"
+          ],
+          "deepmerge-ts@7.1.5": [
+            "GHSA-ggr8-5vv4-36mx"
+          ],
+          "effect@3.18.4": [
+            "GHSA-38f7-945m-qr2g",
+            "GHSA-7589-6fvf-x4pw"
+          ],
+          "hono@4.11.4": [
+            "GHSA-qp7p-654g-cw7p",
+            "GHSA-hm8q-7f3q-5f36",
+            "GHSA-p77w-8qqv-26rm",
+            "GHSA-9vqf-7f2p-gf9v",
+            "GHSA-69xw-7hcm-h432",
+            "GHSA-9r54-q6cx-xmh5",
+            "GHSA-6wqw-2p9w-4vw4",
+            "GHSA-r354-f388-2fhh",
+            "GHSA-w332-q679-j88p",
+            "GHSA-gq3j-xvxp-8hrf",
+            "GHSA-xrhx-7g5j-rcj5",
+            "GHSA-3hrh-pfw6-9m5x",
+            "GHSA-f577-qrjj-4474",
+            "GHSA-2gcr-mfcq-wcc3",
+            "GHSA-5pq2-9x2x-5p6w",
+            "GHSA-p6xx-57qc-3wxr",
+            "GHSA-q5qw-h33p-qvwr",
+            "GHSA-8j4g-w8fx-2239",
+            "GHSA-458j-xx4x-4375",
+            "GHSA-r5rp-j6wh-rvv4",
+            "GHSA-xf4j-xp2r-rqqx",
+            "GHSA-wmmm-f939-6g9c",
+            "GHSA-xpcf-pg52-r92g",
+            "GHSA-rv63-4mwf-qqc2",
+            "GHSA-wgpf-jwqj-8h8p",
+            "GHSA-88fw-hqm2-52qc",
+            "GHSA-wwfh-h76j-fc44",
+            "GHSA-j6c9-x7qj-28xf",
+            "GHSA-xgm2-5f3f-mvvc",
+            "GHSA-w62v-xxxg-mg59",
+            "GHSA-v8w9-8mx6-g223",
+            "GHSA-f23p-vx2j-j53r",
+            "GHSA-79qm-7rj5-m7r9",
+            "GHSA-gqvv-2mrq-wpjv",
+            "GHSA-g6gw-c38x-mqfc",
+            "GHSA-crvj-82cr-hjcx",
+            "GHSA-26pp-8wgv-hjvm",
+            "GHSA-hxh3-vqpv-xpqv",
+            "GHSA-4m76-xfj5-7975",
+            "GHSA-h7mg-cq63-vhpq",
+            "GHSA-46wx-v44x-9hh2",
+            "GHSA-4h7h-rv7c-7m2v",
+            "GHSA-3gg2-335m-rxc6",
+            "GHSA-fchq-xxfc-3c5m"
+          ],
+          "lodash@4.17.21": [
+            "GHSA-r5fr-rjxr-66jc",
+            "GHSA-xxjr-mmjv-4gpg"
+          ],
+          "mysql2@3.15.3": [
+            "GHSA-rgwj-5xj2-c3m3",
+            "GHSA-3f6p-5ww8-9rcr",
+            "GHSA-f763-mv98-7rv9"
+          ],
+          "valibot@1.2.0": [
+            "GHSA-5qjj-4xww-7phc"
+          ]
+        }
+      },
+      "tools": {
+        "lockSha256": "6ef08832713129a146b46490ebcc0a2fcbb72598ab4cdeaecde26fec1a4e744b",
+        "classes": {
+          "dev": 1,
+          "devOptional": 130,
+          "runtime": 132
+        },
+        "excluded": 0,
+        "entries": 263,
+        "distinctAdvisories": 2,
+        "affected": [
+          {
+            "name": "effect",
+            "version": "3.20.0",
+            "id": 1248071,
+            "url": "https://github.com/advisories/GHSA-7589-6fvf-x4pw",
+            "severity": "high",
+            "affected": "<=3.22.0",
+            "paths": [
+              "node_modules/effect"
+            ],
+            "scopes": [
+              "devOptional"
+            ],
+            "devOnly": false
+          },
+          {
+            "name": "mysql2",
+            "version": "3.24.4",
+            "id": 1253786,
+            "url": "https://github.com/advisories/GHSA-f763-mv98-7rv9",
+            "severity": "high",
+            "affected": "<=3.24.6",
+            "paths": [
+              "node_modules/mysql2"
+            ],
+            "scopes": [
+              "devOptional"
+            ],
+            "devOnly": false
+          }
+        ]
+      },
+      "runtime": {
+        "lockSha256": "dbbda52c1e0b55e4a08362c6730b52b4e6f46624062a1b4c5dd9afc889ddf33b",
+        "classes": {
+          "dev": 0,
+          "devOptional": 0,
+          "runtime": 132
+        },
+        "excluded": 0,
+        "entries": 132,
+        "distinctAdvisories": 0,
+        "affected": []
+      }
+    },
+    "fileSHA256": "473da78ac05ab662b5f96a0482a3803ec9908fec651f61fc01be272ddf086733"
+  },
+  "cloud": "paused",
+  "nativeSanitizers": "pending",
+  "decision": "ACTIVE / HOLD",
+  "lineage": {
+    "verifiedHistoricalPairs": 5,
+    "reproducedCandidates": 2,
+    "acceptedCurrent": "local-m02-e4eb345-79a550a",
+    "rejectedAsCurrent": [
+      "local-m02-2cb878d-79a550a",
+      "codespaces-fix"
+    ]
+  }
+}

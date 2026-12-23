@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
+import sqliteFixture from '../backend/tests/fixtures/m02-projected-sqlite.cjs';
 import { verifyGeneratedClient, verifyWebHeaders } from './m02-aligned-package.mjs';
 
 function fixture(t) {
@@ -86,4 +87,41 @@ test('identical stale generated schemas fail even when the trees match', t => {
   check();
   writeSchemas('a b');
   assert.throws(check, /Generated schema differs/);
+});
+
+test('SQLite client must match the canonical schema and contain no nested dependencies', t => {
+  const { root, put } = fixture(t);
+  const client = '/prisma/generated-client/';
+  const check = provider => verifyGeneratedClient(root, join(root, 'build'), join(root, 'api'), provider);
+  for (const dir of ['backend', 'build']) put(dir + '/prisma/schema.prisma');
+  for (const dir of ['build', 'api']) {
+    for (const name of ['index.js', 'package.json', 'schema.prisma', 'runtime/client.js',
+      'query_compiler_fast_bg.js', 'query_compiler_fast_bg.wasm', 'query_compiler_fast_bg.wasm-base64.js']) {
+      put(dir + client + name);
+    }
+  }
+  check('sqlite');
+  assert.throws(() => check('other'), /provider/);
+  put('build/prisma/schema.prisma', 'changed');
+  assert.throws(() => check('sqlite'), /schema drift/);
+  put('build/prisma/schema.prisma');
+  for (const dir of ['build', 'api']) put(dir + client + 'runtime/node_modules/extra/index.js');
+  assert.throws(() => check('sqlite'), /Nested modules/);
+});
+
+test('projected SQLite rejects arbitrary SQL, a checkout path and an extra binding', t => {
+  const { root, put } = fixture(t);
+  const file = 'backend/prisma/m02-fixture.sql';
+  put(file, 'SELECT 1;');
+  assert.throws(() => sqliteFixture.reviewedSql(join(root, file)), /Unreviewed/);
+  assert.throws(() => sqliteFixture.verifyBinding(join(root, 'backend')), /match/);
+  if (process.platform !== 'win32' || process.arch !== 'x64' || process.version !== 'v22.18.0') return;
+  const api = 'runtime/m02-api-runtime-temp/backend';
+  const pkg = api + '/node_modules/better-sqlite3/';
+  put(pkg + 'package.json', JSON.stringify({ version: '12.6.2' }));
+  put(pkg + 'build/Release/better_sqlite3.node');
+  const check = () => sqliteFixture.verifyBinding(join(root, api));
+  assert.throws(check, /binding drift/);
+  put(pkg + 'build/better_sqlite3.node.js');
+  assert.throws(check, /deep-equal/);
 });

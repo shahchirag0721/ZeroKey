@@ -14,6 +14,7 @@ const entryPoints = {
     'api-public': 'tests/api-public-runtime-check.js',
     'api-m02': 'tests/api-m02-focused.js',
     'api-m02-roles': 'tests/api-m02-roles.js',
+    'api-m02-projected': 'tests/api-m02-scenario.js',
     'api-m02-scenario': 'tests/api-m02-scenario.js',
     'api-tenant': 'tests/api-tenant-runtime-check.js',
     'api-personal-vault': 'tests/api-personal-vault-runtime-check.js',
@@ -45,6 +46,13 @@ function main() {
     } else if (!Object.hasOwn(entryPoints, mode)) {
         throw new Error('Specify a disposable SQLite command.');
     }
+    const projected = mode === 'api-m02-projected';
+    if (projected) {
+        if (process.argv.length !== 4 || !['preferences', 'notices', 'ranges'].includes(process.argv[3])) {
+            throw new Error('Specify a reviewed projected API scenario.');
+        }
+        timeout = 60_000;
+    }
     const target = createDisposableSqliteTarget();
     try {
         const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
@@ -70,7 +78,20 @@ function main() {
             env.EMAIL_ENCRYPTION_KEY_VERSION = 'fixture-v1';
             env.AUTH_VERIFIER_PEPPER_VERSION = 'fixture-v1';
         }
-        run([require.resolve('prisma/build/index.js'), 'db', 'push'], env, 45_000);
+        if (projected) {
+            const fixture = require('../tests/fixtures/m02-projected-sqlite.cjs');
+            fixture.verifyBinding(backendDirectory);
+            const sql = fixture.reviewedSql(fixture.ddlPath(backendDirectory));
+            const Database = require('better-sqlite3');
+            const db = new Database(target.filename);
+            try {
+                db.exec(sql);
+            } finally {
+                db.close();
+            }
+        } else {
+            run([require.resolve('prisma/build/index.js'), 'db', 'push'], env, 45_000);
+        }
         target.attest();
         require('../lib/disposableTestDatabase').assertDisposableSqliteTarget(env);
         if (process.argv[2] === 'backend-suite') {

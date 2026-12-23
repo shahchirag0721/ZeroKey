@@ -1,5 +1,6 @@
 import axios from 'axios';
 import { apiUrl } from '@/lib/apiBase';
+import { createPreferenceSync } from '@/lib/preferenceSync';
 import { getAuthToken } from '@/lib/authToken';
 
 export type NotificationSeverity = 'info' | 'success' | 'warning' | 'critical';
@@ -104,32 +105,35 @@ function isRouteMissing(error: unknown) {
   return axios.isAxiosError(error) && Number(error.response?.status) === 404;
 }
 
+type NotificationFields = Omit<NotificationPreferenceState, 'updatedAt'>;
+const noticeSync = createPreferenceSync<NotificationFields>();
+export const captureNotificationRead = noticeSync.captureRefresh;
+
 export async function fetchNotificationPreferencesFromServer(): Promise<NotificationPreferenceState | null> {
   const authConfig = getAuthConfig();
   if (!authConfig) return null;
+  const current = noticeSync.captureRead();
   const res = await axios.get(apiUrl('/api/preferences/notifications'), authConfig);
-  return normalizePreferences(res.data?.preferences);
+  return current() ? normalizePreferences(res.data?.preferences) : null;
 }
 
 export async function saveNotificationPreferencesToServer(
-  payload: NotificationPreferenceState,
+  changes: Partial<NotificationFields>,
 ): Promise<NotificationPreferenceState | null> {
   const authConfig = getAuthConfig();
   if (!authConfig) return null;
-  const res = await axios.put(
-    apiUrl('/api/preferences/notifications'),
-    {
-      securityIncidents: payload.securityIncidents,
-      breachRadar: payload.breachRadar,
-      systemUpgrades: payload.systemUpgrades,
-      emergencyAccess: payload.emergencyAccess,
-      shareActivity: payload.shareActivity,
-      deviceSessions: payload.deviceSessions,
-      vaultActivity: payload.vaultActivity,
-    },
-    authConfig,
-  );
-  return normalizePreferences(res.data?.preferences);
+  return noticeSync.save(changes, async patch => {
+    const res = await axios.put(apiUrl('/api/preferences/notifications'), {
+      securityIncidents: patch.securityIncidents,
+      breachRadar: patch.breachRadar,
+      systemUpgrades: patch.systemUpgrades,
+      emergencyAccess: patch.emergencyAccess,
+      shareActivity: patch.shareActivity,
+      deviceSessions: patch.deviceSessions,
+      vaultActivity: patch.vaultActivity,
+    }, authConfig);
+    return normalizePreferences(res.data?.preferences);
+  });
 }
 
 export async function fetchNotifications(params?: {

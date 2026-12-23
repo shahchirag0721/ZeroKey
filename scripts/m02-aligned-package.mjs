@@ -12,16 +12,19 @@ const hash = path => {
 };
 
 // The inventory attests the staged bytes. Check their inputs independently too.
-export function verifyGeneratedClient(root, build, api) {
-  const schema = 'prisma/postgresql/schema.prisma';
+export function verifyGeneratedClient(root, build, api, provider = 'postgresql') {
+  assert.ok(['postgresql', 'sqlite'].includes(provider), 'Unexpected client provider.');
+  const sqlite = provider === 'sqlite';
+  const schema = sqlite ? 'prisma/schema.prisma' : 'prisma/postgresql/schema.prisma';
   const input = join(build, schema);
   assert.equal(hash(input), hash(join(root, 'backend', schema)), 'Generation schema drift.');
   // Mirror the two substitutions in backend/scripts/generate-postgresql-client.js.
-  const expected = readFileSync(join(root, 'backend/prisma/schema.prisma'), 'utf8')
+  const canonical = readFileSync(join(root, 'backend/prisma/schema.prisma'), 'utf8');
+  const expected = sqlite ? canonical : canonical
     .replace('provider = "sqlite"', 'provider = "postgresql"')
     .replace('output     = "./generated-client"', 'output     = "../generated-postgresql-client"');
   assert.ok(readFileSync(input, 'utf8') === expected, 'Generation input differs from canonical schema.');
-  const generated = 'prisma/generated-postgresql-client';
+  const generated = sqlite ? 'prisma/generated-client' : 'prisma/generated-postgresql-client';
   const source = join(build, generated);
   const target = join(api, generated);
   function compare(from, to) {
@@ -32,6 +35,7 @@ export function verifyGeneratedClient(root, build, api) {
     const files = readdirSync(from).sort();
     assert.deepEqual(readdirSync(to).sort(), files, 'Generated file list mismatch.');
     for (const file of files) {
+      assert.notEqual(file.toLowerCase(), 'node_modules', 'Nested modules in generated client.');
       const a = join(from, file);
       const b = join(to, file);
       if (lstatSync(a).isDirectory()) compare(a, b);

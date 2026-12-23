@@ -1,5 +1,16 @@
 # ZeroKey remediation tracker
 
+### M02 preference writes and isolation - 2026-12-24
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. No M03 work. [Results](TEST_RESULTS.md#m02-preferences-and-dependency-isolation) and [review](docs/security/zerokey-v2-milestone-02/PREFERENCES_RUNTIME.md).
+
+| Finding | Verified local change and open work |
+| --- | --- |
+| Q07 P1 preference overwrite | Two sessions could restore stale security and notification settings. The handlers now upsert only accepted changes. Settings sends edited fields, merges queued updates and discards superseded preference refreshes. Both database engines and simulated client requests passed. Verify browser behavior across actual devices. |
+| Q07 notification and provider scenarios | Checked opt-out, opt-in, invitation access, read ownership and idempotence, partial results, provider errors, retry and cache recovery in four configurations. Continue role and resource isolation, error, cancellation and redaction assertions. |
+| Q08 P2 frontend dependency | New moderate Axios match cleared by 1.23.0 on the updated frontend lock. Refresh dependencies in clean builds. Older packages retain their recorded inputs. |
+| Q08 P2 dependency verification | CLI-free SQLite and PostgreSQL comparison passed in the isolated 132-package graph. Reject missing manifest or lock digests and unexpected module resolution. Review stable Prisma parents for the 57 checkout findings including both aligned tool IDs. Independent package and release assurance remains open. |
+
 ### M02 invitation and passkey review - 2026-12-23
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. No M03 work. [Evidence](TEST_RESULTS.md#m02-invitation-and-passkey-workflows) and [findings](docs/security/zerokey-v2-milestone-02/INVITE_PASSKEY.md).

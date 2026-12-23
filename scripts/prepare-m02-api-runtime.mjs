@@ -5,15 +5,22 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync,
     readFileSync, readdirSync, realpathSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import sqliteFixture from '../backend/tests/fixtures/m02-projected-sqlite.cjs';
 import { verifyGeneratedClient } from './m02-aligned-package.mjs';
 import { verifyInstalledTree } from './m02-installed-tree.mjs';
 
 const root = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const runtime = join(root, 'runtime');
 assert.equal(realpathSync(runtime), runtime);
-const [input, output, ...extra] = process.argv.slice(2);
+const args = process.argv.slice(2);
+const sqlite = args[0] === '--sqlite';
+if (sqlite) args.shift();
+const [input, output, action, ...extra] = args;
+const install = action === '--install-binding';
+assert.ok(action === undefined || (sqlite && output && install), 'Invalid binding action.');
 assert.ok(input && !extra.length, 'Provide an aligned source and optionally a prepared runtime to verify.');
 function workspace(directory, pattern) {
     const dir = realpathSync(directory);
@@ -39,6 +46,7 @@ const graph = graphs['runtime-backend'];
 checkLocks(builder, graphs.backend);
 checkLocks(project, graph);
 verifyGeneratedClient(root, builder, project);
+if (sqlite) verifyGeneratedClient(root, builder, project, 'sqlite');
 
 const source = execFileSync('git', ['ls-files', '-z', '--', 'backend', 'database/postgresql'], {
     cwd: root, encoding: 'utf8', windowsHide: true,
@@ -51,9 +59,11 @@ source.push('crypto/policy/generated-v1.mjs', 'scripts/qualification-memory.cjs'
     'backend/tests/secret-rotation-postgresql-check.js', 'backend/tests/browser-qualification-contract.cjs',
     'backend/tests/api-m02-scenario.js', ...['scopedStepUp.js', 'm02-route-cases.json', 'm02-target.js',
         'm02-retry-lifecycle.js', 'm02-secret-lifecycle.js', 'm02-member-lifecycle.js',
-        'm02-invite-lifecycle.js', 'm02-closed-invites.js', 'm02-passkey-removal.js']
+        'm02-invite-lifecycle.js', 'm02-closed-invites.js', 'm02-passkey-removal.js',
+        'm02-preference-writes.js', 'm02-notice-preferences.js', 'm02-range-responses.js']
         .map(name => 'backend/tests/fixtures/' + name));
 
+if (sqlite) source.push('backend/scripts/run-disposable-sqlite.js', 'backend/tests/fixtures/m02-projected-sqlite.cjs');
 const stage = output ? workspace(output, /^m02-api-runtime-[A-Za-z0-9]+$/)
     : mkdtempSync(join(runtime, 'm02-api-runtime-'));
 const api = join(stage, 'backend');
@@ -71,13 +81,16 @@ for (const file of source.sort()) {
 }
 if (!output) {
     mkdirSync(join(stage, 'runtime'));
-    for (const name of ['package.json', 'package-lock.json', 'prisma/generated-postgresql-client']) {
+    const copied = ['package.json', 'package-lock.json', 'prisma/generated-postgresql-client'];
+    if (sqlite) copied.push('prisma/generated-client');
+    for (const name of copied) {
         cpSync(join(project, name), join(api, name), { recursive: true, force: false, errorOnExist: true });
     }
 }
 // Node resolves packages relative to the importing file. Reject unexpected
 // siblings or nested module directories before trusting a prepared source tree.
 const files = new Set([...source, 'backend/package.json', 'backend/package-lock.json']);
+if (sqlite) files.add('backend/prisma/m02-fixture.sql');
 const allowedDirs = new Set();
 for (const name of files) {
     const parts = name.split('/');
@@ -92,6 +105,7 @@ function inspect(dir, prefix = '') {
         }
         assert.ok(entry.isDirectory(), 'Non-directory or link in staged source: ' + name);
         if (name === 'runtime' || name === 'backend/prisma/generated-postgresql-client'
+            || (sqlite && name === 'backend/prisma/generated-client')
             || (output && name === 'backend/node_modules')) continue;
         assert.ok(allowedDirs.has(name), 'Unexpected staged directory: ' + name);
         inspect(join(dir, entry.name), name + '/');
@@ -104,12 +118,24 @@ const client = JSON.parse(readFileSync(join(api, 'prisma/generated-postgresql-cl
 assert.equal(client.version, '7.10.1');
 const evidence = { directory: basename(stage), sourceFiles: source.length, sourceSHA256: inputs.digest('hex'),
     prisma: client.version, runtimeLockSHA256: graph.lockSHA256 };
+if (sqlite) {
+    verifyGeneratedClient(root, builder, api, 'sqlite');
+    assert.equal(JSON.parse(readFileSync(join(api, 'prisma/generated-client/package.json'))).version, client.version);
+    evidence.sqliteDDL = sqliteFixture.stageSchema(root, aligned, api, !output);
+}
 if (output) {
     const names = ['@prisma/client', '@prisma/adapter-pg', '@prisma/adapter-better-sqlite3'];
     evidence.packages = verifyInstalledTree(api, { resolve: [...names, 'pg', 'express', 'better-sqlite3'] });
     if (process.platform === 'win32') assert.equal(evidence.packages, graph.installedWindows);
     for (const name of names) {
         assert.equal(JSON.parse(readFileSync(join(api, 'node_modules', name, 'package.json'))).version, client.version);
+    }
+    if (sqlite) {
+        const local = createRequire(join(api, 'package.json'));
+        const adapter = createRequire(local.resolve('@prisma/adapter-better-sqlite3'));
+        assert.equal(adapter.resolve('better-sqlite3'), local.resolve('better-sqlite3'), 'Unexpected SQLite driver.');
+        if (install) sqliteFixture.installBinding(project, api);
+        evidence.sqliteBinding = sqliteFixture.verifyBinding(api);
     }
 }
 console.log(JSON.stringify(evidence));

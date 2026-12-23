@@ -575,7 +575,8 @@ check('All seven Settings sections render the actual controls with explicit fict
 });
 check('Settings retains protected handlers, deep-link focus, and all preference controls', () => {
   const source=fs.readFileSync('src/pages/dashboard/SettingsPage.tsx','utf8');
-  for(const keyword of ['<StepUpModal','handleRotateVaultRootKey','handleChangePassword','handleSchedulePermanentDeletion','handleVerifyStepUpPasskey','handleRegenerateRecoveryCodes','setActiveSettingsSection(\'authentication\')','window.cancelAnimationFrame(frameId)','updateSyncedSecurityPreferences','saveSecurityPreferencesToServer(next)','saveNotificationPreferencesToServer(notifications)'])assert.ok(source.includes(keyword),keyword);
+  for(const keyword of ['<StepUpModal','handleRotateVaultRootKey','handleChangePassword','handleSchedulePermanentDeletion','handleVerifyStepUpPasskey','handleRegenerateRecoveryCodes','setActiveSettingsSection(\'authentication\')','window.cancelAnimationFrame(frameId)','updateSyncedSecurityPreferences','saveSecurityPreferencesToServer(changes)','saveNotificationPreferencesToServer({ [key]: value })'])assert.ok(source.includes(keyword),keyword);
+  assert.equal((source.match(/updateNotificationPreference\('[a-zA-Z]+', checked\)/g)||[]).length,7);
   assert.doesNotMatch(source,/fetchDevices|revokeDeviceSession|revokeAllRemoteSessions|loadActiveSessions|Active sessions|sessions=\{/);
   assert.equal(loadSource('src/components/workspace/SettingsWorkspace.tsx').SETTINGS_SECTIONS.length,7);
   assert.equal((source.match(/<Switch aria-label=/g)||[]).length,11);assert.equal((source.match(/<Input aria-label=/g)||[]).length,12);

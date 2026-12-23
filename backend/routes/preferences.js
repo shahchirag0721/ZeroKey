@@ -67,22 +67,18 @@ function clampSessionExpiryMinutes(value, fallback = DEFAULT_SECURITY_PREFERENCE
     return Math.min(43200, Math.max(5, parsed));
 }
 
-function normalizeSecurityPreferences(input = {}, fallback = DEFAULT_SECURITY_PREFERENCES) {
-    return {
-        darkMode: typeof input.darkMode === 'boolean' ? input.darkMode : Boolean(fallback.darkMode),
-        autoLock: typeof input.autoLock === 'boolean' ? input.autoLock : Boolean(fallback.autoLock),
-        autoLockMinutes: clampAutoLockMinutes(input.autoLockMinutes, clampAutoLockMinutes(fallback.autoLockMinutes)),
-        clipboardClear: typeof input.clipboardClear === 'boolean'
-            ? input.clipboardClear
-            : Boolean(fallback.clipboardClear),
-        sessionExpiryEnabled: typeof input.sessionExpiryEnabled === 'boolean'
-            ? input.sessionExpiryEnabled
-            : Boolean(fallback.sessionExpiryEnabled),
-        sessionExpiryMinutes: clampSessionExpiryMinutes(
-            input.sessionExpiryMinutes,
-            clampSessionExpiryMinutes(fallback.sessionExpiryMinutes)
-        ),
-    };
+// Write only the supplied settings. Another session may have committed a
+// different setting between requests, including the first insert for a user.
+function securityPreferenceChanges(input) {
+    const changes = {};
+    for (const key of ['darkMode', 'autoLock', 'clipboardClear', 'sessionExpiryEnabled']) {
+        if (typeof input[key] === 'boolean') changes[key] = input[key];
+    }
+    const lock = clampAutoLockMinutes(input.autoLockMinutes, null);
+    const expiry = clampSessionExpiryMinutes(input.sessionExpiryMinutes, null);
+    if (lock !== null) changes.autoLockMinutes = lock;
+    if (expiry !== null) changes.sessionExpiryMinutes = expiry;
+    return changes;
 }
 
 function serializeSecurityPreferences(record) {
@@ -290,19 +286,12 @@ router.get('/snapshot', auth, async (req, res) => {
 router.put('/security', auth, async (req, res) => {
     try {
         const userId = req.user.user.id;
-        const existing = await prisma.userSecurityPreference.findUnique({
-            where: { userId },
-        });
-
-        const next = normalizeSecurityPreferences(req.body || {}, existing || DEFAULT_SECURITY_PREFERENCES);
+        const next = securityPreferenceChanges(req.body || {});
 
         const saved = await prisma.userSecurityPreference.upsert({
             where: { userId },
             update: next,
-            create: {
-                userId,
-                ...next,
-            },
+            create: { userId, ...DEFAULT_SECURITY_PREFERENCES, ...next },
         });
 
         await logActivityEvent({

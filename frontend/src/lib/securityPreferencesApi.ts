@@ -1,6 +1,7 @@
 import axios from 'axios';
 import { apiUrl } from '@/lib/apiBase';
-import { getAuthSessionGeneration, getAuthToken } from '@/lib/authToken';
+import { createPreferenceSync } from '@/lib/preferenceSync';
+import { getAuthToken } from '@/lib/authToken';
 
 export type SyncedSecurityPreferences = {
   darkMode: boolean;
@@ -20,29 +21,12 @@ export type SyncedTwoFactorStatus = {
   recoveryCodesRemaining: number;
 };
 
-function newSyncState() {
-  return {
-    generation: getAuthSessionGeneration(),
-    revision: 0,
-    pending: 0,
-    tail: Promise.resolve(),
-  };
-}
-
-let syncState = newSyncState();
-
-function getSyncState() {
-  if (syncState.generation !== getAuthSessionGeneration()) syncState = newSyncState();
-  return syncState;
-}
+const sync = createPreferenceSync<SyncedSecurityPreferences>();
+export const captureSecurityRead = sync.captureRefresh;
 
 function readPreferenceSnapshot() {
-  const state = getSyncState();
-  const revision = state.revision;
-  const saving = state.pending > 0;
-  return (value: unknown) => !saving && getSyncState() === state && state.pending === 0 && state.revision === revision
-    ? normalizeRemotePayload(value)
-    : null;
+  const current = sync.captureRead();
+  return (value: unknown) => current() ? normalizeRemotePayload(value) : null;
 }
 
 function toBool(value: unknown, fallback: boolean) {
@@ -103,34 +87,22 @@ export async function fetchSecurityPreferencesFromServer(): Promise<SyncedSecuri
 }
 
 export async function saveSecurityPreferencesToServer(
-  payload: SyncedSecurityPreferences
+  changes: Partial<SyncedSecurityPreferences>
 ): Promise<SyncedSecurityPreferences | null> {
   const config = getAuthHeaders();
   if (!config) return null;
-  const state = getSyncState();
-  state.pending++;
-  const revision = ++state.revision;
-  const task = state.tail.then(async () => {
-    // Only the latest unsent edit needs a write. Finish any write already in flight.
-    if (getSyncState() !== state || state.revision !== revision) return null;
+  return sync.save(changes, async patch => {
     const res = await axios.put(apiUrl('/api/preferences/security'), {
-      darkMode: false,
-      autoLock: payload.autoLock,
-      autoLockMinutes: clampAutoLockMinutes(payload.autoLockMinutes, 15),
-      clipboardClear: payload.clipboardClear,
-      sessionExpiryEnabled: payload.sessionExpiryEnabled,
-      sessionExpiryMinutes: clampSessionExpiryMinutes(payload.sessionExpiryMinutes, 30),
+      darkMode: patch.darkMode === undefined ? undefined : false,
+      autoLock: patch.autoLock,
+      autoLockMinutes: patch.autoLockMinutes === undefined ? undefined : clampAutoLockMinutes(patch.autoLockMinutes, 15),
+      clipboardClear: patch.clipboardClear,
+      sessionExpiryEnabled: patch.sessionExpiryEnabled,
+      sessionExpiryMinutes: patch.sessionExpiryMinutes === undefined
+        ? undefined : clampSessionExpiryMinutes(patch.sessionExpiryMinutes, 30),
     }, { ...config, timeout: 10000 });
-    return getSyncState() === state && state.revision === revision
-      ? normalizeRemotePayload(res.data?.preferences)
-      : null;
+    return normalizeRemotePayload(res.data?.preferences);
   });
-  state.tail = task.then(() => undefined, () => undefined);
-  try {
-    return await task;
-  } finally {
-    state.pending--;
-  }
 }
 
 export async function fetchSecuritySyncSnapshot(): Promise<{

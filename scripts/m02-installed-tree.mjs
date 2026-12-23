@@ -33,8 +33,10 @@ export function verifyInstalledTree(directory, { staged = false, expectedLock, r
             const path = join(directory, entry.name);
             assert.ok(entry.isFile() || entry.isDirectory(), 'Non-regular package content: ' + path);
             if (entry.isDirectory()) {
-                if (entry.name === 'node_modules') inspectModules(path);
-                else inspectContents(path);
+                if (entry.name.toLowerCase() === 'node_modules') {
+                    assert.equal(entry.name, 'node_modules', 'Unexpected module directory casing.');
+                    inspectModules(path);
+                } else inspectContents(path);
             }
         }
     }

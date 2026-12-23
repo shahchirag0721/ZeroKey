@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { localCheckoutLocks, retainedInputs } from '../../../scripts/m02-retained-locks.mjs';
+import { localLockVariants, retainedInputs } from '../../../scripts/m02-retained-locks.mjs';
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join, relative } from 'node:path';
@@ -14,7 +14,7 @@ const serialize = object => JSON.stringify(object, null, 2) + '\n';
 
 assert.ok(lineage.version === 1 && lineage.lockBase === 'first-patch');
 const activeVariant = lineage.lockVariants[lineage.activeLockVariant];
-const localCheckout = variant === 'local-m02-2cb878d-79a550a' && command === 'check-current';
+const localCheckout = command === 'check-current' && Object.hasOwn(localLockVariants, variant);
 assert.ok(activeVariant, 'The active cloud lock variant must be recorded.');
 assert.ok(unexpected.length === 0 && (localCheckout || command === 'verify' && !variant
   || ['materialize', 'check-current'].includes(command) && Object.hasOwn(lineage.lockVariants, variant)),
@@ -23,7 +23,7 @@ assert.ok(unexpected.length === 0 && (localCheckout || command === 'verify' && !
 if (command === 'check-current') {
   for (const project of projects) {
     const expected = localCheckout
-      ? localCheckoutLocks[project]
+      ? localLockVariants[variant][project]
       : lineage.lockVariants[variant][project];
     assert.equal(hash(await readFile(join(root, project, 'package.json'))), expected.packageManifestSha256);
     assert.equal(hash(await readFile(join(root, project, 'package-lock.json'))), expected.packageLockSha256);

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
-import { audit, endpoint, inventory } from './npm-advisory-report.mjs';
+import { audit, endpoint, inventory, reviewedInventory } from './npm-advisory-report.mjs';
 
 const hash = text => createHash('sha256').update(text).digest('hex');
 const fixture = packages => inventory(JSON.stringify({ lockfileVersion: 3, packages: { '': {}, ...packages } }));
@@ -87,4 +90,21 @@ test('invalid rows, ranges, unexpected names and registry failures cannot report
   await assert.rejects(audit({ frontend }, async () => new Response('{')), SyntaxError);
   await assert.rejects(audit({ empty: fixture({}) }, reply({})), /no-public-packages/);
   assert.throws(() => inventory('{}'), /invalid-lock/);
+});
+
+test('reviewed comparisons reject missing hashes, changed manifest and lock drift before transport', async t => {
+  const dir = await realpath(await mkdtemp(join(tmpdir(), 'zk-reviewed-lock-')));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const lock = JSON.stringify({ lockfileVersion: 3, packages: { '': {} } });
+  const reviewed = { manifestSHA256: hash('{}'), lockSHA256: hash(lock) };
+  await writeFile(join(dir, 'package.json'), '{}');
+  await writeFile(join(dir, 'package-lock.json'), lock);
+  assert.equal((await reviewedInventory(dir, reviewed)).lockSha256, hash(lock));
+  await assert.rejects(reviewedInventory(dir), /invalid-comparison-input/);
+  await assert.rejects(reviewedInventory(dir, { manifestSHA256: hash('{}') }), /invalid-comparison-input/);
+  await writeFile(join(dir, 'package.json'), '{ }');
+  await assert.rejects(reviewedInventory(dir, reviewed), /unreviewed-comparison-package\.json/);
+  await writeFile(join(dir, 'package.json'), '{}');
+  await writeFile(join(dir, 'package-lock.json'), lock + ' ');
+  await assert.rejects(reviewedInventory(dir, reviewed), /unreviewed-comparison-package-lock\.json/);
 });

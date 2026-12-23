@@ -1,5 +1,7 @@
 // Count advisories independently from the package versions and paths they affect.
 import { createHash } from 'node:crypto';
+import { lstat, readFile, realpath } from 'node:fs/promises';
+import { join } from 'node:path';
 import { createRequire } from 'node:module';
 
 const semver = createRequire(new URL('../frontend/package.json', import.meta.url))('semver');
@@ -43,6 +45,22 @@ export function inventory(bytes) {
     entries.push({ name, version: entry.version, scope, path });
   }
   return { lockSha256: digest(bytes), entries, classes, excluded };
+}
+
+// Comparison candidates must be the reviewed manifest and lock pair. Never
+// downgrade a missing digest to an unconstrained checkout scan.
+export async function reviewedInventory(directory, expected) {
+  async function checked(name, sha) {
+    const file = join(directory, name);
+    if (!/^[a-f0-9]{64}$/.test(sha) || await realpath(file) !== file || !(await lstat(file)).isFile()) {
+      throw new Error('invalid-comparison-input');
+    }
+    const bytes = await readFile(file);
+    if (digest(bytes) !== sha) throw new Error('unreviewed-comparison-' + name);
+    return bytes;
+  }
+  await checked('package.json', expected?.manifestSHA256);
+  return inventory(await checked('package-lock.json', expected?.lockSHA256));
 }
 
 function validateResponse(payload, advisories) {

@@ -21,30 +21,20 @@ const CATEGORY_TO_PREFERENCE_KEY = {
     vault: 'vaultActivity',
 };
 
+function notificationChanges(input) {
+    const changes = {};
+    for (const key of Object.keys(DEFAULT_NOTIFICATION_PREFERENCES)) {
+        if (typeof input[key] === 'boolean') changes[key] = input[key];
+    }
+    return changes;
+}
+
 function normalizePreferenceInput(input = {}, fallback = DEFAULT_NOTIFICATION_PREFERENCES) {
-    return {
-        securityIncidents: typeof input.securityIncidents === 'boolean'
-            ? input.securityIncidents
-            : Boolean(fallback.securityIncidents),
-        breachRadar: typeof input.breachRadar === 'boolean'
-            ? input.breachRadar
-            : Boolean(fallback.breachRadar),
-        systemUpgrades: typeof input.systemUpgrades === 'boolean'
-            ? input.systemUpgrades
-            : Boolean(fallback.systemUpgrades),
-        emergencyAccess: typeof input.emergencyAccess === 'boolean'
-            ? input.emergencyAccess
-            : Boolean(fallback.emergencyAccess),
-        shareActivity: typeof input.shareActivity === 'boolean'
-            ? input.shareActivity
-            : Boolean(fallback.shareActivity),
-        deviceSessions: typeof input.deviceSessions === 'boolean'
-            ? input.deviceSessions
-            : Boolean(fallback.deviceSessions),
-        vaultActivity: typeof input.vaultActivity === 'boolean'
-            ? input.vaultActivity
-            : Boolean(fallback.vaultActivity),
-    };
+    const normalized = {};
+    for (const key of Object.keys(DEFAULT_NOTIFICATION_PREFERENCES)) {
+        normalized[key] = Boolean(fallback[key]);
+    }
+    return { ...normalized, ...notificationChanges(input) };
 }
 
 function serializeNotificationPreferences(record) {
@@ -98,17 +88,12 @@ async function getNotificationPreferences(prismaClient, userId) {
 }
 
 async function upsertNotificationPreferences(prismaClient, userId, input = {}) {
-    const existing = await prismaClient.userNotificationPreference.findUnique({
-        where: { userId },
-    });
-    const next = normalizePreferenceInput(input, existing || DEFAULT_NOTIFICATION_PREFERENCES);
+    // Omitted and invalid fields must not restore a stale value from another session.
+    const next = notificationChanges(input);
     const saved = await prismaClient.userNotificationPreference.upsert({
         where: { userId },
         update: next,
-        create: {
-            userId,
-            ...next,
-        },
+        create: { userId, ...DEFAULT_NOTIFICATION_PREFERENCES, ...next },
     });
     return serializeNotificationPreferences(saved);
 }

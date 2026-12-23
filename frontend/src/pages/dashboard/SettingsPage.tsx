@@ -85,11 +85,13 @@ import { copyTextToClipboardSecure } from '@/lib/clipboardSecurity';
 import { useVaultKey } from '@/contexts/VaultKeyContext';
 import { normalizeQuickUnlockPin } from '@/lib/quickUnlockPin';
 import {
+  captureSecurityRead,
   fetchSecurityPreferencesFromServer,
   fetchSecuritySyncSnapshot,
   saveSecurityPreferencesToServer,
 } from '@/lib/securityPreferencesApi';
 import {
+  captureNotificationRead,
   fetchNotificationPreferencesFromServer,
   saveNotificationPreferencesToServer,
   type NotificationPreferenceState,
@@ -251,9 +253,6 @@ export default function SettingsPage() {
     clipboardClearSeconds: String(initialSecurityPreferences.clipboardClearSeconds),
   });
   const [quickUnlockPin, setQuickUnlockPin] = useState('');
-  const hasCompletedInitialNotificationHydrationRef = useRef(false);
-  const isApplyingRemoteNotificationsRef = useRef(false);
-  const hasSkippedInitialNotificationSaveRef = useRef(false);
 
   useEffect(() => {
     if (quickUnlockPinControlsAllowed) {
@@ -306,13 +305,12 @@ export default function SettingsPage() {
   const updateSyncedSecurityPreferences = (changes: Partial<SyncedSecurityPreferences>) => {
     const next = toSyncedSecurityPreferences(changes);
     applySecurityPreferences(next);
-    void saveSecurityPreferencesToServer(next).catch(() => {
+    void saveSecurityPreferencesToServer(changes).catch(() => {
       toast.error('Could not save security preferences. Please try again.');
     });
   };
 
   const applyRemoteNotificationPreferences = (remote: NotificationPreferenceState) => {
-    isApplyingRemoteNotificationsRef.current = true;
     setNotifications((prev) => {
       const next: NotificationPreferenceState = {
         securityIncidents: remote.securityIncidents,
@@ -339,10 +337,13 @@ export default function SettingsPage() {
       return next;
     });
 
-    hasCompletedInitialNotificationHydrationRef.current = true;
-    window.setTimeout(() => {
-      isApplyingRemoteNotificationsRef.current = false;
-    }, 0);
+  };
+
+  const updateNotificationPreference = (key: Exclude<keyof NotificationPreferenceState, 'updatedAt'>, value: boolean) => {
+    setNotifications(prev => ({ ...prev, [key]: value }));
+    void saveNotificationPreferencesToServer({ [key]: value }).catch(() => {
+      toast.error('Could not save notification preferences. Please try again.');
+    });
   };
 
   const applyRemoteTwoFactorState = (next: TwoFactorStatus) => {
@@ -577,6 +578,9 @@ export default function SettingsPage() {
     let cancelled = false;
 
     const syncSnapshot = async () => {
+      // A preference GET can finish before the other requests in Promise.all.
+      const securityCurrent = captureSecurityRead();
+      const noticesCurrent = captureNotificationRead();
       try {
         const [snapshot, remoteNotifications, remoteProfile, remoteDeletionStatus, remoteKdfStatus] = await Promise.all([
           fetchSecuritySyncSnapshot(),
@@ -587,14 +591,14 @@ export default function SettingsPage() {
         ]);
         if (cancelled) return;
 
-        if (snapshot.preferences) {
+        if (snapshot.preferences && securityCurrent()) {
           applySecurityPreferences(snapshot.preferences);
         }
 
         if (snapshot.twoFactor) {
           applyRemoteTwoFactorState(snapshot.twoFactor);
         }
-        if (remoteNotifications) {
+        if (remoteNotifications && noticesCurrent()) {
           applyRemoteNotificationPreferences(remoteNotifications);
         }
         if (remoteProfile?.email) {
@@ -623,13 +627,13 @@ export default function SettingsPage() {
             fetchKdfProfileStatus().catch(() => null),
           ]);
           if (cancelled) return;
-          if (remotePrefs) {
+          if (remotePrefs && securityCurrent()) {
             applySecurityPreferences(remotePrefs);
           }
           if (remoteTwoFactor) {
             applyRemoteTwoFactorState(remoteTwoFactor);
           }
-          if (remoteNotifications) {
+          if (remoteNotifications && noticesCurrent()) {
             applyRemoteNotificationPreferences(remoteNotifications);
           }
           if (remoteProfile?.email) {
@@ -650,7 +654,6 @@ export default function SettingsPage() {
       } finally {
         if (!cancelled) {
           setIsKdfProfileLoading(false);
-          hasCompletedInitialNotificationHydrationRef.current = true;
         }
       }
     };
@@ -692,33 +695,6 @@ export default function SettingsPage() {
     preferences.clipboardClearSeconds,
     preferences.pinUnlock,
   ]);
-
-  useEffect(() => {
-    if (!hasSkippedInitialNotificationSaveRef.current) {
-      hasSkippedInitialNotificationSaveRef.current = true;
-      return;
-    }
-    if (
-      !hasCompletedInitialNotificationHydrationRef.current
-      || isApplyingRemoteNotificationsRef.current
-    ) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      if (
-        !hasCompletedInitialNotificationHydrationRef.current
-        || isApplyingRemoteNotificationsRef.current
-      ) {
-        return;
-      }
-      void saveNotificationPreferencesToServer(notifications).catch(() => {
-        // Keep current UI state if notification preference sync fails.
-      });
-    }, 450);
-
-    return () => window.clearTimeout(timer);
-  }, [notifications]);
 
   const handlePinToggle = (checked: boolean) => {
     if (!quickUnlockPinControlsAllowed) {
@@ -1639,49 +1615,49 @@ export default function SettingsPage() {
                               <p className="text-[13px] font-semibold text-foreground mb-0.5">Security Incidents</p>
                               <p className="text-[11px] text-muted-foreground font-medium">Intrusion and failed access attempts</p>
                             </div>
-                            <Switch aria-label="Security Incidents" checked={notifications.securityIncidents} onCheckedChange={(checked) => setNotifications({ ...notifications, securityIncidents: checked })} />
+                            <Switch aria-label="Security Incidents" checked={notifications.securityIncidents} onCheckedChange={(checked) => updateNotificationPreference('securityIncidents', checked)} />
                           </div>
                           <div className="flex items-center justify-between">
                             <div>
                               <p className="text-[13px] font-semibold text-rose-700 mb-0.5">Data Breach Radar</p>
                               <p className="text-[11px] text-muted-foreground font-medium">Alerts from available breach monitoring</p>
                             </div>
-                            <Switch aria-label="Breach Radar" checked={notifications.breachRadar} onCheckedChange={(checked) => setNotifications({ ...notifications, breachRadar: checked })} />
+                            <Switch aria-label="Breach Radar" checked={notifications.breachRadar} onCheckedChange={(checked) => updateNotificationPreference('breachRadar', checked)} />
                           </div>
                           <div className="flex items-center justify-between pt-2 border-t border-border">
                             <div>
                               <p className="text-[13px] font-semibold text-cyan-700 mb-0.5">Emergency Access</p>
                               <p className="text-[11px] text-muted-foreground font-medium">Approval, decline, and revoke updates</p>
                             </div>
-                            <Switch aria-label="Emergency Access" checked={notifications.emergencyAccess} onCheckedChange={(checked) => setNotifications({ ...notifications, emergencyAccess: checked })} />
+                            <Switch aria-label="Emergency Access" checked={notifications.emergencyAccess} onCheckedChange={(checked) => updateNotificationPreference('emergencyAccess', checked)} />
                           </div>
                           <div className="flex items-center justify-between">
                             <div>
                               <p className="text-[13px] font-semibold text-pink-700 mb-0.5">Share Activity</p>
                               <p className="text-[11px] text-muted-foreground font-medium">Shared links opened and view updates</p>
                             </div>
-                            <Switch aria-label="Share Activity" checked={notifications.shareActivity} onCheckedChange={(checked) => setNotifications({ ...notifications, shareActivity: checked })} />
+                            <Switch aria-label="Share Activity" checked={notifications.shareActivity} onCheckedChange={(checked) => updateNotificationPreference('shareActivity', checked)} />
                           </div>
                           <div className="flex items-center justify-between">
                             <div>
                               <p className="text-[13px] font-semibold text-foreground mb-0.5">Device Sessions</p>
                               <p className="text-[11px] text-muted-foreground font-medium">Device login and remote session changes</p>
                             </div>
-                            <Switch aria-label="Device Sessions" checked={notifications.deviceSessions} onCheckedChange={(checked) => setNotifications({ ...notifications, deviceSessions: checked })} />
+                            <Switch aria-label="Device Sessions" checked={notifications.deviceSessions} onCheckedChange={(checked) => updateNotificationPreference('deviceSessions', checked)} />
                           </div>
                           <div className="flex items-center justify-between">
                             <div>
                               <p className="text-[13px] font-semibold text-foreground mb-0.5">Vault Activity</p>
                               <p className="text-[11px] text-muted-foreground font-medium">Import/export and major vault events</p>
                             </div>
-                            <Switch aria-label="Vault Activity" checked={notifications.vaultActivity} onCheckedChange={(checked) => setNotifications({ ...notifications, vaultActivity: checked })} />
+                            <Switch aria-label="Vault Activity" checked={notifications.vaultActivity} onCheckedChange={(checked) => updateNotificationPreference('vaultActivity', checked)} />
                           </div>
                           <div className="flex items-center justify-between pt-2 border-t border-border">
                             <div>
                               <p className="text-[13px] font-semibold text-foreground mb-0.5">System Upgrades</p>
                               <p className="text-[11px] text-muted-foreground font-medium">Client and protocol updates</p>
                             </div>
-                            <Switch aria-label="System Upgrades" checked={notifications.systemUpgrades} onCheckedChange={(checked) => setNotifications({ ...notifications, systemUpgrades: checked })} />
+                            <Switch aria-label="System Upgrades" checked={notifications.systemUpgrades} onCheckedChange={(checked) => updateNotificationPreference('systemUpgrades', checked)} />
                           </div>
                         </div>
                       </div>

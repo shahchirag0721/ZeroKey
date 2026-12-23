@@ -1,8 +1,8 @@
 # ZeroKey milestone decision and evidence reconciliation
 
-**23 December 2026 · M01 verified and closed · M02 ACTIVE / HOLD · M03 planned only · production HOLD**
+**24 December 2026 · M01 verified and closed · M02 ACTIVE / HOLD · M03 planned only · production HOLD**
 
-Cloud testing is paused. This review includes the recorded qualification push at `453bd86b7aadc4c5724cc9887069181bb3868676`, local commits `09027d9`, `6c07445`, `8714982`, `c7acf97` and `20fd9db`, and subsequent local API and dependency checks. The most recent recorded push left remote main at `a54913591db6adae400fb5f35ab6ba540c37b7ef`. No live environment was queried for this review.
+Cloud testing is paused. This review includes the recorded qualification push at `453bd86b7aadc4c5724cc9887069181bb3868676`, local commits `09027d9`, `6c07445`, `8714982`, `c7acf97`, `20fd9db` and `2d1204d`, and subsequent local API and dependency checks. The most recent recorded push left remote main at `a54913591db6adae400fb5f35ab6ba540c37b7ef`. No live environment was queried for this review.
 
 ## M01 formal decision
 
@@ -36,6 +36,8 @@ The [acceptance matrix](ACCEPTANCE_MATRIX.md) remains the gate ledger. The origi
 The [local continuation](LOCAL_QUALIFICATION.md) reconciled the earlier 185-route gap (85 Organization, 74 Admin, 26 other) using 177 new cases and eight prior public observations. It also documents the incident lookup and unsigned-export defects, synthetic history and archive readback, [UniFFI](UNIFFI_REVIEW.md) and the development candidate. The 78-ID baseline remains the release record. The first isolated candidate left 57 of those IDs. The [subsequent aligned candidate](ALIGNED_QUALIFICATION.md) leaves one of those original IDs plus a new mysql2 advisory in its backend tools. There were no advisory matches in the separately installed runtime snapshots. The [current checkout review](API_SCENARIOS.md) records Vite 7.3.8, a corrected selector parser and a separate backend graph with 57 development matches. Its 398 local HTTP requests extend scenario evidence. The [PostgreSQL follow-up](POSTGRESQL_API.md) met 32 request assertions per Prisma version in three targeted workflows and verified a fresh 132-package candidate runtime. The [invitation and passkey batch](INVITE_PASSKEY.md) extends three workflows and corrects duplicate removal success. Every route remains partial.
 
 The [local Windows package](LOCAL_PACKAGE.md) uses the aligned locks, a static website pair and a separate PostgreSQL runtime. Both HTTP fixtures passed on the 4,675-file inventory. The [measured receipts](LOCAL_PACKAGE_RESULTS.json) record different served entry hashes, modified source and no browser engine. The corrected metadata generator removed absolute local paths from both builds. No existing browser track or section 58 gate changes status.
+
+The [December 24 local review](PREFERENCES_RUNTIME.md) covers partial preference saves, invitation notification delivery and synthetic range responses across four local configurations. The new Axios finding cleared in the changed frontend lock. Backend development advisories, supported browser coverage, native instrumentation and release checks remain open. The projected SQLite setup uses verified local test inputs only.
 
 ### Implementation and remaining gates
 
