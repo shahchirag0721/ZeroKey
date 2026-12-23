@@ -1,9 +1,9 @@
-// One workflow or at most twelve tenant routes per disposable SQLite database.
+// CLI runs through the SQLite launcher. Only the PostgreSQL launcher attests a server-backed client.
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
 const { randomUUID } = require('node:crypto');
-const { assertDisposableSqliteTarget } = require('../lib/disposableTestDatabase');
-assertDisposableSqliteTarget();
+const { assertScenarioTarget } = require('./fixtures/m02-target');
+if (require.main === module) require('../lib/disposableTestDatabase').assertDisposableSqliteTarget();
 assert.equal(process.env.NODE_ENV, 'test');
 process.env.ADMIN_STEP_UP_MODE = 'enforce';
 process.env.ORG_ROTATION_IN_PROCESS_WORKER_ENABLED = 'false';
@@ -14,7 +14,6 @@ const { createSessionToken, createCsrfToken, hashSessionToken, SESSION_COOKIE_NA
 const { grantFixtureActions } = require('./fixtures/scopedStepUp');
 const { createApp } = require('../server');
 const cases = require('./fixtures/m02-route-cases.json');
-const [scenario, ...args] = process.argv.slice(2);
 let current = 'setup';
 
 async function actor(label, role = 'owner', tenant, status = 'active') {
@@ -38,7 +37,7 @@ async function actor(label, role = 'owner', tenant, status = 'active') {
     } };
 }
 
-async function revoked({ request }) {
+async function revoked({ request }, args) {
     const ids = args.map(Number);
     const batch = cases.filter(([id, name]) => ids.includes(id) && name.includes('/:orgId'));
     assert.ok(batch.length > 0 && batch.length <= 12 && batch.length === ids.length);
@@ -69,9 +68,10 @@ async function revoked({ request }) {
     return { ids, inactiveMembership: batch.length, revokedOrgSession: batch.length };
 }
 
-async function run() {
+async function run(scenario, ...args) {
+    const fixture = await assertScenarioTarget(prisma);
     const workflows = {
-        revoked,
+        revoked: tools => revoked(tools, args),
         organizations: tools => require('./fixtures/m02-organization-list')(tools),
         approvals: tools => require('./fixtures/m02-approval-lifecycle')(tools),
         retries: tools => require('./fixtures/m02-retry-lifecycle')(tools),
@@ -111,7 +111,7 @@ async function run() {
         };
         const result = await workflows[scenario]({ prisma, actor, request, grant: grantFixtureActions.bind(null, prisma) });
         assert.equal(blocked, 0);
-        console.log(JSON.stringify({ fixture: 'sqlite', scenario, calls, blocked, ...result }));
+        return { fixture, scenario, calls, blocked, ...result };
     } finally {
         globalThis.fetch = localFetch;
         server.closeAllConnections();
@@ -119,8 +119,12 @@ async function run() {
     }
 }
 
-run().catch(error => {
-    const location = error.stack?.match(/(?:api-)?m02-[\w-]+\.js:\d+/g);
-    console.error('M02 scenario failed', current, error.code || error.name, location);
-    process.exitCode = 1;
-}).finally(() => prisma.$disconnect());
+if (require.main === module) {
+    run(...process.argv.slice(2)).then(result => console.log(JSON.stringify(result))).catch(error => {
+        const location = error.stack?.match(/(?:api-)?m02-[\w-]+\.js:\d+/g);
+        console.error('M02 scenario failed', current, error.code || error.name, location);
+        process.exitCode = 1;
+    }).finally(() => prisma.$disconnect());
+}
+
+module.exports = { run };

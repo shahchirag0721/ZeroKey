@@ -1,8 +1,8 @@
 const assert = require('node:assert/strict');
-const { assertDisposableSqliteTarget } = require('../../lib/disposableTestDatabase');
+const { assertScenarioTarget } = require('./m02-target');
 
 module.exports = async function memberLifecycle({ prisma, actor, request, grant }) {
-    assertDisposableSqliteTarget();
+    await assertScenarioTarget(prisma);
     const owner = await actor('member-owner');
     const { orgId } = owner;
     const manager = await actor('member-manager', 'manager', orgId);

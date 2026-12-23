@@ -1,9 +1,9 @@
 const assert = require('node:assert/strict');
-const { assertDisposableSqliteTarget } = require('../../lib/disposableTestDatabase');
+const { assertScenarioTarget } = require('./m02-target');
 const { generateSecret } = require('../../lib/secretSecurity');
 
 module.exports = async function retryLifecycle({ prisma, actor, request, grant }) {
-    assertDisposableSqliteTarget();
+    await assertScenarioTarget(prisma);
     const owner = await actor('retry-owner');
     const member = await actor('retry-member', 'member', owner.orgId);
     const events = (targetId, actionType) => prisma.organizationActivityLog.count({

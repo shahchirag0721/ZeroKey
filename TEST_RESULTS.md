@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## M02 PostgreSQL API and Prisma runtime comparison
+
+23 December 2026 IST, Windows x64, modified `c7acf97`. **ACTIVE / HOLD**. [Execution and commands](docs/security/zerokey-v2-milestone-02/POSTGRESQL_API.md) and [results](docs/security/zerokey-v2-milestone-02/POSTGRESQL_API_RESULTS.json).
+
+- PostgreSQL 16.12 met 32 request assertions with checkout Prisma 7.4.2 and the same 32 with a separately installed 7.10.1 runtime. Each used three fresh clusters. Secret history, access boundaries, revoked sessions, concurrent revocation and offboarding retries behaved as expected. No new application bug reproduced.
+- After independent fixture review, five isolation tests and three negative staging cases passed. The changed guard also passed one five-request retry workflow per engine. These are separate from the comparison. All seven PostgreSQL processes stopped successfully.
+- Strict offline install and physical verification passed for 132 runtime packages. Two high development matches remain on the candidate and 57 matches remain on the checkout. No release or cloud testing ran. Retain the earlier results at their recorded scope.
+
 ## M02 API scenarios and dependency refresh
 
 23 December 2026 IST, Windows x64, modified `8714982`. **ACTIVE / HOLD**. [Setup, commands and limitations](docs/security/zerokey-v2-milestone-02/API_SCENARIOS.md) and [observed results](docs/security/zerokey-v2-milestone-02/API_SCENARIO_RESULTS.json).

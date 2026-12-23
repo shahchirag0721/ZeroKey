@@ -13,6 +13,7 @@ const { QualificationBlocked, browserMinimumMiB, combinedMinimumMiB, launcherOpt
 
 const { values, tokens } = parseArgs({ tokens: true, options: {
     'pg-bin': { type: 'string' }, schema: { type: 'string' }, 'schema-dir': { type: 'string' }, scratch: { type: 'string' },
+    'm02-api-only': { type: 'string' },
     'registry-only': { type: 'boolean' }, 'stores-only': { type: 'boolean' }, 'profile-only': { type: 'boolean' },
     'profile-race-only': { type: 'boolean' }, 'profile-repeat-only': { type: 'boolean' },
     ...launcherOptions, 'release-dist': { type: 'string' }, 'aligned-tools': { type: 'string' },
@@ -91,6 +92,15 @@ async function main() {
         throw new Error('Provide PostgreSQL binaries, one schema-only fixture source, and a new scratch directory.');
     }
     const workload = selectWorkload(values);
+    const scenario = values['m02-api-only'];
+    if (scenario !== undefined) {
+        const allowed = ['pg-bin', 'schema-dir', 'scratch', 'm02-api-only'];
+        assert.ok(['retries', 'secrets', 'members'].includes(scenario));
+        assert.ok(tokens.length === allowed.length && allowed.every(key => tokens.some(t => t.name === key)));
+        assert.equal(fs.realpathSync(values['schema-dir']), fs.realpathSync(path.resolve(__dirname, '../../database/postgresql')));
+        assert.equal(path.dirname(path.resolve(values.scratch)), fs.realpathSync(path.resolve(__dirname, '../../runtime')));
+        assert.match(path.basename(values.scratch), /^m02-pg-api-[a-zA-Z0-9-]+$/);
+    }
     const playwrightEngine = values['playwright-engine'];
     const aligned = values['aligned-tools'];
     if (aligned !== undefined) {
@@ -195,6 +205,19 @@ async function main() {
     for (const name of Object.keys(process.env)) {
         if (/^(?:PG|DATABASE_URL$|REDIS_|JWT_SECRET$|(?:ACCOUNT|AUTH|ORG|SECURITY|APP|EMAIL|DATA_AT_REST|HUMAN_CODE|RECOVERY|TWO_FACTOR)_)/.test(name)) delete process.env[name];
     }
+    if (scenario) {
+        // Keep the focused API fixture independent of host application settings.
+        for (const key of Object.keys(process.env)) {
+            if (!/^(?:PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|SYSTEMDRIVE|COMSPEC|PATHEXT)$/i.test(key)) {
+                delete process.env[key];
+            }
+        }
+        Object.assign(process.env, {
+            CHECKPOINT_DISABLE: '1', ZEROKEY_ARGON2_PROVIDER: 'noble', ADMIN_STEP_UP_MODE: 'enforce',
+            ORG_INTEGRATION_QUEUE_WORKER_ENABLED: 'false', ORG_ROTATION_WORKER_ENABLED: 'false',
+            ORG_ROTATION_IN_PROCESS_WORKER_ENABLED: 'false',
+        });
+    }
     process.env.NODE_ENV = 'test';
     process.env.AUTH_VERIFIER_ARGON2_MEMORY_KIB = '1024';
     process.env.AUTH_VERIFIER_ARGON2_ITERATIONS = '1';
@@ -237,7 +260,7 @@ async function main() {
             { silent: true, stage: 'starting the disposable TCP-only cluster (see the private postgres.log)' });
         started = true;
         stage = 'database creation';
-        const storageOnly = values['stores-only'];
+        const storageOnly = values['stores-only'] || Boolean(scenario);
         const browserFixture = workload !== null;
         const profileOnly = values['profile-only'] || values['profile-race-only'] || values['profile-repeat-only'] || browserFixture;
         const profileFixture = !storageOnly && !values['registry-only'];
@@ -339,6 +362,16 @@ async function main() {
         prisma = require('../prisma/client');
         const [target] = await prisma.$queryRaw`SELECT current_database() AS name, current_user AS role, inet_server_port() AS port`;
         check(target?.name === database && target.role === 'zk_fixture' && target.port === port, 'Incorrect disposable PostgreSQL target.');
+        if (scenario) {
+            stage = 'M02 isolated API ' + scenario;
+            const { withPostgresTarget } = require('./fixtures/m02-target');
+            const result = await withPostgresTarget(prisma, data, port, async () => {
+                const { run } = require('./api-m02-scenario');
+                return run(scenario);
+            });
+            console.log(JSON.stringify(result));
+            return;
+        }
         if (!storageOnly) {
             console.log('PostgreSQL account integrity passed', await require('./account-integrity-check').verifyAccountIntegrity(prisma, { postgresql: true }));
         }
@@ -652,7 +685,7 @@ main().catch(error => {
     }
     const allowed = /^(?:Provide |Unexpected result from |Initial |Password |Two-factor |Restored |Expected |Dry run |Partial |Rollback |Re-running |Email |User |Client |Folder |TOTP |Nested |Prior |Recovery-code |New |The verified |Expired |Concurrent |Session |Renewed |Logout |Legacy organization |Prelogin |Account recovery |The protected backup account snapshot differs |Account identity registry permissions or constraints )/;
     const safeCode = /^(?:P\d{4}|ERR_ASSERTION)$/.test(error.code || '') ? ' [' + error.code + ']' : '';
-    const fixtureLine = /(?:postgresql-account-registry-fixture|account-integrity-check|email-integrity-fixture|secret-rotation-postgresql-check)\.js:\d+/.exec(error.stack || '')?.[0];
+    const fixtureLine = /(?:postgresql-account-registry-fixture|account-integrity-check|email-integrity-fixture|secret-rotation-postgresql-check|(?:api-)?m02-[a-z-]+)\.js:\d+/.exec(error.stack || '')?.[0];
     console.error('Secret rotation rehearsal stopped at ' + stage + safeCode + (fixtureLine ? ' (' + fixtureLine + ')' : '') + '. ' + (allowed.test(error.message) ? error.message : 'Check fixture availability and schema.'));
     process.exitCode = 1;
 }).finally(() => {

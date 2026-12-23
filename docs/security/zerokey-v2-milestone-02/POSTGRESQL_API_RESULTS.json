@@ -1,0 +1,222 @@
+{
+  "base": "c7acf972783e053a8f264acfe78df9efb5904f82",
+  "modified": true,
+  "platform": "Windows x64",
+  "dateIST": "2026-12-23",
+  "node": "22.18.0",
+  "npm": "10.9.3",
+  "server": "PostgreSQL 16.12",
+  "scope": "Synthetic local HTTP only. Successful JSON summaries transcribed from stdout, with separate observed process exit and postmaster PID checks. No cloud or release qualification.",
+  "sourceFiles": 108,
+  "firstCandidateInputSHA256": "028b9c4dbf59c7fff176638ef4cae6e878c0f1f4c02e9552290aa754de96cf3c",
+  "hardenedCandidateInputSHA256": "f64e21937e1d9066e7f6a20dad7ae893abd5cceae6b96742c082ddae2500cfcb",
+  "finalPatchSourceSHA256": [
+    {
+      "path": "backend/tests/fixtures/m02-target.js",
+      "sha256": "37f82587cbd721746220c98f7b46618e3f6a9563a5e887885be2720f7b86e2a0"
+    },
+    {
+      "path": "backend/tests/m02-target.test.cjs",
+      "sha256": "9f27dcfeb18a77bea98ccaa31bfc14b2ce11cfa5c60419a5d11922dee6a07391"
+    },
+    {
+      "path": "scripts/prepare-m02-api-runtime.mjs",
+      "sha256": "c78bacc252eb797475a26b59529dcc89623ae59f51e85c554f3a31957676c31e"
+    },
+    {
+      "path": "backend/tests/api-m02-scenario.js",
+      "sha256": "b5f8a2b89d47d93150cf7a928e03187bb869bc395acb1fd98f10b3f6d4a64243"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-member-lifecycle.js",
+      "sha256": "12426f9fe6ae75976ae492577970e9231eb4a4ba77c8cfb796f534e67b765634"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-retry-lifecycle.js",
+      "sha256": "b9f6b118444dc1c67c98519d5e7129ceccb973725acfd1e852483977e9e4dbef"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-secret-lifecycle.js",
+      "sha256": "e82f83ddf950ca36c14a85c1c199ac1fa427ad9cfab49d526065eb1c1ca10020"
+    },
+    {
+      "path": "backend/tests/fixtures/scopedStepUp.js",
+      "sha256": "28b731f398a9011cdac1e212ba5adb02d8b3379d60b23c8adc1a862d77c8ac2b"
+    },
+    {
+      "path": "backend/tests/secret-rotation-postgresql-check.js",
+      "sha256": "988f5c203d5854786d1ecedcf64190d668a47b0bdf0ff87ed803a3b307de06aa"
+    }
+  ],
+  "checkoutBackendLockSHA256": "79a550a7fe5eb70360bb591711814052d89a638eeb15f8e5fe59ca6b1537e45f",
+  "candidateToolsLockSHA256": "6ef08832713129a146b46490ebcc0a2fcbb72598ab4cdeaecde26fec1a4e744b",
+  "projectedBackendLockSHA256": "dbbda52c1e0b55e4a08362c6730b52b4e6f46624062a1b4c5dd9afc889ddf33b",
+  "dependencyEvidence": {
+    "source": "Offline comparison of the two previously saved npm bulk responses on 23 December. All ranges per package were considered before deduplicating by advisory URL.",
+    "registrySHA256": [
+      "7829987065df693fc3695a4490046142b65325502c13ade8fd8e7b270a8c7eda",
+      "a9a371aab5262fc0ab4966d13912fafa0b78091247ad72d69fcddf7ca91dd7a0"
+    ],
+    "checkoutDevelopmentIDs": 57,
+    "frontendIDs": 0,
+    "alignedDevelopmentIDs": [
+      {
+        "name": "effect",
+        "path": "node_modules/effect",
+        "version": "3.20.0",
+        "url": "https://github.com/advisories/GHSA-7589-6fvf-x4pw",
+        "severity": "high",
+        "range": "<=3.22.0"
+      },
+      {
+        "name": "mysql2",
+        "path": "node_modules/mysql2",
+        "version": "3.24.4",
+        "url": "https://github.com/advisories/GHSA-f763-mv98-7rv9",
+        "severity": "high",
+        "range": "<=3.24.6"
+      }
+    ],
+    "alignedRuntimeIDs": 0,
+    "freshRuntimePackages": 132,
+    "historicalOmitOnlyPackages": 262,
+    "historicalOmitOnlyIncluded": [
+      "mysql2",
+      "effect"
+    ]
+  },
+  "postgresql": [
+    {
+      "prisma": "7.4.2",
+      "phase": "comparison",
+      "exit": 0,
+      "pidAbsent": true,
+      "summary": {
+        "fixture": "postgresql",
+        "scenario": "retries",
+        "calls": 5,
+        "blocked": 0,
+        "concurrentRevocations": 2,
+        "revocationEvents": 1,
+        "offboardRequests": 2,
+        "offboardEvents": 1,
+        "retryEvents": 1
+      }
+    },
+    {
+      "prisma": "7.4.2",
+      "phase": "comparison",
+      "exit": 0,
+      "pidAbsent": true,
+      "summary": {
+        "fixture": "postgresql",
+        "scenario": "secrets",
+        "calls": 12,
+        "blocked": 0,
+        "references": 2,
+        "active": 1,
+        "events": 3,
+        "revocations": 1
+      }
+    },
+    {
+      "prisma": "7.4.2",
+      "phase": "comparison",
+      "exit": 0,
+      "pidAbsent": true,
+      "summary": {
+        "fixture": "postgresql",
+        "scenario": "members",
+        "calls": 15,
+        "blocked": 0,
+        "changes": 4,
+        "revokedOrgSessions": 1,
+        "removedMemberships": 1
+      }
+    },
+    {
+      "prisma": "7.10.1",
+      "phase": "comparison",
+      "exit": 0,
+      "pidAbsent": true,
+      "summary": {
+        "fixture": "postgresql",
+        "scenario": "retries",
+        "calls": 5,
+        "blocked": 0,
+        "concurrentRevocations": 2,
+        "revocationEvents": 1,
+        "offboardRequests": 2,
+        "offboardEvents": 1,
+        "retryEvents": 1
+      }
+    },
+    {
+      "prisma": "7.10.1",
+      "phase": "comparison",
+      "exit": 0,
+      "pidAbsent": true,
+      "summary": {
+        "fixture": "postgresql",
+        "scenario": "secrets",
+        "calls": 12,
+        "blocked": 0,
+        "references": 2,
+        "active": 1,
+        "events": 3,
+        "revocations": 1
+      }
+    },
+    {
+      "prisma": "7.10.1",
+      "phase": "comparison",
+      "exit": 0,
+      "pidAbsent": true,
+      "summary": {
+        "fixture": "postgresql",
+        "scenario": "members",
+        "calls": 15,
+        "blocked": 0,
+        "changes": 4,
+        "revokedOrgSessions": 1,
+        "removedMemberships": 1
+      }
+    },
+    {
+      "prisma": "7.10.1",
+      "phase": "afterGuardChange",
+      "exit": 0,
+      "pidAbsent": true,
+      "summary": {
+        "fixture": "postgresql",
+        "scenario": "retries",
+        "calls": 5,
+        "blocked": 0,
+        "concurrentRevocations": 2,
+        "revocationEvents": 1,
+        "offboardRequests": 2,
+        "offboardEvents": 1,
+        "retryEvents": 1
+      }
+    }
+  ],
+  "sqliteAfterGuardChange": {
+    "fixture": "sqlite",
+    "scenario": "retries",
+    "calls": 5,
+    "blocked": 0,
+    "concurrentRevocations": 2,
+    "revocationEvents": 1,
+    "offboardRequests": 2,
+    "offboardEvents": 1,
+    "retryEvents": 1
+  },
+  "isolation": {
+    "nodeTestsPassed": 5,
+    "additionalStagingRejections": [
+      "prior staged source after edits",
+      "backend/routes/node_modules",
+      "backend/tests/extra.js"
+    ]
+  }
+}

@@ -1,12 +1,12 @@
 // Run through the disposable M02 HTTP launcher with real session-bound grants.
 const assert = require('node:assert/strict');
 const { isDeepStrictEqual } = require('node:util');
-const { assertDisposableSqliteTarget } = require('../../lib/disposableTestDatabase');
+const { assertScenarioTarget } = require('./m02-target');
 const { generateSecret } = require('../../lib/secretSecurity');
 const { collectAdminSensitiveKeyPaths } = require('../../admin/adminRedaction');
 
 module.exports = async function secretLifecycle({ prisma, actor, request, grant }) {
-    assertDisposableSqliteTarget();
+    await assertScenarioTarget(prisma);
     assert.equal(process.env.NODE_ENV, 'test');
     assert.equal(process.env.ADMIN_STEP_UP_MODE, 'enforce');
     const owner = await actor('secret-owner');

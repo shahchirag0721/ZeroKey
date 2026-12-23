@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 PostgreSQL API qualification - 2026-12-23
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. M03 has not started. Cloud paused. [Test results](TEST_RESULTS.md#m02-postgresql-api-and-prisma-runtime-comparison) and [scope and implementation](docs/security/zerokey-v2-milestone-02/POSTGRESQL_API.md).
+
+| Item | Resolution and remaining work |
+| --- | --- |
+| Q07 P1 retry integrity | PostgreSQL now has focused coverage on both Prisma versions for preserved secret revocation time, replacement history, concurrent revocation, member status, offboarding audit and residual cleanup. Keep full role and failure coverage open. |
+| Q07 P1 fixture isolation | The SQLite environment proof alone did not identify the connected client. An additional connection check rejects a different file. PostgreSQL checks are bound to a new loopback-only cluster and the attested client. Negative and positive fixtures passed locally. |
+| Q08 P1 dependency separation | Added a locally verified 132-package runtime for API checks. Reject stale inputs and unexpected source paths that could shadow dependencies. The 262-package omit-only install includes both flagged tools. Hold promotion pending compatible parents, intended packaging verification and independent review. |
+
 ### M02 API scenario and dependency review - 2026-12-23
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. Section 58 remains 11 complete, seven partial, one pending and one blocked. [Execution](TEST_RESULTS.md#m02-api-scenarios-and-dependency-refresh) and [findings, files and commands](docs/security/zerokey-v2-milestone-02/API_SCENARIOS.md).

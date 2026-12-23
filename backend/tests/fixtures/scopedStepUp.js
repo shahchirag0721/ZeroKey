@@ -1,10 +1,10 @@
 const assert = require('node:assert/strict');
-const { assertDisposableSqliteTarget } = require('../../lib/disposableTestDatabase');
+const { assertScenarioTarget } = require('./m02-target');
 const { getSessionTokenFromRequest, hashSessionToken } = require('../../lib/session');
 const { storeStepUpGrant } = require('../../middleware/stepUp');
 
 async function grantFixtureActions(prisma, actor, ...actions) {
-    assertDisposableSqliteTarget();
+    await assertScenarioTarget(prisma);
     const headers = actor.writeHeaders || actor.headers;
     const token = getSessionTokenFromRequest({ headers: { cookie: headers?.cookie || headers?.Cookie } });
     assert.ok(token, 'Fixture actor must carry a session cookie.');
