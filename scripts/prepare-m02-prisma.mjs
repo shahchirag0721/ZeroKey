@@ -5,6 +5,8 @@ import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathS
 import { dirname, basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { retainedInputs } from './m02-retained-locks.mjs';
+
 const root = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const home = realpathSync(process.argv[2]);
 const mode = process.argv[3];
@@ -17,8 +19,9 @@ const runtime = join(home, 'runtime-backend');
 const read = file => JSON.parse(readFileSync(file));
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
 const spec = read(join(root, 'docs/security/zerokey-v2-milestone-02/aligned-lock-delta.json')).backend;
+const retained = retainedInputs(root, 'backend');
 for (const file of ['package.json', 'package-lock.json']) {
-    assert.equal(hash(join(source, file)), spec[file].before);
+    assert.equal(createHash('sha256').update(retained[file]).digest('hex'), spec[file].before);
     assert.equal(hash(join(tools, file)), spec[file].after);
 }
 assert.equal(realpathSync(tools), tools);

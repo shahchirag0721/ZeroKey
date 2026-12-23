@@ -185,6 +185,12 @@ CREATE TABLE IF NOT EXISTS "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" (
     );
 }
 
+function activeSecretCondition() {
+    return usesPostgresql()
+        ? '"revokedAt" IS NULL'
+        : '("revokedAt" IS NULL OR TRIM("revokedAt") = \'\')';
+}
+
 async function listAdminSecretReferencesFromStore(tx, organizationId, options = {}) {
     const orgId = sanitizeText(organizationId, 120);
     if (!orgId) return [];
@@ -193,12 +199,9 @@ async function listAdminSecretReferencesFromStore(tx, organizationId, options = 
     const limit = Number.isFinite(Number(options.limit))
         ? Math.max(1, Math.min(1000, Number(options.limit)))
         : 300;
-    const activeSecretCondition = usesPostgresql()
-        ? '"revokedAt" IS NULL'
-        : '("revokedAt" IS NULL OR TRIM("revokedAt") = \'\')';
     const query = includeRevoked
         ? `SELECT * FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? ORDER BY "createdAt" DESC, "id" DESC LIMIT ?`
-        : `SELECT * FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? AND ${activeSecretCondition} ORDER BY "createdAt" DESC, "id" DESC LIMIT ?`;
+        : `SELECT * FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? AND ${activeSecretCondition()} ORDER BY "createdAt" DESC, "id" DESC LIMIT ?`;
     const rows = await queryStore(tx, query, orgId, limit);
     return (Array.isArray(rows) ? rows : [])
         .map((row) => normalizeAdminSecretRecordFromSqlRow(row))
@@ -211,11 +214,8 @@ async function findActiveAdminSecretReferenceByPurpose(tx, organizationId, purpo
     const safePurpose = normalizeAdminSecretPurpose(purpose);
     if (!orgId || !safePurpose) return null;
     await ensureAdminSecretReferenceTable(tx);
-    const activeSecretCondition = usesPostgresql()
-        ? '"revokedAt" IS NULL'
-        : '("revokedAt" IS NULL OR TRIM("revokedAt") = \'\')';
     const rows = await queryStore(tx,
-        `SELECT * FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? AND "purpose" = ? AND ${activeSecretCondition} ORDER BY "createdAt" DESC, "id" DESC LIMIT 1`,
+        `SELECT * FROM "${ADMIN_SECRET_REFERENCE_TABLE_NAME}" WHERE "organizationId" = ? AND "purpose" = ? AND ${activeSecretCondition()} ORDER BY "createdAt" DESC, "id" DESC LIMIT 1`,
         orgId,
         safePurpose
     );
@@ -357,17 +357,22 @@ async function revokeAdminSecretReferenceInStore(tx, options = {}) {
     const nowIso = normalizeIsoDateOrEmpty(options.nowIso) || new Date().toISOString();
     if (!orgId || !secretId) return null;
     await ensureAdminSecretReferenceTable(tx);
+    // Keep unreadable rows untouched. The write itself still decides which
+    // transaction may record the revocation when two requests overlap.
     const current = await findAdminSecretReferenceById(tx, orgId, secretId);
     if (!current) return null;
-    await executeStore(tx,
+    if (current.revokedAt) return { record: current, changed: false };
+    const changed = await executeStore(tx,
         `UPDATE "${ADMIN_SECRET_REFERENCE_TABLE_NAME}"
          SET "revokedAt" = ?
-         WHERE "organizationId" = ? AND "id" = ?`,
+         WHERE "organizationId" = ? AND "id" = ? AND ${activeSecretCondition()}`,
         nowIso,
         orgId,
         secretId
     );
-    return findAdminSecretReferenceById(tx, orgId, secretId);
+    const record = await findAdminSecretReferenceById(tx, orgId, secretId);
+    if (!record?.revokedAt) throw new Error('Unable to confirm secret revocation.');
+    return { record, changed: changed === 1 };
 }
 
 function toAdminSecretReference(record) {

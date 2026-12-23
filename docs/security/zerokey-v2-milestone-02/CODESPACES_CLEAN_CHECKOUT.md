@@ -1,5 +1,7 @@
 # M02 Codespaces clean-checkout repair
 
+**Local lock update, 23 December.** Cloud testing remains paused. The historical `codespaces-fix` examples apply to the earlier lock pair. For the [new local checkout](API_SCENARIOS.md#release-boundaries), run `node docs/security/zerokey-v2-milestone-02/cloud-release-lineage.locks.mjs check-current local-m02-2cb878d-79a550a` to verify the actual files. Only after separate authorization and synchronization, the corresponding stage command is `bash scripts/cloud/run-m02.sh stage local-m02-2cb878d-79a550a`. Bare stage still checks historical inputs. New packages require new receipts.
+
 The repair is based on qualification commit `0a3c40ede7835958ac6b6f177a6c9056fdef2e78`. Milestone 02 remains **ACTIVE / HOLD**.
 
 ## Dependency and Prisma findings

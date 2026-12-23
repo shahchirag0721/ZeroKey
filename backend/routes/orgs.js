@@ -16,7 +16,6 @@ const {
     resolveEffectiveAdminAccessContext,
     resolveRoleAdminCapabilities,
 } = require('../admin/adminAccessResolver');
-const { resolveAdminDeviceTrustState } = require('../admin/adminDeviceTrustService');
 const {
     decryptEmail,
     encryptEmail,
@@ -5214,45 +5213,6 @@ function createIntegrationDeadLetterEntry(input) {
     }, 0);
 }
 
-function shouldQueueIntegrationDeliveryRetry(settings, delivery) {
-    const safeSettings = sanitizeIntegrationSettings(settings);
-    const safeDelivery = sanitizeIntegrationDeliveryEntry(delivery, 0);
-    const endpoint = sanitizeText(safeDelivery.endpoint, 1024);
-    if (!safeSettings.retryEnabled) return false;
-    if (safeDelivery.status !== 'failed') return false;
-    if (!endpoint) return false;
-    if (safeDelivery.attempt >= safeSettings.retryMaxAttempts) return false;
-    const queueRows = Array.isArray(safeSettings.deliveryQueue) ? safeSettings.deliveryQueue : [];
-    return !queueRows.some((entry) => String(entry.sourceDeliveryId || '') === String(safeDelivery.id || ''));
-}
-
-function enqueueIntegrationDeliveryRetry(settings, delivery, options = {}) {
-    const safeSettings = sanitizeIntegrationSettings(settings);
-    const safeDelivery = sanitizeIntegrationDeliveryEntry(delivery, 0);
-    if (!shouldQueueIntegrationDeliveryRetry(safeSettings, safeDelivery)) {
-        return safeSettings.deliveryQueue;
-    }
-    const nowMs = Date.now();
-    const nextAttempt = clampInt(safeDelivery.attempt + 1, 1, ORG_INTEGRATION_RETRY_MAX_ATTEMPTS_MAX, 2);
-    const delaySeconds = computeIntegrationRetryDelaySeconds({
-        baseDelaySeconds: safeSettings.retryBaseDelaySeconds,
-        maxDelaySeconds: safeSettings.retryMaxDelaySeconds,
-        attempt: nextAttempt,
-    });
-    const nextAttemptAt = new Date(nowMs + (delaySeconds * 1000)).toISOString();
-    const queueEntry = createIntegrationDeliveryQueueEntry({
-        provider: safeDelivery.provider,
-        endpoint: safeDelivery.endpoint,
-        sourceDeliveryId: safeDelivery.id,
-        attempt: nextAttempt,
-        maxAttempts: safeSettings.retryMaxAttempts,
-        nextAttemptAt,
-        lastError: sanitizeText(options.reason || safeDelivery.error || '', 300),
-        lastHttpStatus: clampInt(options.httpStatus || safeDelivery.httpStatus, 0, 599, 0),
-    });
-    return appendIntegrationDeliveryQueue(safeSettings.deliveryQueue, queueEntry);
-}
-
 function buildIntegrationDeliveryCorrelationPayload({
     organizationId,
     provider,
@@ -6966,13 +6926,14 @@ router.get('/', auth, async (req, res) => {
                 const orgRow = membership.organization || {};
                 const metadata = parseOrganizationPrivateMetadata(orgRow.encryptedPrivateMetadata);
                 const adminContext = await resolveMembershipAdminContext(membership, metadata);
-                const {
-                    encryptedPrivateMetadata: _encryptedPrivateMetadata,
-                    ...safeOrganization
-                } = orgRow;
+                // Only public organization fields belong in the membership list.
                 return {
-                    ...safeOrganization,
+                    id: orgRow.id,
                     name: revealAtRest(orgRow.name || '', 'organization_name'),
+                    slug: orgRow.slug,
+                    status: orgRow.status,
+                    createdAt: orgRow.createdAt,
+                    updatedAt: orgRow.updatedAt,
                     role: membership.role,
                     memberId: membership.id,
                     memberStatus: membership.status,
@@ -18656,18 +18617,23 @@ router.post('/:orgId/members/:memberId/offboard', auth, requireStepUp('org_membe
                 },
             });
 
-            await tx.organizationMember.update({
-                where: { id: memberId },
-                data: {
-                    status: 'removed',
-                    lastActiveAt: new Date(),
-                },
-            });
+            // Repeat the security cleanup on a retry, but preserve the original
+            // removal timestamp and distinguish the retry in the activity log.
+            const alreadyRemoved = targetMember.status === 'removed';
+            if (!alreadyRemoved) {
+                await tx.organizationMember.update({
+                    where: { id: memberId },
+                    data: {
+                        status: 'removed',
+                        lastActiveAt: new Date(),
+                    },
+                });
+            }
 
             await logOrgActivity(tx, {
                 organizationId,
                 actorMemberId: actorMembership.id,
-                actionType: 'member_offboarded',
+                actionType: alreadyRemoved ? 'member_offboard_retried' : 'member_offboarded',
                 targetType: 'organization_member',
                 targetId: memberId,
                 metadata: {

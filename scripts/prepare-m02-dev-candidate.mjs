@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import assert from 'node:assert/strict';
 
+import { retainedInputs } from './m02-retained-locks.mjs';
+
 const root = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const aligned = process.argv[2] === '--aligned';
 assert.equal(process.argv.length, aligned ? 3 : 2, 'Expected no argument or --aligned.');
@@ -17,10 +19,11 @@ assert.equal(realpathSync(runtime), runtime);
 const directory = mkdtempSync(join(runtime, aligned ? 'm02-aligned-' : 'm02-dev-candidate-'));
 
 for (const app of ['backend', 'frontend']) {
+    const source = retainedInputs(root, app);
     mkdirSync(join(directory, app));
     for (const file of ['package.json', 'package-lock.json']) {
         const { before, after, entries, removed } = delta[app][file];
-        const original = readFileSync(join(root, app, file));
+        const original = source[file];
         assert.equal(digest(original), before, 'Only apply to the recorded source manifests.');
         const data = JSON.parse(original);
         if (file === 'package-lock.json') {

@@ -16,7 +16,7 @@ async function runOrgSecuritySpine({ context = {}, steps = [] } = {}) {
     const safeContext = { ...context };
     for (const step of steps) {
         if (typeof step !== 'function') continue;
-        // eslint-disable-next-line no-await-in-loop
+        // Each check receives the context updated by the previous step.
         await step(safeContext, { assert: assertSpine });
     }
     return safeContext;

@@ -11,7 +11,6 @@ const BCRYPT_PREFIXES = ['$2a$', '$2b$', '$2y$'];
 const HUMAN_CODE_SCOPE = 'human-code';
 const AUTH_VERIFIER_SCOPE = 'auth-verifier';
 const RECOVERY_VERIFIER_SCOPE = 'recovery-verifier';
-const AUTH_RECOVERY_BCRYPT_ROUNDS = Math.max(8, Math.min(14, toPositiveInt(process.env.AUTH_RECOVERY_BCRYPT_ROUNDS, 12)));
 
 function toPositiveInt(value, fallback) {
     const parsed = Number.parseInt(String(value ?? ''), 10);
@@ -234,18 +233,6 @@ async function verifyScopedSecret(secret, storedHash, options) {
     }
 
     return false;
-}
-
-function hashScopedSecretBcrypt(secret, options) {
-    const normalized = normalizeSecret(secret);
-    if (!normalized) {
-        throw new Error('Secret value is required for hashing.');
-    }
-    const scope = String(options?.scope || 'secret');
-    const pepperEnvName = String(options?.pepperEnvName || 'JWT_SECRET');
-    const rounds = Math.max(8, Math.min(14, toPositiveInt(options?.rounds, AUTH_RECOVERY_BCRYPT_ROUNDS)));
-    const scopedInput = buildSecretInput(normalized, scope, pepperEnvName);
-    return bcrypt.hashSync(scopedInput, rounds);
 }
 
 async function verifyScopedSecretBcryptPreferred(secret, storedHash, options) {

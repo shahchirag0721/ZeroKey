@@ -4,7 +4,7 @@ const prisma = require('../prisma/client');
 const authenticate = require('../middleware/auth');
 const { requireOrganizationSession } = require('../middleware/organizationSession');
 const auth = requireOrganizationSession(authenticate, prisma);
-const { decryptAtRest, encryptAtRest } = require('../lib/security');
+const { encryptAtRest } = require('../lib/security');
 const { readLimitedResponseText } = require('../lib/responseBodyLimit');
 const { parseOrganizationPrivateMetadata } = require('../org/privateMetadataStore');
 const adminAccessResolver = require('../admin/adminAccessResolver');
@@ -39,83 +39,6 @@ const ADMIN_DELEGATED_PERSONAS = new Set([
     'billing_admin',
     'continuity_admin',
 ]);
-const ADMIN_TAB_IDS = [
-    'dashboard',
-    'members-admin',
-    'groups-admin',
-    'policies',
-    'approvals-exceptions',
-    'identity-integrations',
-    'audit-logs',
-    'recovery-continuity',
-    'billing',
-    'integrations',
-];
-const ROLE_TAB_ACCESS = Object.freeze({
-    owner: ADMIN_TAB_IDS,
-    admin: ADMIN_TAB_IDS.filter((tabId) => tabId !== 'billing'),
-    manager: ADMIN_TAB_IDS.filter((tabId) => tabId !== 'billing'),
-    member: [],
-    guest: [],
-    auditor: [],
-});
-const PERSONA_TAB_ACCESS = Object.freeze({
-    security_admin: ['dashboard', 'policies', 'approvals-exceptions', 'audit-logs', 'recovery-continuity', 'integrations'],
-    identity_admin: ['dashboard', 'members-admin', 'groups-admin', 'identity-integrations'],
-    helpdesk_admin: ['dashboard', 'members-admin', 'groups-admin'],
-    auditor_admin: ['dashboard', 'approvals-exceptions', 'audit-logs', 'integrations'],
-    billing_admin: ['dashboard', 'billing', 'audit-logs'],
-    continuity_admin: ['dashboard', 'approvals-exceptions', 'recovery-continuity', 'audit-logs'],
-});
-const ROLE_ADMIN_CAPABILITY_MATRIX = Object.freeze({
-    owner: new Set([
-        'policy_read',
-        'policy_write',
-        'approval_read',
-        'approval_write',
-        'identity_read',
-        'identity_write',
-        'integration_read',
-        'integration_write',
-        'integration_ops',
-        'audit_read',
-        'continuity_read',
-        'continuity_write',
-    ]),
-    admin: new Set([
-        'policy_read',
-        'policy_write',
-        'approval_read',
-        'approval_write',
-        'identity_read',
-        'identity_write',
-        'integration_read',
-        'integration_write',
-        'integration_ops',
-        'audit_read',
-        'continuity_read',
-        'continuity_write',
-    ]),
-    manager: new Set([
-        'policy_read',
-        'approval_read',
-        'approval_write',
-        'identity_read',
-        'integration_read',
-        'audit_read',
-        'continuity_read',
-    ]),
-    member: new Set(),
-    guest: new Set(),
-    auditor: new Set([
-        'policy_read',
-        'approval_read',
-        'identity_read',
-        'integration_read',
-        'audit_read',
-        'continuity_read',
-    ]),
-});
 const PERSONA_ADMIN_CAPABILITY_MATRIX = Object.freeze({
     security_admin: new Set([
         'policy_read',
@@ -1836,12 +1759,6 @@ function buildBillingResponse(state, seatUsage) {
     };
 }
 
-function revealAtRest(value, context) {
-    const raw = String(value ?? '').trim();
-    if (!raw) return '';
-    return decryptAtRest(raw, `orgs.${context}`);
-}
-
 function protectAtRest(value, context) {
     const raw = String(value ?? '').trim();
     if (!raw) return '';
@@ -1861,12 +1778,6 @@ function normalizeRole(role) {
         return safe;
     }
     return 'member';
-}
-
-function normalizeAdminTabId(value) {
-    const safe = String(value || '').trim().toLowerCase();
-    if (!ADMIN_TAB_IDS.includes(safe)) return '';
-    return safe;
 }
 
 function normalizeAdminDelegatedPersona(value) {
@@ -1976,10 +1887,6 @@ function resolveDelegatedPersonaTemplateById(metadata, templateId) {
     if (!safeTemplateId) return null;
     const templates = resolveDelegatedPersonaTemplatesFromMetadata(metadata);
     return templates.find((template) => template.id === safeTemplateId) || null;
-}
-
-function resolveDelegatedPersonaAssignmentsFromMetadata(metadata) {
-    return adminAccessResolver.resolveDelegatedPersonaAssignmentsFromMetadata(metadata, { includeExpired: false });
 }
 
 function resolveDelegatedPersonaAssignmentRecordsFromMetadata(metadata, options = {}) {
@@ -2162,49 +2069,8 @@ function mergeAccessSourceMaps(...sourceMaps) {
     return encoded;
 }
 
-function resolveRoleAllowedTabs(role) {
-    const safeRole = normalizeRole(role);
-    const roleSource = `role:${safeRole}`;
-    const sourceMap = {};
-    const tabs = (ROLE_TAB_ACCESS[safeRole] || [])
-        .map((tabId) => normalizeAdminTabId(tabId))
-        .filter(Boolean)
-        .filter((tabId, index, list) => list.indexOf(tabId) === index);
-    for (const tabId of tabs) {
-        appendAccessSource(sourceMap, tabId, roleSource);
-    }
-    return {
-        tabs,
-        sourceMap: mergeAccessSourceMaps(sourceMap),
-    };
-}
-
 function resolvePersonaAllowedTabs(personas) {
     return adminAccessResolver.resolvePersonaAllowedTabs(personas);
-}
-
-function resolveEffectiveAdminTabs(role, personas) {
-    const roleTabs = resolveRoleAllowedTabs(role);
-    const personaTabs = resolvePersonaAllowedTabs(personas);
-    const sourceMap = mergeAccessSourceMaps(roleTabs.sourceMap, personaTabs.sourceMap);
-    const orderedTabs = ADMIN_TAB_IDS.filter((tabId) => Array.isArray(sourceMap[tabId]) && sourceMap[tabId].length > 0);
-    return {
-        tabs: orderedTabs,
-        sourceMap,
-    };
-}
-
-function resolveRoleAdminCapabilities(role) {
-    const safeRole = normalizeRole(role);
-    const sourceMap = {};
-    const capabilities = Array.from(ROLE_ADMIN_CAPABILITY_MATRIX[safeRole] || []);
-    for (const capability of capabilities) {
-        appendAccessSource(sourceMap, capability, `role:${safeRole}`);
-    }
-    return {
-        capabilities,
-        sourceMap: mergeAccessSourceMaps(sourceMap),
-    };
 }
 
 function resolvePersonaAdminCapabilities(personas) {
@@ -2223,17 +2089,6 @@ function resolvePersonaAdminCapabilities(personas) {
     return {
         capabilities: Array.from(capabilities),
         sourceMap: mergeAccessSourceMaps(sourceMap),
-    };
-}
-
-function resolveEffectiveAdminCapabilities(role, personas) {
-    const roleCapabilities = resolveRoleAdminCapabilities(role);
-    const personaCapabilities = resolvePersonaAdminCapabilities(personas);
-    const sourceMap = mergeAccessSourceMaps(roleCapabilities.sourceMap, personaCapabilities.sourceMap);
-    const capabilities = Object.keys(sourceMap).sort();
-    return {
-        capabilities,
-        sourceMap,
     };
 }
 
@@ -2912,13 +2767,6 @@ router.post(
         };
 
         const metadata = parseOrganizationPrivateMetadata(organization.encryptedPrivateMetadata);
-        const legacyAssignmentRecords = resolveDelegatedPersonaAssignmentRecordsFromMetadata(
-            metadata,
-            { includeExpired: true }
-        );
-        const metadataHasLegacyAssignments = Boolean(
-            toObjectOrEmpty(metadata)[ADMIN_PERSONA_METADATA_KEY]
-        );
         const metadataHasLegacyApprovals = Boolean(
             toObjectOrEmpty(metadata)[ADMIN_DUAL_CONTROL_METADATA_KEY]
         );
@@ -5653,14 +5501,13 @@ router.delete(
                 organizationId: orgId,
                 metadata,
             });
-            revokedRecord = await adminSecretStore.revokeAdminSecretReferenceInStore(tx, {
+            const revocation = await adminSecretStore.revokeAdminSecretReferenceInStore(tx, {
                 organizationId: orgId,
                 secretId,
                 nowIso,
             });
-            if (!revokedRecord) {
-                return;
-            }
+            if (!revocation) return;
+            revokedRecord = revocation.record;
             if (metadataHasLegacySecretStore) {
                 const nextMetadata = {
                     ...metadata,
@@ -5676,6 +5523,7 @@ router.delete(
                     },
                 });
             }
+            if (!revocation.changed) return;
             await logAdminActivity(tx, {
                 organizationId: orgId,
                 actorMemberId: actorMembership.memberId,

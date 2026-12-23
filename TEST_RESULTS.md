@@ -1,5 +1,16 @@
 # ZeroKey verification results
 
+## M02 API scenarios and dependency refresh
+
+23 December 2026 IST, Windows x64, modified `8714982`. **ACTIVE / HOLD**. [Setup, commands and limitations](docs/security/zerokey-v2-milestone-02/API_SCENARIOS.md) and [observed results](docs/security/zerokey-v2-milestone-02/API_SCENARIO_RESULTS.json).
+
+- 398 loopback requests met the assertions on disposable SQLite. The 13 tenant batches exercised 153 routes twice. Eight lifecycle fixtures added 92 requests. The prior 270-route count is unchanged. Only the last two workflows ran on the final installation.
+- Earlier failures reproduced a changed revocation timestamp, repeated offboarding mutation, malformed selector widening and incorrect provider status. Focused checks passed after each repair. The organization response field list and independent approval flow passed on the final development installation.
+- Strict installation checks passed for 533 frontend, 218 backend and 129 separate backend runtime packages. Two offline CycloneDX lock inventories recorded. Latest bulk lookup matched zero frontend IDs, 57 backend development IDs and zero installed backend runtime IDs. The older aligned candidate has separate results.
+- Five historical lock variants verified. The current identity passed and an incorrect historical identity failed. TypeScript, dashboard ESLint and focused backend undefined and unused name checks passed. Synthetic CSS and Vite checks passed with a disk-backed entry after virtual input resolution failed.
+- Additional local cleanup checks after the API batches passed 18 synthetic verifier comparisons, ordered and short-circuited organization steps, and mocked activity logging failure and redaction checks. The 87-file backend application scan left one intentional connection-string exclusion. These observations are separate from the HTTP totals.
+- New PostgreSQL behavior, full frontend build, browser interaction, hosted tests, native sanitizers and deployment acceptance were not executed in this batch. Prior records remain independent.
+
 ## M02 local website and packaged PostgreSQL HTTP checks
 
 23 December 2026 IST · Windows x64 · modified source on `6c07445` · **ACTIVE / HOLD**. [Commands and limits](docs/security/zerokey-v2-milestone-02/LOCAL_PACKAGE.md) · [Receipt pairs](docs/security/zerokey-v2-milestone-02/LOCAL_PACKAGE_RESULTS.json)

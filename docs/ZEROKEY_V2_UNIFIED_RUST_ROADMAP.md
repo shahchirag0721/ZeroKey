@@ -1,6 +1,6 @@
 # ZeroKey V2 — Unified Rust Architecture, Verification and Execution Roadmap
 
-**Revision 5 · 23 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
+**Revision 6 · 23 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
 
 **Seedha status:** M01 verified aur closed hai. M02 mein Shared Rust Core, staged WASM bindings aur Windows native workflows ka substantial implementation hai, lekin M02 abhi **ACTIVE / HOLD** hai. M03–M12 planned hain; unka complete implementation claim nahi hai. Production readiness **HOLD** hai.
 
@@ -601,6 +601,8 @@ M02 Q06 through Q08 on `09027d9`. The [aligned review](security/zerokey-v2-miles
 ### Local package checks on 23 December 2026
 
 M02 Q07 and Q08 on modified `6c07445`. The [paired website package](security/zerokey-v2-milestone-02/LOCAL_PACKAGE.md) passed candidate and rollback PostgreSQL HTTP checks on Windows. The 4,675-file inventory separates the 132-package backend from external preview tooling. Relative header metadata and variant-specific HTTP evidence are verified locally. Intended release packaging, browser lifecycles, two tool findings and independent review remain open. No change to production or M03 authority.
+
+M02 Q07 and Q08 on modified `8714982`. The [disposable API checks](security/zerokey-v2-milestone-02/API_SCENARIOS.md) cover 398 requests, four corrected behaviors and focused cleanup. The current lock review retains 57 backend development matches. Keep the earlier aligned package and browser evidence separate. Remaining work includes a supported toolchain, database and browser verification, native instrumentation and independent release acceptance. M02 remains ACTIVE / HOLD.
 
 ### Ongoing update template
 

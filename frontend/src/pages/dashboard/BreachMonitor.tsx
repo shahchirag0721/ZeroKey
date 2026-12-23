@@ -10,7 +10,7 @@ import { appendLocalActivityEvent } from '@/lib/activityLocal';
 import type { BreachSummary } from '@/lib/breachInsights';
 
 function isValidEmail(value: string) {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim().toLowerCase());
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
 }
 function errorMessage(error: unknown, fallback: string) {
   return axios.isAxiosError(error) && error.response?.data?.error
@@ -34,13 +34,15 @@ export default function BreachMonitor() {
     appendLocalActivityEvent({ category: 'breach', action, status, targetType, targetId, targetLabel, metadata: { sourceFlow: 'breach_monitor' } });
   };
   const applySummary = useCallback((payload: BreachSummary) => {
-    if (!Array.isArray(payload.monitoredEmails) || !Array.isArray(payload.detectedBreaches) || !Array.isArray(payload.breachDatabase)) {
+    if (!Array.isArray(payload.monitoredEmails)
+      || payload.monitoredEmails.some(row => typeof row?.id !== 'string' || !row.id.trim())
+      || !Array.isArray(payload.detectedBreaches) || !Array.isArray(payload.breachDatabase)) {
       throw new Error('The breach service returned an incomplete summary.');
     }
     setSummary({
-      monitoredEmails: Array.isArray(payload.monitoredEmails) ? payload.monitoredEmails : [],
-      detectedBreaches: Array.isArray(payload.detectedBreaches) ? payload.detectedBreaches : [],
-      breachDatabase: Array.isArray(payload.breachDatabase) ? payload.breachDatabase : [],
+      monitoredEmails: payload.monitoredEmails,
+      detectedBreaches: payload.detectedBreaches,
+      breachDatabase: payload.breachDatabase,
       provider: payload.provider || 'unknown',
     });
     setLoaded(true);
@@ -127,13 +129,13 @@ export default function BreachMonitor() {
     await runAction('add', () => axios.post<BreachSummary>(apiUrl('/api/breach/monitor'), { email }), payload => {
       setNewEmail('');
       const row = payload.monitoredEmails?.find(entry => entry.email === email);
-      recordActivity('breach_monitor_added', row?.breaches ? 'warning' : 'success', 'email', email, row?.id || null);
+      recordActivity('breach_monitor_added', payload.scanCompleted === false || row?.breaches ? 'warning' : 'success', 'email', email, row?.id || null);
       if (payload.scanCompleted === false) toast.warning('Email added. A breach check could not be completed.');
       else toast.success('Email added. Review the reported source and results.');
     });
   };
   const runFullScan = () => runAction('scan', () => axios.post<BreachSummary>(apiUrl('/api/breach/scan'), {}), payload => {
-    recordActivity('breach_scan_completed', payload.detectedBreaches?.length ? 'warning' : 'success', 'breach_monitor', 'Email check');
+    recordActivity('breach_scan_completed', payload.skippedScans || payload.detectedBreaches?.length ? 'warning' : 'success', 'breach_monitor', 'Email check');
     if (payload.skippedScans) toast.warning(`${payload.skippedScans} address(es) could not be checked.`);
     else toast.success('Check completed. Review the reported source and results.');
   });

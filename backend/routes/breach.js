@@ -270,7 +270,7 @@ router.post('/monitor', auth, async (req, res) => {
             userId,
             category: 'breach',
             action: 'breach_monitor_added',
-            status: summary.stats?.activeLeaks > 0 ? 'warning' : 'success',
+            status: !scanned || summary.stats.activeLeaks > 0 ? 'warning' : 'success',
             targetType: 'email',
             targetId: monitored.id,
             targetLabel: maskEmail(normalized),
@@ -283,6 +283,7 @@ router.post('/monitor', auth, async (req, res) => {
         return res.status(201).json({
             message: scanned ? 'Email added to monitoring.' : 'Email added. A breach check could not be completed.',
             ...summary,
+            provider: scanResult.provider,
             scanCompleted: scanned,
         });
     } catch (error) {
@@ -294,7 +295,18 @@ router.post('/monitor', auth, async (req, res) => {
 router.post('/scan', auth, async (req, res) => {
     try {
         const userId = req.user.user.id;
-        const emailId = typeof req.body?.emailId === 'string' ? req.body.emailId : null;
+        // Only an omitted selector requests a full scan. Invalid selectors must
+        // never expand a targeted request to every monitored address.
+        const body = req.body ?? {};
+        const targeted = Object.hasOwn(body, 'emailId');
+        const unparsed = req.body === undefined
+            && (req.headers['transfer-encoding'] || Number(req.headers['content-length']) > 0);
+        if (unparsed || Object.keys(req.query).length || Array.isArray(body) || typeof body !== 'object'
+            || Object.keys(body).some(key => key !== 'emailId')
+            || (targeted && (typeof body.emailId !== 'string' || !body.emailId.trim()))) {
+            return res.status(400).json({ error: 'Invalid monitoring selection.' });
+        }
+        const emailId = targeted ? body.emailId : null;
 
         const targets = await prisma.breachMonitoredEmail.findMany({
             where: {

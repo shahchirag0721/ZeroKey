@@ -245,11 +245,11 @@ async function logActivityEvent({
                 targetId,
                 targetLabel: safeTargetLabel,
                 metadata: sanitizedMetadata,
-            }).catch((error) => {
+            }).catch(() => {
                 logFailure('[activity] alert hook failed');
             });
         }
-    } catch (error) {
+    } catch {
         logFailure('[activity] log failed');
     }
 }

@@ -1,5 +1,16 @@
 # ZeroKey remediation tracker
 
+### M02 API scenario and dependency review - 2026-12-23
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. Section 58 remains 11 complete, seven partial, one pending and one blocked. [Execution](TEST_RESULTS.md#m02-api-scenarios-and-dependency-refresh) and [findings, files and commands](docs/security/zerokey-v2-milestone-02/API_SCENARIOS.md).
+
+| Item | Disposition and next evidence |
+| --- | --- |
+| Q07 P1 retry integrity | Admin secret revocation and organization member removal preserve their first transition. Overlapping revocations, sequential offboarding, residual cleanup and event counts passed on isolated SQLite. Check PostgreSQL separately. |
+| Q07 P1 scan selection and P2 provider reporting | Reject malformed target input before lookup and report incomplete checks accurately. Both API workflows passed. Dashboard TypeScript and lint passed. User interaction remains open. |
+| Q07 P3 cleanup | Removed unreferenced Admin and Organization helpers and redundant dashboard operations. Explicit public response fields and independent approval passed locally. Removed the unused bcrypt writer and logger bindings. Historical readback, ordered checks and logger failure handling passed on synthetic inputs. Continue role, failure and cancellation coverage. |
+| Q08 P1 dependency review | Updated frontend tooling, removed backend nodemon and changed two in-range pins. Current checkout has 57 development matches including nine high. Preserve the older aligned graph separately. Next qualify a supported parent set, then verify packaging, provenance and independent review. |
+
 ### M02 local website and package review · 2026-12-23
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. M03 has not started. Section 58 stays at 11 complete, seven partial, one pending and one blocked. [Execution record](TEST_RESULTS.md#m02-local-website-and-packaged-postgresql-http-checks) · [Detailed findings](docs/security/zerokey-v2-milestone-02/LOCAL_PACKAGE.md)

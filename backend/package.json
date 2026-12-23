@@ -5,7 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
-    "dev": "nodemon server.js",
+    "dev": "node --watch server.js",
     "test": "node scripts/run-backend-regression.js",
     "test:internal:suites": "node -e \"require('./lib/disposableTestDatabase').assertDisposableSqliteTarget()\" && node tests/secret-hash-check.js && node tests/log-hygiene-check.js && node tests/log-redaction-check.js && node tests/vault-encryption-check.js && node tests/vault-aad-nonce-hardening-check.js && node tests/vault-lock-decrypt-clear-check.js && node tests/vault-security-behavior-check.js && node tests/integration-hardening-check.js && node tests/share-replay-defense-check.js && node tests/emergency-package-flow-check.js && node tests/security-alert-receiver-check.js && node tests/admin-membership-hardening-check.js && node tests/admin-delegated-persona-hardening-check.js && node tests/admin-delegated-persona-source-tree-check.js && node tests/admin-access-review-workflow-check.js && node tests/admin-stepup-wrapper-check.js && node tests/admin-dual-control-critical-actions-check.js && node tests/admin-bulk-action-rate-limit-check.js && node tests/admin-no-decrypt-all-invariant-check.js && node tests/admin-secret-store-redaction-check.js && node tests/admin-audit-chain-hardening-check.js && node tests/admin-audit-export-signing-check.js && node tests/admin-siem-signed-sequence-check.js && node tests/admin-siem-endpoints-proxy-check.js && node tests/admin-identity-endpoints-proxy-check.js && node tests/admin-continuity-endpoints-proxy-check.js && node tests/admin-policy-endpoints-proxy-check.js && node tests/admin-report-evidence-endpoints-proxy-check.js && node tests/admin-report-compliance-endpoints-proxy-check.js && node tests/admin-readiness-verifier-check.js && node tests/admin-billing-governance-check.js && node tests/admin-billing-reconciliation-check.js && node tests/admin-billing-provider-sync-import-check.js && node tests/admin-billing-provider-adapter-check.js && node tests/billing-webhook-settlement-check.js && node tests/org-access-lifecycle-hardening-check.js && node tests/org-shared-vault-ops-hardening-check.js && node tests/org-policy-approval-hardening-check.js && node tests/org-report-evidence-pack-automation-check.js && node tests/org-report-evidence-pack-export-signing-check.js && node tests/org-report-compliance-attestation-workflow-check.js && node tests/org-integration-retry-queue-hardening-check.js && node tests/org-integration-worker-autoprocess-check.js && node tests/org-integration-worker-lease-lock-check.js && node tests/org-rotation-worker-autoprocess-check.js && node tests/org-rotation-worker-external-runner-check.js && node tests/org-integration-dead-letter-replay-check.js && node tests/org-integration-signing-contract-check.js && node tests/org-integration-provider-adapter-rotation-check.js && node tests/org-integration-provider-payload-adapter-check.js && node tests/org-invite-delivery-webhook-check.js && node tests/org-invite-notification-flow-check.js",
     "test:load:database": "node tests/database-load-check.js",
@@ -100,7 +100,6 @@
   },
   "devDependencies": {
     "@types/react": "19.2.7",
-    "nodemon": "^3.1.14",
     "prisma": "^7.4.2",
     "react": "19.2.3",
     "react-dom": "19.2.3"
