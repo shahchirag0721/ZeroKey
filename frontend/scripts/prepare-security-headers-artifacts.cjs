@@ -34,13 +34,19 @@ function copyArtifact({ source, target, label }) {
   }
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.copyFileSync(source, target);
-  return { label, source, target };
+  // The manifest is publicly served. Keep local checkout paths out of it.
+  return {
+    label,
+    source: path.relative(ROOT, source).split(path.sep).join('/'),
+    target: path.relative(DIST, target).split(path.sep).join('/'),
+  };
 }
 
 function writeManifest(records) {
   const manifestPath = path.join(DIST, 'security-headers-artifacts.json');
   const payload = {
-    generatedAt: new Date().toISOString(),
+    generatedAt: process.env.SOURCE_DATE_EPOCH === undefined ? new Date().toISOString()
+      : new Date(Number(process.env.SOURCE_DATE_EPOCH) * 1000).toISOString(),
     artifacts: records,
   };
   fs.writeFileSync(manifestPath, `${JSON.stringify(payload, null, 2)}\n`, 'utf8');
@@ -49,6 +55,10 @@ function writeManifest(records) {
 
 function main() {
   assertBuildOutputExists();
+  const epoch = process.env.SOURCE_DATE_EPOCH;
+  if (epoch !== undefined && (!/^(0|[1-9]\d*)$/.test(epoch) || Number(epoch) > 8640000000000)) {
+    throw new Error('Invalid SOURCE_DATE_EPOCH.');
+  }
   const records = artifacts.map(copyArtifact);
   const manifestPath = writeManifest(records);
 

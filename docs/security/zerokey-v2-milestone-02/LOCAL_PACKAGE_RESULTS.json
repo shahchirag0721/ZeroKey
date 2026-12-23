@@ -1,0 +1,93 @@
+{
+  "scope": "M02 local Windows PostgreSQL HTTP only, modified working tree, no browser or release acceptance",
+  "dateIST": "2026-12-23",
+  "inventory": {
+    "version": 1,
+    "node": "v24.23.0",
+    "nodeSha256": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25",
+    "platform": "win32",
+    "arch": "x64",
+    "sha256": "8c5a8494c67d584288a9ab49cd769c4e38c4d38266aca6d0cf58bd29a18f35f8",
+    "files": 4675,
+    "countsByDirectory": {
+      "backend": 3710,
+      "crypto": 1,
+      "frontend": 482,
+      "rollback-dist": 482
+    }
+  },
+  "changedImplementationSha256": {
+    "backend/tests/browser-qualification-contract.cjs": "5d448911acb02c9130921613748dcd91c1b54e848f256227fd18738780725b33",
+    "backend/tests/postgresql-browser-lifecycle.mjs": "cfef0e95bf4118d7689fe18918b1ad4ab37c4c8e5d8ddc1beffab5bd129a6043",
+    "backend/tests/secret-rotation-postgresql-check.js": "3c613001c51aec7d1e4c273e830a1039442bdbf4aad33292c14551c1bb4a830b",
+    "frontend/scripts/prepare-security-headers-artifacts.cjs": "2250cc67b34a98b7e912e1b648bfaee2c2e5a348cadecabb2438036d77138964",
+    "scripts/m02-aligned-package.mjs": "e9d7feb209ed7b4e7e02a1f9f0c847725afab5275e05c178eb0b9e7684f2746b",
+    "scripts/m02-installed-tree.mjs": "0a84c74ff5425fae6a464ceb118e85ffffe5c8375f8f77b46b00ef597b432876",
+    "scripts/m02-runtime-snapshot.mjs": "6ab16332a32289c598d4a705adde596ff602ca7763ddbf911a08f1c8eebbdd16",
+    "scripts/stage-crypto-release.mjs": "1e7eb639d247bfa10146cb5d2249939be0c801ed970b4d5a07a97efefa248c19"
+  },
+  "sourceManifestsSha256": {
+    "website-files.json": "917cf994c85afff4446a4157671cd4fac244975aea3ac306fd1fbfc4f4842ec3",
+    "website-postbuild-files.json": "38f21684adc063f0a74a03c7e8569e837179276a19a6426f23b6b11dd9510a92"
+  },
+  "evidence": {
+    "candidate": {
+      "launcherSha256": "4271e105b2d73ef0e7c672eef3fbd32b5ccb3f1a2745e53d3fac0f58d43ee26b",
+      "qualification-result.json": {
+        "sourceCommit": "6c07445ae019a09b7c7b18a036a064182a30e330",
+        "sourceModified": true,
+        "workload": "release-smoke",
+        "releaseVariant": "candidate",
+        "engine": null,
+        "releaseInventorySha256": "8c5a8494c67d584288a9ab49cd769c4e38c4d38266aca6d0cf58bd29a18f35f8",
+        "entryHtmlSha256": "80bcc6bdad38d23c8a23a49bfedc1a440a0f9c67fa1ab9c9459d35bbb6da6df1",
+        "receipt": "packaged-http-smoke.json",
+        "receiptSha256": "27d6ba134aae0ce0b258c22cc612118bf804ed0fc9daddb9380425bf83b19bd9",
+        "stage": "isolated browser and PostgreSQL lifecycle",
+        "status": "passed"
+      },
+      "packaged-http-smoke.json": {
+        "htmlRoutes": 5,
+        "verifiedModuleHashes": 11,
+        "missingAssetStatus": 404,
+        "protectedRoutes": 6,
+        "releaseInventorySha256": "8c5a8494c67d584288a9ab49cd769c4e38c4d38266aca6d0cf58bd29a18f35f8",
+        "previewSource": "aligned-tools",
+        "runtimeLockSha256": "dbbda52c1e0b55e4a08362c6730b52b4e6f46624062a1b4c5dd9afc889ddf33b",
+        "previewLockSha256": "d7fe1357d832af0ea332f39166a9d5614a075682e1ea21d2a48807102a511894",
+        "releaseVariant": "candidate",
+        "entryHtmlSha256": "80bcc6bdad38d23c8a23a49bfedc1a440a0f9c67fa1ab9c9459d35bbb6da6df1",
+        "readbackDocumentCspHeaders": true
+      }
+    },
+    "rollback": {
+      "launcherSha256": "50879ee860491ab46f2fc432e4776b89350214af0b2686d414a4600de5ac2d25",
+      "qualification-result.json": {
+        "sourceCommit": "6c07445ae019a09b7c7b18a036a064182a30e330",
+        "sourceModified": true,
+        "workload": "release-smoke",
+        "releaseVariant": "rollback",
+        "engine": null,
+        "releaseInventorySha256": "8c5a8494c67d584288a9ab49cd769c4e38c4d38266aca6d0cf58bd29a18f35f8",
+        "entryHtmlSha256": "5712bf8c36da06549c9af66be78db81d62917df43225e5b98bede20210e86d32",
+        "receipt": "packaged-http-smoke.json",
+        "receiptSha256": "48d1a661422fa92eef19db2595718661302c1469114dca258b581b90dd5f6f15",
+        "stage": "isolated browser and PostgreSQL lifecycle",
+        "status": "passed"
+      },
+      "packaged-http-smoke.json": {
+        "htmlRoutes": 5,
+        "verifiedModuleHashes": 11,
+        "missingAssetStatus": 404,
+        "protectedRoutes": 6,
+        "releaseInventorySha256": "8c5a8494c67d584288a9ab49cd769c4e38c4d38266aca6d0cf58bd29a18f35f8",
+        "previewSource": "aligned-tools",
+        "runtimeLockSha256": "dbbda52c1e0b55e4a08362c6730b52b4e6f46624062a1b4c5dd9afc889ddf33b",
+        "previewLockSha256": "d7fe1357d832af0ea332f39166a9d5614a075682e1ea21d2a48807102a511894",
+        "releaseVariant": "rollback",
+        "entryHtmlSha256": "5712bf8c36da06549c9af66be78db81d62917df43225e5b98bede20210e86d32",
+        "readbackDocumentCspHeaders": true
+      }
+    }
+  }
+}

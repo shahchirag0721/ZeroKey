@@ -1,9 +1,10 @@
 // Prepare a separate installation input. Never rewrite the source lock or relabel a dependency.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { verifyInstalledTree } from './m02-installed-tree.mjs';
 
 const root = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const [directory, app, mode] = process.argv.slice(2);
@@ -38,21 +39,6 @@ for (const [filename, data] of Object.entries(files)) {
     console.log(filename, createHash('sha256').update(bytes).digest('hex'));
 }
 if (mode === 'verify') {
-    const installed = read(dest, 'node_modules/.package-lock.json').packages;
-    for (const [key, value] of Object.entries(installed)) {
-        assert.ok(Object.hasOwn(runtime, key), 'Unexpected package: ' + key);
-        assert.equal(value.version, runtime[key].version, key);
-        assert.equal(value.integrity, runtime[key].integrity, key);
-        assert.equal(read(dest, key + '/package.json').version, value.version, key);
-    }
-    for (const [key, value] of selected) {
-        if (key && !value.optional) assert.ok(Object.hasOwn(installed, key), 'Missing required package: ' + key);
-    }
-    for (const [key, value] of Object.entries(entries)) {
-        if (value.dev || value.devOptional) assert.ok(!existsSync(join(dest, key)), 'Unexpected tooling: ' + key);
-    }
-    for (const dependency of ['prisma', 'mysql2', 'effect', 'vite', 'nodemon', 'typescript-eslint', '@prisma/studio-core']) {
-        assert.ok(!Object.keys(installed).some(key => key.split('node_modules/').at(-1) === dependency), dependency);
-    }
-    console.log(app, 'verified runtime packages', Object.keys(installed).length);
+    const count = verifyInstalledTree(dest, { expectedLock: files['package-lock.json'] });
+    console.log(app, 'verified runtime packages', count);
 }

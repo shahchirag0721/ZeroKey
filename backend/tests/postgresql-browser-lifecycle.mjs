@@ -3,25 +3,25 @@ import { spawn } from 'node:child_process';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { channel } from 'node:diagnostics_channel';
 import { once } from 'node:events';
-import { existsSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { cpus } from 'node:os';
 import memory from '../../scripts/qualification-memory.cjs';
 const { availableMemoryBytes, totalMemoryBytes } = memory;
 import { monitorEventLoopDelay } from 'node:perf_hooks';
 import path from 'node:path';
-import { createRequire, registerHooks } from 'node:module';
+import { createRequire, isBuiltin, registerHooks } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { createBrowserMemoryReader } from './browser-memory-sampler.mjs';
+import { verifyGeneratedClient } from '../../scripts/m02-aligned-package.mjs';
 import { startChromium } from '../../scripts/chromium-fixture.mjs';
 import qualification from './browser-qualification-contract.cjs';
 
 const { QualificationBlocked, browserMinimumMiB, unlockMinimumMiB, childOptions, selectWorkload,
     checkBrowserCapability, chromiumSandboxUnavailable, verifyWorkloadEvidence } = qualification;
 
-const require = createRequire(import.meta.url);
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const fixtureScratch = process.cwd();
 const postgres = new URL(process.env.DATABASE_URL);
@@ -30,12 +30,6 @@ assert.equal(postgres.hostname, '127.0.0.1');
 assert.equal(postgres.username, 'zk_fixture');
 assert.equal(postgres.pathname, '/kdf_profile_fixture');
 assert.equal(postgres.port, process.env.PGPORT);
-const { PrismaPg } = require('@prisma/adapter-pg');
-const { PrismaClient } = require('../prisma/generated-postgresql-client');
-const { postgresqlConnectionOptions } = require('../prisma/databaseUrl');
-const prisma = new PrismaClient({ adapter: new PrismaPg(postgresqlConnectionOptions(postgres.toString())) });
-const { assertAccountIdentityRegistryReady, initializeAccountIdentityRegistry } = require('../lib/accountIdentityRegistry');
-const { generateTotpCode } = require('../lib/twoFactor');
 const chromium = process.env.ZEROKEY_TEST_CHROMIUM || 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
 let stage = 'fixture attestation';
 let browser, browserVersion, playwrightBrowser, connector, vite, backend, runtimePrisma;
@@ -46,7 +40,9 @@ const logoutResponses = [];
 const recoveryProfiles = [];
 const signupProfiles = [];
 const upgradeProfiles = [];
-const workload = selectWorkload(parseArgs({ options: childOptions }).values, { child: true });
+const { values, tokens } = parseArgs({ options: { ...childOptions, 'aligned-tools': { type: 'string' } }, tokens: true });
+assert.ok(tokens.filter(token => token.name === 'aligned-tools').length <= 1, 'Specify one aligned tool directory.');
+const workload = selectWorkload(values, { child: true });
 const { name: workloadName } = workload;
 const comparePerformance = workloadName === 'browser-performance';
 const sustainedSeconds = workloadName === 'auth-http-sustained' ? workload.seconds : 0;
@@ -71,6 +67,93 @@ assert.ok(expectedReadback === undefined || (releaseStage && releaseDist && ['ru
 const releaseInventorySha256 = releaseStage
     ? createHash('sha256').update(readFileSync(path.join(releaseStage, 'crypto-release-inventory.json'))).digest('hex')
     : undefined;
+// The disposable smoke fixture may borrow a preview server from an independently
+// pinned build tree. It must never borrow application code or a generated client.
+function alignedPreview(home) {
+    assert.ok(releaseSmoke && releaseStage && releaseDist && !playwrightModule &&
+        !process.env.ZEROKEY_FIXTURE_PREVIOUS_RELEASE, 'Aligned tools require an isolated release smoke.');
+    const runtime = path.join(root, 'runtime');
+    const canonical = file => {
+        assert.equal(realpathSync(file), file, 'Use a canonical fixture path without redirects.');
+        return file;
+    };
+    const digest = file => createHash('sha256').update(readFileSync(canonical(file))).digest('hex');
+    canonical(runtime);
+    for (const [directory, pattern] of [
+        [home, /^m02-aligned-[a-zA-Z0-9]+$/],
+        [releaseStage, /^m02-local-stage-[a-zA-Z0-9-]+$/],
+    ]) {
+        assert.ok(path.isAbsolute(directory));
+        assert.equal(path.dirname(canonical(directory)), runtime);
+        assert.match(path.basename(directory), pattern);
+    }
+    assert.ok(canonical(fixtureScratch).startsWith(runtime + path.sep));
+    assert.equal(canonical(process.env.ZEROKEY_PROFILE_PG_DATA), path.join(fixtureScratch, 'postgres'));
+    assert.equal(postgres.protocol, 'postgresql:');
+    assert.ok(!postgres.search && !postgres.hash && postgres.port && postgres.password);
+    assert.equal(process.env.PGHOST, '127.0.0.1');
+    for (const key of ['ORG_INTEGRATION_QUEUE_WORKER_ENABLED', 'ORG_ROTATION_WORKER_ENABLED',
+        'ORG_ROTATION_IN_PROCESS_WORKER_ENABLED']) assert.equal(process.env[key], 'false');
+
+    const rollback = expectedReadback === 'esm';
+    assert.ok(rollback || expectedReadback === 'rust', 'Specify the staged readback selection.');
+    assert.equal(canonical(releaseDist), path.join(releaseStage, rollback ? 'rollback-dist' : 'frontend/dist'));
+    assert.deepEqual(readdirSync(path.join(releaseStage, 'frontend')), ['dist']);
+
+    const { graphs } = JSON.parse(readFileSync(path.join(root,
+        'docs/security/zerokey-v2-milestone-02/ALIGNED_RESULTS.json')));
+    const frontend = path.join(home, 'frontend');
+    const api = path.join(releaseStage, 'backend');
+    for (const [dir, graph] of [[frontend, 'frontend'], [api, 'runtime-backend']]) {
+        assert.equal(digest(path.join(dir, 'package.json')), graphs[graph].manifestSHA256);
+        const lock = path.join(dir, 'package-lock.json');
+        assert.equal(digest(lock), graphs[graph].lockSHA256);
+        const { packages } = JSON.parse(readFileSync(lock));
+        const installed = JSON.parse(readFileSync(canonical(path.join(dir, 'node_modules/.package-lock.json')))).packages;
+        for (const [entry, info] of Object.entries(installed)) {
+            assert.ok(Object.hasOwn(packages, entry) && entry.startsWith('node_modules/'));
+            assert.equal(info.version, packages[entry].version);
+            assert.equal(info.integrity, packages[entry].integrity);
+            const file = canonical(path.join(dir, entry, 'package.json'));
+            assert.equal(JSON.parse(readFileSync(file)).version, info.version);
+        }
+        for (const [entry, info] of Object.entries(packages)) {
+            if (entry && !info.optional) assert.ok(Object.hasOwn(installed, entry), 'Required dependency missing.');
+        }
+    }
+    for (const file of ['vite.config.ts', 'publicBuildEnv.ts', 'scripts/retain-release-assets.cjs', 'vercel.json']) {
+        assert.equal(digest(path.join(frontend, file)), digest(path.join(root, 'frontend', file)));
+    }
+    for (const name of ['prisma', 'effect', 'mysql2', '@prisma/studio-core', 'vite']) {
+        assert.ok(!existsSync(path.join(api, 'node_modules', name)), 'Build-only package found in API.');
+    }
+    const generated = 'prisma/generated-postgresql-client';
+    verifyGeneratedClient(root, path.join(home, 'backend'), api);
+    assert.equal(JSON.parse(readFileSync(path.join(api, generated, 'package.json'))).version,
+        JSON.parse(readFileSync(path.join(api, 'node_modules/@prisma/client/package.json'))).version);
+
+    // Disallow Node's ancestor-directory fallback for the runtime, including
+    // transitive requires. The preview server has its own module resolution.
+    const stageUrl = pathToFileURL(releaseStage + path.sep).href;
+    registerHooks({ resolve(specifier, context, next) {
+        const result = next(specifier, context);
+        if (context.parentURL?.startsWith(stageUrl) && !isBuiltin(result.url)) {
+            assert.ok(result.url.startsWith(stageUrl), 'Module resolved outside the staged runtime.');
+        }
+        return result;
+    } });
+    return frontend;
+}
+
+const previewRoot = values['aligned-tools'] === undefined ? null : alignedPreview(values['aligned-tools']);
+const fixtureRequire = previewRoot ? requireRuntime : createRequire(new URL('../server.js', import.meta.url));
+const { PrismaPg } = fixtureRequire('@prisma/adapter-pg');
+const { PrismaClient } = fixtureRequire('./prisma/generated-postgresql-client');
+const { postgresqlConnectionOptions } = fixtureRequire('./prisma/databaseUrl');
+const prisma = new PrismaClient({ adapter: new PrismaPg(postgresqlConnectionOptions(postgres.toString())) });
+const { assertAccountIdentityRegistryReady, initializeAccountIdentityRegistry } = fixtureRequire('./lib/accountIdentityRegistry');
+const { generateTotpCode } = fixtureRequire('./lib/twoFactor');
+
 const cspPath = '/__readback_csp_check';
 const cspPolicy = expectedReadback
     ? JSON.parse(readFileSync(path.join(root, 'frontend/vercel.json'), 'utf8')).headers
@@ -1858,8 +1941,13 @@ try {
     await configureRuntimeRole();
 
     stage = 'isolated frontend and backend startup';
-    const frontend = path.join(runtimeRelease || root, 'frontend');
+    const frontend = previewRoot ?? path.join(runtimeRelease || root, 'frontend');
     const frontendRequire = createRequire(path.join(frontend, 'package.json'));
+    if (previewRoot) {
+        for (const name of ['vite', '@vitejs/plugin-react', 'kimi-plugin-inspect-react']) {
+            assert.ok(realpathSync(frontendRequire.resolve(name)).startsWith(path.join(frontend, 'node_modules', name) + path.sep));
+        }
+    }
     const { createServer: createVite, preview } = await import(pathToFileURL(frontendRequire.resolve('vite')).href);
     const { default: react } = await import(pathToFileURL(frontendRequire.resolve('@vitejs/plugin-react')).href);
     const uiPort = await freePort();
@@ -1970,7 +2058,8 @@ try {
     }
     if (releaseStage && !httpLoad) {
         stage = 'packaged frontend response and authorization checks';
-        const smoke = spawn(process.execPath, [path.join(releaseStage, 'verify-local-release.mjs'), origin, releaseDist], {
+        const verifier = previewRoot ? path.join(root, 'scripts/verify-local-release.mjs') : path.join(releaseStage, 'verify-local-release.mjs');
+        const smoke = spawn(process.execPath, [verifier, origin, releaseDist], {
             stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true, timeout: 120_000,
         });
         let report = '';
@@ -1979,10 +2068,21 @@ try {
         const [status] = await once(smoke, 'close');
         assert.equal(status, 0, 'Staged smoke verification failed.');
         const summary = { ...JSON.parse(report), releaseInventorySha256 };
+        if (previewRoot) {
+            summary.previewSource = 'aligned-tools';
+            summary.runtimeLockSha256 = createHash('sha256').update(readFileSync(path.join(releaseStage, 'backend/package-lock.json'))).digest('hex');
+            summary.previewLockSha256 = createHash('sha256').update(readFileSync(path.join(previewRoot, 'package-lock.json'))).digest('hex');
+        }
         if (expectedReadback) {
             const document = await fetch(origin + '/login', { headers: { Accept: 'text/html' } });
             assert.equal(document.headers.get('content-security-policy'), cspPolicy);
-            await document.body?.cancel();
+            if (previewRoot) {
+                assert.equal(document.status, 200);
+                summary.releaseVariant = expectedReadback === 'rust' ? 'candidate' : 'rollback';
+                summary.entryHtmlSha256 = createHash('sha256').update(Buffer.from(await document.arrayBuffer())).digest('hex');
+                assert.equal(summary.entryHtmlSha256, createHash('sha256')
+                    .update(readFileSync(path.join(releaseDist, 'index.html'))).digest('hex'));
+            } else await document.body?.cancel();
             const cspProbe = await fetch(origin + cspPath);
             assert.equal(cspProbe.status, 200);
             assert.equal(cspProbe.headers.get('content-security-policy'), cspPolicy);

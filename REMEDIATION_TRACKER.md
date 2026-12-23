@@ -1,5 +1,14 @@
 # ZeroKey remediation tracker
 
+### M02 local website and package review · 2026-12-23
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. M03 has not started. Section 58 stays at 11 complete, seven partial, one pending and one blocked. [Execution record](TEST_RESULTS.md#m02-local-website-and-packaged-postgresql-http-checks) · [Detailed findings](docs/security/zerokey-v2-milestone-02/LOCAL_PACKAGE.md)
+
+- **Low, public build metadata.** Three source and target pairs included local paths. Header artifact generation now emits relative paths with optional deterministic time. Two synthetic tests and both actual builds verified the fix. Live deployment unverified.
+- **Medium, HTTP attribution.** The first candidate and rollback measurement files had identical counts and hashes. The launcher and child now check the selected entry against the actual response. Fresh local receipts are distinct. Stricter lock and generated-schema checks passed offline.
+- **High priority, dependency separation.** Physical tree checks and static-only frontend packaging passed for the isolated 4,675-file PostgreSQL inventory. Packaging excludes CLI, Studio, Effect, mysql2, Vite and the Node 22 SQLite binding. The retained Vite finding and two aligned build-tool findings stay open. Review a compatible parent set and qualify the exact intended package independently before promotion. No security control, production configuration or release authority changed.
+- Cloud testing paused. Outstanding provenance, role and failure scenarios, archive review, exact browser tracks, native sanitizers, platforms, Redis, trust, restore, activation and private acceptance remain open.
+
 ### M02 aligned dependency review · 2026-12-23
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. M03 has not started. Section 58 remains 11 complete, seven partial, one pending and one blocked. [Local results](TEST_RESULTS.md#m02-aligned-dependencies-and-additional-local-checks)

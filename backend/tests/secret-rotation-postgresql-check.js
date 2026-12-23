@@ -11,11 +11,11 @@ const { generateSecret } = require('../lib/secretSecurity');
 const { QualificationBlocked, browserMinimumMiB, combinedMinimumMiB, launcherOptions, selectWorkload,
     checkBrowserCapability, postgresStartupOptions, verifyWorkloadEvidence } = require('./browser-qualification-contract.cjs');
 
-const { values } = parseArgs({ options: {
+const { values, tokens } = parseArgs({ tokens: true, options: {
     'pg-bin': { type: 'string' }, schema: { type: 'string' }, 'schema-dir': { type: 'string' }, scratch: { type: 'string' },
     'registry-only': { type: 'boolean' }, 'stores-only': { type: 'boolean' }, 'profile-only': { type: 'boolean' },
     'profile-race-only': { type: 'boolean' }, 'profile-repeat-only': { type: 'boolean' },
-    ...launcherOptions, 'release-dist': { type: 'string' },
+    ...launcherOptions, 'release-dist': { type: 'string' }, 'aligned-tools': { type: 'string' },
     'playwright-module': { type: 'string' }, 'playwright-engine': { type: 'string' },
     'release-stage': { type: 'string' }, 'release-rollback': { type: 'boolean' }, 'previous-local-release': { type: 'string' },
 } });
@@ -92,6 +92,28 @@ async function main() {
     }
     const workload = selectWorkload(values);
     const playwrightEngine = values['playwright-engine'];
+    const aligned = values['aligned-tools'];
+    if (aligned !== undefined) {
+        assert.equal(workload?.name, 'release-smoke', 'External aligned tools are for HTTP smoke only.');
+        assert.equal(tokens.filter(token => token.name === 'aligned-tools').length, 1, 'Specify aligned tools once.');
+        assert.ok(!Object.keys(values).some(key => key.endsWith('-only')), 'Conflicting fixture mode.');
+        assert.ok(values['schema-dir'] && !values.schema, 'Use the local fixture SQL directory.');
+        assert.equal(fs.realpathSync(values['schema-dir']), fs.realpathSync(path.resolve(__dirname, '../../database/postgresql')));
+        const runtime = fs.realpathSync(path.resolve(__dirname, '../../runtime'));
+        for (const [folder, pattern] of [
+            [aligned, /^m02-aligned-[a-zA-Z0-9]+$/],
+            [values['release-stage'], /^m02-local-stage-[a-zA-Z0-9-]+$/],
+        ]) {
+            assert.ok(folder && path.isAbsolute(folder));
+            assert.equal(fs.realpathSync(folder), folder);
+            assert.equal(path.dirname(folder), runtime);
+            assert.match(path.basename(folder), pattern);
+        }
+        assert.equal(path.dirname(path.resolve(values.scratch)), runtime);
+        assert.match(path.basename(values.scratch), /^m02-local-smoke-[a-zA-Z0-9-]+$/);
+        assert.ok(!values['previous-local-release'] && !values['release-dist']);
+        assert.equal(process.env.ZEROKEY_EXPECT_WEBSITE_READBACK, values['release-rollback'] ? 'esm' : 'rust');
+    }
     scratch = createPrivateDirectory(values.scratch);
     if (workload) outcome = { ...sourceRevision(), workload: workload.name, requestedSeconds: workload.seconds,
         releaseVariant: values['release-stage'] ? (values['release-rollback'] ? 'rollback' : 'candidate') : null,
@@ -143,7 +165,9 @@ async function main() {
         console.log(`PASS: ${hashes.size} files match the previous paired frontend and backend staging receipt.`);
     }
     if (releaseStage) {
-        run(process.execPath, [path.resolve(__dirname, '../../scripts/stage-crypto-release.mjs'), '--verify', releaseStage],
+        const args = [path.resolve(__dirname, '../../scripts/stage-crypto-release.mjs'), '--verify', releaseStage];
+        if (aligned) args.push('--aligned-tools', aligned);
+        run(process.execPath, args,
             { stage: 'release inventory verification', timeout: 600_000 });
         if (outcome) outcome.releaseInventorySha256 = createHash('sha256')
             .update(fs.readFileSync(path.join(releaseStage, 'crypto-release-inventory.json'))).digest('hex');
@@ -157,6 +181,12 @@ async function main() {
         assert.ok(relative && !relative.startsWith('..') && !path.isAbsolute(relative), 'Release build must be under runtime.');
         assert.ok(workload?.release, 'Select a workload that supports a release build.');
         assert.ok(fs.existsSync(path.join(releaseDist, 'index.html')), 'Release HTML is missing.');
+        if (aligned) {
+            const inventory = JSON.parse(fs.readFileSync(path.join(releaseStage, 'crypto-release-inventory.json')));
+            const entry = values['release-rollback'] ? 'rollback-dist/index.html' : 'frontend/dist/index.html';
+            outcome.entryHtmlSha256 = inventory.files[entry];
+            assert.match(outcome.entryHtmlSha256, /^[0-9a-f]{64}$/);
+        }
     }
     const fixture = path.resolve(values.schema || values['schema-dir']);
     values['pg-bin'] = path.resolve(values['pg-bin']);
@@ -243,7 +273,9 @@ async function main() {
                 stage = 'isolated browser and PostgreSQL lifecycle';
                 const script = path.resolve(__dirname, 'postgresql-browser-lifecycle.mjs');
                 await new Promise((resolve, reject) => {
-                    const child = spawn(process.execPath, [script, ...workload.args], {
+                    const args = [script, ...workload.args];
+                    if (aligned) args.push('--aligned-tools', aligned);
+                    const child = spawn(process.execPath, args, {
                         stdio: 'inherit', windowsHide: true, timeout: 2_400_000,
                         env: { ...process.env, DATABASE_URL: url + profileDatabase, PGDATABASE: profileDatabase,
                             ACCOUNT_IDENTITY_PEPPER: generateSecret(),

@@ -13,7 +13,7 @@ const root = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const runtime = join(root, 'runtime');
 const manifestName = 'crypto-release-inventory.json';
 const { values } = parseArgs({ options: {
-  stage: { type: 'string' }, candidate: { type: 'string' }, rollback: { type: 'string' },
+  'aligned-tools': { type: 'string' }, stage: { type: 'string' }, candidate: { type: 'string' }, rollback: { type: 'string' },
   'dependencies-from': { type: 'string' }, verify: { type: 'string' },
   'signed-statement': { type: 'string' }, signature: { type: 'string' }, 'public-key': { type: 'string' },
   fingerprint: { type: 'string' }, 'release-id': { type: 'string' },
@@ -58,12 +58,13 @@ async function inventory(directory) {
   return Object.fromEntries(files.map((name, index) => [name, hashes[index]]));
 }
 
-function copySelection(from, to, entries) {
+function copySelection(from, to, entries, excludeFile) {
   for (const name of entries) {
     const source = join(from, name);
     const target = join(to, name);
     mkdirSync(dirname(target), { recursive: true });
     cpSync(source, target, { recursive: true, force: false, errorOnExist: true, filter(file) {
+      if (file === excludeFile) return false;
       const entry = file.slice(file.lastIndexOf(sep) + 1).toLowerCase();
       if (entry === '.bin' || entry === '.npmrc' || /^\.env(?:\.|$)/.test(entry)) return false;
       const info = lstatSync(file);
@@ -76,6 +77,12 @@ function copySelection(from, to, entries) {
 function run(script, ...args) {
   const child = spawnSync(process.execPath, [join(root, script), ...args], { stdio: 'inherit', windowsHide: true });
   assert.equal(child.status, 0, 'Release staging check failed.');
+}
+
+async function alignedInputs(stage) {
+  if (values['aligned-tools'] === undefined) return null;
+  const { alignedInputs } = await import('./m02-aligned-package.mjs');
+  return alignedInputs(root, values['aligned-tools'], stage);
 }
 
 if (values.verify) {
@@ -98,34 +105,50 @@ if (values.verify) {
   assert.equal(manifest.platform, process.platform);
   assert.equal(manifest.arch, process.arch);
   assert.deepEqual(await inventory(stage), manifest.files);
+  (await alignedInputs(stage))?.verify();
   console.log(`PASS: ${Object.keys(manifest.files).length} packaged files and the Node executable match the inventory.`);
 } else {
-  assert.ok(values.stage && values.candidate && values.rollback && values['dependencies-from'], 'Specify --stage, --candidate, --rollback and --dependencies-from.');
+  assert.ok(values.stage && values.candidate && values.rollback, 'Specify --stage, --candidate and --rollback.');
+  assert.ok(Boolean(values['dependencies-from']) !== Boolean(values['aligned-tools']),
+    'Select exactly one of --dependencies-from or --aligned-tools.');
   const stage = resolve(values.stage);
   assert.equal(realpathSync(dirname(stage)), realpathSync(runtime), 'Use a new directory under runtime.');
   assert.ok(!existsSync(stage), 'The candidate directory already exists.');
   assert.equal(process.versions.node.split('.')[0], '24', 'Use the verified Node 24 executable.');
-  const dependencySource = insideRuntime(values['dependencies-from']);
+  const aligned = await alignedInputs(stage);
   const candidate = insideRuntime(values.candidate);
   const rollback = insideRuntime(values.rollback);
   assert.notEqual(candidate, rollback);
-  for (const part of ['frontend', 'backend']) {
-    assert.equal(await digest(join(dependencySource, part, 'package-lock.json')), await digest(join(root, part, 'package-lock.json')),
-      'The verified dependency source does not match the current lock file.');
+  const dependencySource = aligned ? null : insideRuntime(values['dependencies-from']);
+  if (aligned) aligned.preflight(candidate, rollback);
+  else {
+    for (const part of ['frontend', 'backend']) {
+      assert.equal(await digest(join(dependencySource, part, 'package-lock.json')), await digest(join(root, part, 'package-lock.json')),
+        'The verified dependency source does not match the current lock file.');
+    }
   }
 
   mkdirSync(stage);
   const api = join(stage, 'backend');
   const web = join(stage, 'frontend');
   copySelection(join(root, 'backend'), api, [
-    'server.js', 'package.json', 'package-lock.json', 'admin', 'lib', 'middleware', 'org', 'routes', 'security',
-    'prisma/client.js', 'prisma/storeSql.js', 'prisma/databaseUrl.js', 'prisma/generated-postgresql-client',
+    'server.js', 'admin', 'lib', 'middleware', 'org', 'routes', 'security',
+    'prisma/client.js', 'prisma/storeSql.js', 'prisma/databaseUrl.js',
   ]);
   copySelection(root, stage, ['crypto/policy/generated-v1.mjs']);
-  copySelection(join(root, 'frontend'), web, [
-    'package.json', 'package-lock.json', 'publicBuildEnv.ts', 'vite.config.ts', 'scripts/retain-release-assets.cjs',
-  ]);
-  for (const part of ['frontend', 'backend']) copySelection(join(dependencySource, part), join(stage, part), ['node_modules']);
+  const apiFiles = ['package.json', 'package-lock.json', 'prisma/generated-postgresql-client'];
+  if (aligned) {
+    mkdirSync(web);
+    // The local SQLite fixture binding was built for Node 22. This PostgreSQL stage runs Node 24.
+    copySelection(aligned.api, api, [...apiFiles, 'node_modules'],
+      join(aligned.api, 'node_modules/better-sqlite3/build/Release/better_sqlite3.node'));
+  } else {
+    copySelection(join(root, 'backend'), api, apiFiles);
+    copySelection(join(root, 'frontend'), web, [
+      'package.json', 'package-lock.json', 'publicBuildEnv.ts', 'vite.config.ts', 'scripts/retain-release-assets.cjs',
+    ]);
+    for (const part of ['frontend', 'backend']) copySelection(join(dependencySource, part), join(stage, part), ['node_modules']);
+  }
   const dist = join(web, 'dist');
   const rollbackDist = join(stage, 'rollback-dist');
   for (const [source, target] of [[candidate, dist], [rollback, rollbackDist]]) {
@@ -136,10 +159,11 @@ if (values.verify) {
   run('frontend/scripts/retain-release-assets.cjs', '--candidate', dist, '--previous', rollback);
   run('frontend/scripts/retain-release-assets.cjs', '--candidate', rollbackDist, '--previous', candidate);
   for (const tree of [dist, rollbackDist]) run('scripts/secret-guard.cjs', 'bundle', tree);
-  copyFileSync(join(root, 'scripts/verify-local-release.mjs'), join(stage, 'verify-local-release.mjs'));
+  if (!aligned) copyFileSync(join(root, 'scripts/verify-local-release.mjs'), join(stage, 'verify-local-release.mjs'));
   const files = await inventory(stage);
   writeFileSync(join(stage, manifestName), JSON.stringify({
     version: 1, node: process.version, nodeSha256: await digest(process.execPath), platform: process.platform, arch: process.arch, files,
   }, null, 2) + '\n', { flag: 'wx' });
+  aligned?.verify();
   console.log(`Staged ${Object.keys(files).length} files in ${stage}.`);
 }

@@ -1,6 +1,6 @@
 # ZeroKey V2 — Unified Rust Architecture, Verification and Execution Roadmap
 
-**Revision 4 · 23 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
+**Revision 5 · 23 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
 
 **Seedha status:** M01 verified aur closed hai. M02 mein Shared Rust Core, staged WASM bindings aur Windows native workflows ka substantial implementation hai, lekin M02 abhi **ACTIVE / HOLD** hai. M03–M12 planned hain; unka complete implementation claim nahi hai. Production readiness **HOLD** hai.
 
@@ -598,8 +598,12 @@ M02 Q05 through Q08 on `453bd86` with the preserved incoming patch. The [current
 
 M02 Q06 through Q08 on `09027d9`. The [aligned review](security/zerokey-v2-milestone-02/ALIGNED_QUALIFICATION.md) records stricter runtime installation isolation, Prisma 7.10.1 readback and transaction rollback against 7.4.2 on fresh SQLite and PostgreSQL 16.12, group write coverage and V1 archive edges. Two high build-tool advisories remain. No active release or production changes. Independent review and acceptance are outstanding.
 
+### Local package checks on 23 December 2026
+
+M02 Q07 and Q08 on modified `6c07445`. The [paired website package](security/zerokey-v2-milestone-02/LOCAL_PACKAGE.md) passed candidate and rollback PostgreSQL HTTP checks on Windows. The 4,675-file inventory separates the 132-package backend from external preview tooling. Relative header metadata and variant-specific HTTP evidence are verified locally. Intended release packaging, browser lifecycles, two tool findings and independent review remain open. No change to production or M03 authority.
+
 ### Ongoing update template
 
 For every next batch record: date; milestone/gate; changed files/symbols and source revision/hash; exact artifact/dependency/platform; synthetic test command and result; failure/blocked reason; current authority and rollback; remaining action; independent reviewer coverage; activation/owner decision where applicable. Update this file, `REMEDIATION_TRACKER.md`, `TEST_RESULTS.md` and the relevant detailed acceptance row together.
 
-**Current queue.** Reconcile Q01 evidence, resolve the remaining Prisma tooling advisories, verify package isolation and address outstanding M02 scenario dimensions. Cloud execution is paused. M03 remains planning only.
+**Current queue.** Reconcile Q01 evidence, resolve the remaining Prisma tooling advisories, verify the intended release preserves local package isolation and address outstanding M02 scenario dimensions. Cloud execution is paused. M03 remains planning only.

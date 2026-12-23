@@ -163,6 +163,19 @@ function verifyWorkloadEvidence(mode, report, expected) {
     } else if (mode.name === 'auth-http-load') {
         verifyAuthLoad(report);
     } else if (mode.name === 'release-smoke') {
+        if (report.previewSource === 'aligned-tools' || expected?.entryHtmlSha256 !== undefined) {
+            assert.equal(report.previewSource, 'aligned-tools');
+            assert.equal(report.readbackDocumentCspHeaders, true);
+            assert.ok(['candidate', 'rollback'].includes(report.releaseVariant));
+            assert.match(report.entryHtmlSha256, /^[0-9a-f]{64}$/);
+            const { graphs } = require('../../docs/security/zerokey-v2-milestone-02/ALIGNED_RESULTS.json');
+            assert.equal(report.runtimeLockSha256, graphs['runtime-backend'].lockSHA256, 'Wrong runtime lock.');
+            assert.equal(report.previewLockSha256, graphs.frontend.lockSHA256, 'Wrong preview lock.');
+            if (expected) {
+                assert.equal(report.releaseVariant, expected.releaseVariant, 'Wrong website variant.');
+                assert.equal(report.entryHtmlSha256, expected.entryHtmlSha256, 'Wrong served entry point.');
+            }
+        }
         assert.equal(report.htmlRoutes, 5);
         assert.equal(report.protectedRoutes, 6);
         assert.equal(report.missingAssetStatus, 404);

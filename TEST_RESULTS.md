@@ -1,5 +1,14 @@
 # ZeroKey verification results
 
+## M02 local website and packaged PostgreSQL HTTP checks
+
+23 December 2026 IST · Windows x64 · modified source on `6c07445` · **ACTIVE / HOLD**. [Commands and limits](docs/security/zerokey-v2-milestone-02/LOCAL_PACKAGE.md) · [Receipt pairs](docs/security/zerokey-v2-milestone-02/LOCAL_PACKAGE_RESULTS.json)
+
+- 15 distinct synthetic tests passed across installed package checks, header generation, staging and launcher evidence. Projected dependency trees verified 132 backend and 200 frontend installs. Node 24.23.0 completed separate TypeScript checks. Vite 7.3.8 produced Rust candidate and ESM rollback. The 512 MiB candidate attempt exhausted its heap. The 832 MiB completion log and checked artifacts survive, with original candidate exit code unavailable. Rollback exited 0.
+- Fixed local path disclosure in the public header manifest. Both builds passed security headers, routing, bundle scans and their compiled selection checks. The candidate also passed the Node worker checks. Recovered from an initial missing frontend parent during staging using a new scratch directory.
+- The new PostgreSQL package has 4,675 files. Static frontend outputs, external preview tooling and a separate backend dependency tree. Both selections passed local HTTP. Identical measurement digests in the first pair prompted a new served-entry check. Fresh runs each passed five pages, 11 module hashes, 404, six protected 401 responses and CSP headers. Different served HTML hashes match the verified inventory. Final schema and lock checks passed offline on the saved data.
+- No new browser, conformance, cloud, native sanitizer, deployment or private owner results. Previous receipts and release inputs are preserved. Independent assurance and the two high build-tool advisories remain open.
+
 ## M02 aligned dependencies and additional local checks
 
 23 December 2026 IST · Local Windows work based on `09027d9` · **ACTIVE / HOLD**. [Detailed evidence and commands](docs/security/zerokey-v2-milestone-02/ALIGNED_QUALIFICATION.md) · [Inventory and per-ID reconciliation](docs/security/zerokey-v2-milestone-02/ALIGNED_RESULTS.json)
