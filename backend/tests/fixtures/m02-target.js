@@ -1,7 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { assertDisposableSqliteTarget } = require('../../lib/disposableTestDatabase');
 
 // A PostgreSQL URL or flag alone must never authorize fixture writes or grants.
 const attested = new WeakMap();
@@ -9,7 +8,7 @@ const attested = new WeakMap();
 async function assertScenarioTarget(prisma) {
     const target = attested.get(prisma);
     if (!target) {
-        assertDisposableSqliteTarget();
+        require('../../lib/disposableTestDatabase').assertDisposableSqliteTarget();
         assert.ok(prisma && prisma === require('../../prisma/client'), 'Use the fixture Prisma client.');
         // A valid proof in the environment cannot authorize a cached client on a different database.
         const { resolveDatabase } = require('../../prisma/databaseUrl');

@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## M02 invite routing and deadline checks
+
+25 December 2026 IST, modified `c4a5055`. [Reproduction](docs/security/zerokey-v2-milestone-02/INVITE_ROUTING.md) and [evidence](docs/security/zerokey-v2-milestone-02/INVITE_ROUTING_RESULTS.json).
+
+- Reproduced a missing notice after email lookup rotation and incorrect rejection at the expiry boundary. Passed 42 post-fix HTTP checks across the checkout on SQLite and PostgreSQL and the reduced Node 24 PostgreSQL fixture. Excluded two failing pre-fix attempts.
+- The final fixture guard passed three SQLite proof checks. Seven dependency and isolation tests passed, including five invalid flag combinations. Nine syntax checks and the audit regression passed.
+- Offline npm reproduced the isolated 95-package lock. Builder findings, release qualification and native sanitizer evidence remain open.
+
 ## M02 activity and notification consistency
 
 25 December 2026 IST, modified `d58a8c7`. [Scope and reproduction](docs/security/zerokey-v2-milestone-02/FEED_CONSISTENCY.md) and [local observations](docs/security/zerokey-v2-milestone-02/FEED_CONSISTENCY_RESULTS.json).

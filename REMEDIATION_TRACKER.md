@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 invite routing and PostgreSQL-only comparison - 2026-12-25
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-invite-routing-and-deadline-checks) and [evidence](docs/security/zerokey-v2-milestone-02/INVITE_ROUTING.md).
+
+| Issue | Local disposition | Outstanding evidence |
+| --- | --- | --- |
+| Historical email lookup missed invite notification | Unique address verified. Muted, ambiguous and mismatched cases suppressed. | Wider identity rotation and delivery scenarios |
+| Rejection decided before transaction | Expiry at transaction entry produces one expiry event and zero rejection notices. | Further concurrent invite transitions |
+| SQLite dependencies in PostgreSQL comparison | 131 to 95 packages in a dedicated HTTP fixture. Offline npm and Node 24 verified. | Retained development advisories, independent review and release package validation |
+
 ### M02 activity persistence, notification snapshots and runtime comparison - 2026-12-25
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud testing paused. M03 has not started. [Results](TEST_RESULTS.md#m02-activity-and-notification-consistency) and [evidence](docs/security/zerokey-v2-milestone-02/FEED_CONSISTENCY.md).

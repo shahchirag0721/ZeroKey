@@ -12,6 +12,7 @@ import sqliteFixture from '../backend/tests/fixtures/m02-projected-sqlite.cjs';
 import { checkoutFiles, checkoutRuntime } from './m02-api-projection.mjs';
 import { alignedPgFiles, alignedPgRuntime, pgFiles, pgRuntime, verifyPgDriver } from './m02-pg-compat.mjs';
 import { generatedFiles, generatedGraphs, verifyGeneratedRuntime } from './m02-generated-runtime.mjs';
+import { postgresFiles, postgresGraph, verifyPostgresOnly } from './m02-postgres-only.mjs';
 import { localCheckoutLocks } from './m02-retained-locks.mjs';
 import { verifyGeneratedClient } from './m02-aligned-package.mjs';
 import { verifyInstalledTree } from './m02-installed-tree.mjs';
@@ -27,6 +28,12 @@ const generatedOnly = args[0] === '--generated-only';
 if (generatedOnly) args.shift();
 assert.ok(!generatedOnly || ((checkout || alignedComparison) && args[0] !== '--pg-compat'),
     'Select --checkout or --aligned with --generated-only and the baseline driver.');
+const postgresOnly = args[0] === '--postgres-only';
+if (postgresOnly) {
+    args.shift();
+    assert.ok(alignedComparison && generatedOnly && !args.some(arg => arg.startsWith('--')),
+        'Use --aligned --generated-only --postgres-only without SQLite, binding or driver flags.');
+}
 const pgCompat = args[0] === '--pg-compat';
 if (pgCompat) args.shift();
 assert.ok(!alignedComparison || pgCompat || generatedOnly, 'Explicit --aligned requires --pg-compat or --generated-only.');
@@ -61,7 +68,7 @@ function checkLocks(dir, expected) {
 const baseline = checkout ? checkoutRuntime : graphs['runtime-backend'];
 const version = checkout ? '7.4.2' : '7.10.1';
 const driverGraph = pgCompat ? (checkout ? pgRuntime : alignedPgRuntime) : baseline;
-const graph = generatedOnly ? generatedGraphs[version] : driverGraph;
+const graph = postgresOnly ? postgresGraph : (generatedOnly ? generatedGraphs[version] : driverGraph);
 let projectedInputs;
 if (checkout) {
     checkLocks(builder, {
@@ -82,6 +89,7 @@ if (checkout) {
     }
 }
 if (generatedOnly) projectedInputs = generatedFiles(projectedInputs, baseline, version);
+if (postgresOnly) projectedInputs = postgresFiles(projectedInputs);
 verifyGeneratedClient(root, builder, project);
 if (sqlite) verifyGeneratedClient(root, builder, project, 'sqlite');
 
@@ -100,7 +108,7 @@ source.push('crypto/policy/generated-v1.mjs', 'scripts/qualification-memory.cjs'
         'm02-preference-writes.js', 'm02-notice-preferences.js', 'm02-range-responses.js',
         'm02-deletion-request.js', 'm02-deletion-cancel.js', 'm02-deletion-rollback.js', 'm02-deletion-inflight.js',
         'm02-session-lifecycle.js', 'm02-session-overlap.js', 'm02-device-roster.js',
-        'm02-feed-consistency.js']
+        'm02-feed-consistency.js', 'm02-invite-routing.js']
         .map(name => 'backend/tests/fixtures/' + name));
 
 if (sqlite) source.push('backend/scripts/run-disposable-sqlite.js', 'backend/tests/fixtures/m02-projected-sqlite.cjs');
@@ -170,8 +178,15 @@ if (sqlite) {
 }
 if (output) {
     const clientPackage = generatedOnly ? '@prisma/client-runtime-utils' : '@prisma/client';
-    const names = [clientPackage, '@prisma/adapter-pg', '@prisma/adapter-better-sqlite3'];
-    evidence.packages = verifyInstalledTree(api, { resolve: [...names, 'pg', 'express', 'better-sqlite3'] });
+    const names = [clientPackage, '@prisma/adapter-pg'];
+    if (!postgresOnly) names.push('@prisma/adapter-better-sqlite3');
+    const dependencies = [...names, 'pg', 'express'];
+    if (!postgresOnly) dependencies.push('better-sqlite3');
+    evidence.packages = verifyInstalledTree(api, { resolve: dependencies });
+    if (postgresOnly) {
+        verifyPostgresOnly(api);
+        evidence.postgresOnly = true;
+    }
     if (process.platform === 'win32') assert.equal(evidence.packages, graph.installedWindows);
     for (const name of names) {
         assert.equal(JSON.parse(readFileSync(join(api, 'node_modules', name, 'package.json'))).version, client.version);

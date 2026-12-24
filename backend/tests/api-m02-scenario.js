@@ -95,6 +95,8 @@ async function run(scenario, ...args) {
         preferences: tools => require('./fixtures/m02-preference-writes')({ ...tools, session }),
         notices: tools => require('./fixtures/m02-notice-preferences')({ ...tools, session }),
         ranges: tools => require('./fixtures/m02-range-responses')(tools),
+        invitehistory: tools => require('./fixtures/m02-invite-routing').invitehistory(tools),
+        invitedeadline: tools => require('./fixtures/m02-invite-routing').invitedeadline(tools),
         invites: tools => require('./fixtures/m02-invite-lifecycle')(tools),
         closed: tools => require('./fixtures/m02-closed-invites')(tools),
         passkeys: tools => require('./fixtures/m02-passkey-removal')({ ...tools, session }),

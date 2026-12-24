@@ -3,7 +3,7 @@ const { describeApiGuard } = require('../lib/apiGuardMetadata');
 const crypto = require('node:crypto');
 const express = require('express');
 const prisma = require('../prisma/client');
-const { accountEmailLookups, accountOwnsInvitation } = require('../lib/accountIdentity');
+const { AccountIdentityConflict, accountEmailLookups, accountOwnsInvitation, findAccountByEmail } = require('../lib/accountIdentity');
 const { usesPostgresql, executeStore } = require('../prisma/storeSql');
 const authenticate = require('../middleware/auth');
 const { requireOrganizationSession } = require('../middleware/organizationSession');
@@ -12498,13 +12498,10 @@ router.post('/:orgId/invites', auth, async (req, res) => {
                 },
             });
 
-            const invitedUser = await tx.user.findFirst({
-                where: {
-                    emailLookupHash: inviteEmailLookupHash,
-                },
-                select: {
-                    id: true,
-                },
+            // A stored lookup may predate rotation. Only notify a unique, verified address.
+            const invitedUser = await findAccountByEmail(tx, email).catch(error => {
+                if (error instanceof AccountIdentityConflict) return null;
+                throw error;
             });
             const organization = await tx.organization.findUnique({
                 where: { id: organizationId },
@@ -12854,10 +12851,7 @@ router.post('/invites/:inviteId/reject', auth, async (req, res) => {
             return errorResponse(res, 409, 'Invite is no longer pending.', 'ORG_INVITE_INVALID');
         }
 
-        const isExpired = invite.expiresAt.getTime() <= Date.now();
-        const nextStatus = isExpired ? 'expired' : 'rejected';
-
-        await prisma.$transaction(async (tx) => {
+        const status = await prisma.$transaction(async (tx) => {
             if (!accountOwnsInvitation(await readInviteAccount(tx, req.user.user.id), invite)) {
                 throw createOrgValidationError('Invite does not belong to current account.', 'ORG_INVITE_FORBIDDEN', 403);
             }
@@ -12869,6 +12863,7 @@ router.post('/invites/:inviteId/reject', auth, async (req, res) => {
                 },
                 select: { id: true },
             });
+            const nextStatus = invite.expiresAt.getTime() <= Date.now() ? 'expired' : 'rejected';
             const rejected = await tx.organizationInvite.updateMany({
                 where: {
                     id: invite.id, organizationId: invite.organizationId, status: 'pending',
@@ -12942,11 +12937,12 @@ router.post('/invites/:inviteId/reject', auth, async (req, res) => {
                     });
                 }
             }
+            return nextStatus;
         });
 
         return res.json({
             inviteId: invite.id,
-            status: nextStatus,
+            status,
         });
     } catch (error) {
         return handleOrgRouteError(res, error);
