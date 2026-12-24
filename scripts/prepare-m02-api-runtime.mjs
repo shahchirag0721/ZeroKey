@@ -11,9 +11,9 @@ import { fileURLToPath } from 'node:url';
 import sqliteFixture from '../backend/tests/fixtures/m02-projected-sqlite.cjs';
 import { checkoutFiles, checkoutRuntime } from './m02-api-projection.mjs';
 import { alignedPgFiles, alignedPgRuntime, pgFiles, pgRuntime,
-    postgresDriverFiles, postgresDriverGraph, verifyPgDriver } from './m02-pg-compat.mjs';
+    postgresDriverFiles, postgresDriverGraphs, verifyPgDriver } from './m02-pg-compat.mjs';
 import { generatedFiles, generatedGraphs, verifyGeneratedRuntime } from './m02-generated-runtime.mjs';
-import { postgresFiles, postgresGraph, verifyPostgresOnly } from './m02-postgres-only.mjs';
+import { postgresFiles, postgresGraphs, verifyPostgresOnly } from './m02-postgres-only.mjs';
 import { localCheckoutLocks } from './m02-retained-locks.mjs';
 import { verifyGeneratedClient } from './m02-aligned-package.mjs';
 import { verifyInstalledTree } from './m02-installed-tree.mjs';
@@ -33,8 +33,8 @@ const postgresDriver = args[0] === '--postgres-only-pg-compat';
 const postgresOnly = postgresDriver || args[0] === '--postgres-only';
 if (postgresOnly) {
     args.shift();
-    assert.ok(alignedComparison && generatedOnly && !args.some(arg => arg.startsWith('--')),
-        'Use --aligned --generated-only --postgres-only without SQLite, binding or additional driver flags.');
+    assert.ok((checkout || alignedComparison) && generatedOnly && !args.some(arg => arg.startsWith('--')),
+        'Select a generated PostgreSQL-only runtime without SQLite, binding or additional driver flags.');
 }
 const pgCompat = args[0] === '--pg-compat';
 if (pgCompat) args.shift();
@@ -70,7 +70,7 @@ function checkLocks(dir, expected) {
 const baseline = checkout ? checkoutRuntime : graphs['runtime-backend'];
 const version = checkout ? '7.4.2' : '7.10.1';
 const driverGraph = pgCompat ? (checkout ? pgRuntime : alignedPgRuntime) : baseline;
-const postgresRuntime = postgresDriver ? postgresDriverGraph : postgresGraph;
+const postgresRuntime = (postgresDriver ? postgresDriverGraphs : postgresGraphs)[version];
 const graph = postgresOnly ? postgresRuntime : (generatedOnly ? generatedGraphs[version] : driverGraph);
 let projectedInputs;
 if (checkout) {
@@ -92,8 +92,8 @@ if (checkout) {
     }
 }
 if (generatedOnly) projectedInputs = generatedFiles(projectedInputs, baseline, version);
-if (postgresOnly) projectedInputs = postgresFiles(projectedInputs);
-if (postgresDriver) projectedInputs = postgresDriverFiles(projectedInputs);
+if (postgresOnly) projectedInputs = postgresFiles(projectedInputs, version);
+if (postgresDriver) projectedInputs = postgresDriverFiles(projectedInputs, version);
 verifyGeneratedClient(root, builder, project);
 if (sqlite) verifyGeneratedClient(root, builder, project, 'sqlite');
 
@@ -112,7 +112,7 @@ source.push('crypto/policy/generated-v1.mjs', 'scripts/qualification-memory.cjs'
         'm02-preference-writes.js', 'm02-notice-preferences.js', 'm02-range-responses.js',
         'm02-deletion-request.js', 'm02-deletion-cancel.js', 'm02-deletion-rollback.js', 'm02-deletion-inflight.js',
         'm02-session-lifecycle.js', 'm02-session-overlap.js', 'm02-device-roster.js',
-        'm02-feed-consistency.js', 'm02-invite-routing.js']
+        'm02-feed-consistency.js', 'm02-invite-routing.js', 'm02-invite-scope.js']
         .map(name => 'backend/tests/fixtures/' + name));
 
 if (sqlite) source.push('backend/scripts/run-disposable-sqlite.js', 'backend/tests/fixtures/m02-projected-sqlite.cjs');

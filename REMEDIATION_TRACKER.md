@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 scoped invite transactions and checkout dependencies - 2026-12-25
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-scoped-invite-rollback-and-lock-waits) and [evidence](docs/security/zerokey-v2-milestone-02/INVITE_SCOPE.md).
+
+| Coverage gap | Local observations | Open work |
+| --- | --- | --- |
+| Q07 scoped interruption | Group, member, permission, event and notice changes rolled back. One read-only assignment persisted on retry with no direct key grant. | Further roles and multi-resource workflows |
+| Q07 competing invitation decisions | Both orders confirmed using actual PostgreSQL lock waits. The first transaction committed and the other received 409. | Wider concurrency, browser and sustained workloads |
+| Q08 compact checkout compatibility | Two 92-package PostgreSQL fixtures on Node 24. Both aligned lock pairs preserved. | Build-tool advisories, independently reviewed release and rollback |
+
 ### M02 invite cancellation, rollback and driver comparison - 2026-12-25
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-invite-cancellation-and-acceptance-rollback) and [evidence](docs/security/zerokey-v2-milestone-02/INVITE_COMMIT.md).

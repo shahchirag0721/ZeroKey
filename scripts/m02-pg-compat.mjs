@@ -5,7 +5,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { checkoutFiles } from './m02-api-projection.mjs';
-import { postgresGraph } from './m02-postgres-only.mjs';
+import { postgresGraphs } from './m02-postgres-only.mjs';
 
 export const pgRuntime = Object.freeze({
     manifestSHA256: '4f8baa7a8dbbb9d36810fe7b560746221ceb26c615d3bedf8eb93ee23153c3aa',
@@ -19,11 +19,18 @@ export const alignedPgRuntime = Object.freeze({
     installedWindows: 132,
 });
 
-// A separate offline npm projection of the 95-package PostgreSQL-only runtime.
-export const postgresDriverGraph = Object.freeze({
-    manifestSHA256: '00146f69064675e040398cba36c8dae90d77df1d361310ecf1f670e9722b24ea',
-    lockSHA256: 'e9af4e0eac027789828b998447481812cfba6225069ad4f5867deeb8713223a3',
-    installedWindows: 95,
+// Separate offline npm projections of the two PostgreSQL-only runtimes.
+export const postgresDriverGraphs = Object.freeze({
+    '7.4.2': Object.freeze({
+        manifestSHA256: 'dea05b754c8d5c63442c827dd4dfa02bf0281824a9054ef6f117fbeea24a5150',
+        lockSHA256: '4e81de53cdc9782c6823afb31042da70c1f8ff377a15d8c571a58fbf32ecb5b6',
+        installedWindows: 92,
+    }),
+    '7.10.1': Object.freeze({
+        manifestSHA256: '00146f69064675e040398cba36c8dae90d77df1d361310ecf1f670e9722b24ea',
+        lockSHA256: 'e9af4e0eac027789828b998447481812cfba6225069ad4f5867deeb8713223a3',
+        installedWindows: 95,
+    }),
 });
 
 // Complete npm lock entry. All transitive packages already match the new ranges.
@@ -53,8 +60,9 @@ export function alignedPgFiles(inputs, reviewed) {
     return reviewedDriverChange(inputs, reviewed, alignedPgRuntime);
 }
 
-export function postgresDriverFiles(inputs) {
-    return reviewedDriverChange(inputs, postgresGraph, postgresDriverGraph);
+export function postgresDriverFiles(inputs, version) {
+    assert.ok(Object.hasOwn(postgresDriverGraphs, version), 'Unreviewed PostgreSQL driver runtime.');
+    return reviewedDriverChange(inputs, postgresGraphs[version], postgresDriverGraphs[version]);
 }
 
 function reviewedDriverChange(inputs, reviewed, expected) {

@@ -1,5 +1,12 @@
 # ZeroKey verification results
 
+## M02 scoped invite rollback and lock waits
+
+25 December 2026 IST, modified `53ca516`. [Reproduction](docs/security/zerokey-v2-milestone-02/INVITE_SCOPE.md) and [results](docs/security/zerokey-v2-milestone-02/INVITE_SCOPE_RESULTS.json).
+
+- 41 HTTP requests passed including four deliberate scoped interruptions and six conflicting decisions. PostgreSQL confirmed that each losing transaction was blocked by the winner before commit. No new application fix was required.
+- Checkout Prisma 7.4.2 passed on Node 24 with two isolated 92-package PostgreSQL runtime projections. Both prior 95-package lock pairs were reproduced without repeating their workflows. Sixteen unit tests, eight syntax checks and the security audit regression passed.
+
 ## M02 invite cancellation and acceptance rollback
 
 25 December 2026 IST, modified `1a409fa`. [Procedure and findings](docs/security/zerokey-v2-milestone-02/INVITE_COMMIT.md) and [local results](docs/security/zerokey-v2-milestone-02/INVITE_COMMIT_RESULTS.json).

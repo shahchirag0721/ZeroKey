@@ -9,11 +9,11 @@ import { generatedFiles } from './m02-generated-runtime.mjs';
 import { postgresDriverFiles } from './m02-pg-compat.mjs';
 import { postgresFiles, verifyPostgresOnly } from './m02-postgres-only.mjs';
 
-test('the reduced graph accepts neither the checkout client nor an unreviewed input', () => {
+test('the aligned graph rejects the checkout client and unreviewed inputs', () => {
     const files = checkoutFiles(...['package.json', 'package-lock.json'].map(name =>
         JSON.parse(readFileSync(new URL('../backend/' + name, import.meta.url)))));
-    assert.throws(() => postgresFiles(generatedFiles(files, checkoutRuntime, '7.4.2')), /Unexpected generated input/);
-    assert.throws(() => postgresFiles({ 'package.json': Buffer.from('{}') }), /Unexpected generated input/);
+    assert.throws(() => postgresFiles(generatedFiles(files, checkoutRuntime, '7.4.2'), '7.10.1'), /Unexpected generated input/);
+    assert.throws(() => postgresFiles({ 'package.json': Buffer.from('{}') }, '7.10.1'), /Unexpected generated input/);
 });
 
 for (const mode of ['clean', 'parent', 'nested', 'client']) {
@@ -37,25 +37,52 @@ for (const mode of ['clean', 'parent', 'nested', 'client']) {
 test('the compact driver comparison requires the exact PostgreSQL-only lock pair', () => {
     const files = checkoutFiles(...['package.json', 'package-lock.json'].map(name =>
         JSON.parse(readFileSync(new URL('../backend/' + name, import.meta.url)))));
-    assert.throws(() => postgresDriverFiles(files), /Unexpected aligned input/);
-    assert.throws(() => postgresDriverFiles(generatedFiles(files, checkoutRuntime, '7.4.2')), /Unexpected aligned input/);
+    assert.throws(() => postgresDriverFiles(files, '7.10.1'), /Unexpected aligned input/);
+    assert.throws(() => postgresDriverFiles(generatedFiles(files, checkoutRuntime, '7.4.2'), '7.4.2'), /Unexpected aligned input/);
+});
+
+test('checkout projections keep every remaining lock entry except the selected driver', () => {
+    const files = checkoutFiles(...['package.json', 'package-lock.json'].map(name =>
+        JSON.parse(readFileSync(new URL('../backend/' + name, import.meta.url)))));
+    const version = '7.4.2';
+    const full = generatedFiles(files, checkoutRuntime, version);
+    const base = postgresFiles(full, version);
+    const candidate = postgresDriverFiles(base, version);
+    const entries = pair => JSON.parse(pair['package-lock.json']).packages;
+    const before = entries(full);
+    const after = entries(base);
+    const upgraded = entries(candidate);
+    assert.equal(Object.keys(before).length - 1, 128);
+    assert.equal(Object.keys(after).length - 1, 92);
+    assert.deepEqual(Object.keys(upgraded), Object.keys(after));
+    for (const key of Object.keys(after)) {
+        if (!key) continue;
+        assert.deepEqual(after[key], before[key]);
+        if (key !== 'node_modules/pg') assert.deepEqual(upgraded[key], after[key]);
+    }
+    assert.equal(after['node_modules/pg'].version, '8.16.3');
+    assert.equal(upgraded['node_modules/pg'].version, '8.23.1');
+    assert.equal(after['node_modules/@prisma/client-runtime-utils'].version, version);
+    assert.throws(() => postgresDriverFiles(base, '7.10.1'), /Unexpected aligned input/);
+    assert.throws(() => postgresFiles(full, 'unknown'), /Unreviewed/);
+    assert.throws(() => postgresDriverFiles(base, 'unknown'), /Unreviewed/);
+    const mixed = { ...base, 'package-lock.json': candidate['package-lock.json'] };
+    assert.throws(() => postgresDriverFiles(mixed, version), /Unexpected aligned input/);
 });
 
 test('unsupported combinations fail before workspace preparation', () => {
-    for (const flags of ['--checkout --generated-only', '--aligned', '--aligned --generated-only --postgres-only --sqlite',
-        '--aligned --generated-only --postgres-only --pg-compat', '--aligned --generated-only --postgres-only --install-binding',
-        '--checkout --generated-only --postgres-only-pg-compat', '--aligned --postgres-only-pg-compat',
-        '--aligned --generated-only --postgres-only-pg-compat --sqlite',
-        '--aligned --generated-only --postgres-only-pg-compat --pg-compat',
-        '--aligned --generated-only --postgres-only-pg-compat --install-binding']) {
-        const args = flags.split(' ');
-        if (!args.some(arg => arg.startsWith('--postgres-only'))) args.push('--postgres-only');
-        const result = spawnSync(process.execPath, ['scripts/prepare-m02-api-runtime.mjs', ...args], {
-            cwd: new URL('..', import.meta.url), encoding: 'utf8', timeout: 15000, windowsHide: true,
-        });
-        assert.ifError(result.error);
-        assert.equal(result.status, 1);
-        assert.match(result.stderr, /Use --aligned --generated-only --postgres-only without SQLite/);
+    for (const source of ['--checkout', '--aligned']) {
+        for (const mode of ['--postgres-only', '--postgres-only-pg-compat']) {
+            for (const conflict of [null, '--sqlite', '--pg-compat', '--install-binding']) {
+                const args = conflict ? [source, '--generated-only', mode, conflict] : [source, mode];
+                const result = spawnSync(process.execPath, ['scripts/prepare-m02-api-runtime.mjs', ...args], {
+                    cwd: new URL('..', import.meta.url), encoding: 'utf8', timeout: 15000, windowsHide: true,
+                });
+                assert.ifError(result.error);
+                assert.equal(result.status, 1);
+                assert.match(result.stderr, /Select a generated PostgreSQL-only runtime without SQLite/);
+            }
+        }
     }
 });
 
