@@ -1,6 +1,6 @@
 # ZeroKey V2 — Unified Rust Architecture, Verification and Execution Roadmap
 
-**Revision 18 · 25 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
+**Revision 19 · 25 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
 
 **Seedha status:** M01 verified aur closed hai. M02 mein Shared Rust Core, staged WASM bindings aur Windows native workflows ka substantial implementation hai, lekin M02 abhi **ACTIVE / HOLD** hai. M03–M12 planned hain; unka complete implementation claim nahi hai. Production readiness **HOLD** hai.
 
@@ -627,6 +627,8 @@ M02 on modified `1a409fa`. [Cancellation, rollback and driver checks](security/z
 M02 on modified `53ca516`. The [scoped transaction and dependency checks](security/zerokey-v2-milestone-02/INVITE_SCOPE.md) add 41 local HTTP observations, including confirmed PostgreSQL lock contention. The checkout-only comparison preserves the existing aligned lock pairs. Q07 and Q08 remain open. M02 stays ACTIVE / HOLD.
 
 M02 on modified `ae8b017`. The [profile comparison](security/zerokey-v2-milestone-02/WEBSITE_PROFILES.md) verifies consistent status responses, immutable ESM and Rust readback, and historical master upgrades with recovery preserved. The website selects a single verifier per build. Browser, dependency and release gates remain open. M02 stays ACTIVE / HOLD.
+
+M02 on modified `5e47e8c`. The [Settings and API checks](security/zerokey-v2-milestone-02/SETTINGS_READBACK.md) link the compiled Rust verifier and application KDF upgrade caller to two disposable databases. They verify response loss and changed readback under Node. The API rechecks the profile and envelope under lock. The build now checks isolated dependency resolution in the Settings fixture. Actual browser and release gates remain open. M02 stays ACTIVE / HOLD.
 
 ### Ongoing update template
 

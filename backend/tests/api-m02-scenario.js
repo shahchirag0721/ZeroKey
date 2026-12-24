@@ -95,6 +95,12 @@ async function run(scenario, ...args) {
         preferences: tools => require('./fixtures/m02-preference-writes')({ ...tools, session }),
         notices: tools => require('./fixtures/m02-notice-preferences')({ ...tools, session }),
         ranges: tools => require('./fixtures/m02-range-responses')(tools),
+        // The website integration is available only in the full checkout.
+        settingsreadback: async tools => {
+            const { runSettingsReadback } = await import('../../frontend/scripts/fixtures/m02-settings-readback.mjs');
+            return runSettingsReadback(tools);
+        },
+        profileconflict: tools => require('./fixtures/m02-profile-conflict')(tools),
         profilehistory: tools => require('./fixtures/m02-profile-readback').profilehistory(tools),
         invitescope: tools => require('./fixtures/m02-invite-scope').invitescope(tools),
         invitecontention: tools => require('./fixtures/m02-invite-scope').invitecontention(tools),

@@ -46,11 +46,13 @@ function main() {
     } else if (!Object.hasOwn(entryPoints, mode)) {
         throw new Error('Specify a disposable SQLite command.');
     }
+    const settingsReadback = mode === 'api-m02-scenario' && process.argv[3] === 'settingsreadback';
+    if (settingsReadback) timeout = 180_000;
     const projected = mode === 'api-m02-projected';
     if (projected) {
         if (process.argv.length !== 4 || !['preferences', 'notices', 'ranges', 'deletion', 'cancellation', 'rollback', 'inflight', 'logout', 'rotation', 'devices',
             'admission', 'revokehistory', 'trust', 'competing', 'roster', 'activitywrites', 'activitywindow', 'inbox',
-            'invitehistory', 'invitedeadline', 'invitecancel', 'invitecommit', 'profilehistory', 'invitescope'].includes(process.argv[3])) {
+            'invitehistory', 'invitedeadline', 'invitecancel', 'invitecommit', 'profilehistory', 'profileconflict', 'invitescope'].includes(process.argv[3])) {
             throw new Error('Specify a reviewed projected API scenario.');
         }
         timeout = 60_000;
@@ -79,6 +81,10 @@ function main() {
         if (['account-integrity', 'seed-test-account'].includes(process.argv[2])) {
             env.EMAIL_ENCRYPTION_KEY_VERSION = 'fixture-v1';
             env.AUTH_VERIFIER_PEPPER_VERSION = 'fixture-v1';
+        }
+        if (settingsReadback) {
+            env.GOMAXPROCS = '1';
+            env.NODE_OPTIONS = '--max-old-space-size=192';
         }
         if (projected) {
             const fixture = require('../tests/fixtures/m02-projected-sqlite.cjs');

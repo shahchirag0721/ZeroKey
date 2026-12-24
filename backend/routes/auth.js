@@ -4,6 +4,7 @@ const { channel } = require('node:diagnostics_channel');
 const express = require('express');
 const prisma = require('../prisma/client');
 const { usesPostgresql } = require('../prisma/storeSql');
+const { isDeepStrictEqual } = require('node:util');
 const { parsePersonalItemEnvelope } = require('../lib/vaultProfileContract.mjs');
 const {
     VaultCryptographicConflict, checkExpectedCryptographicState, getLegacyRecoveryProfile, historicalArgonProfile,
@@ -1590,6 +1591,12 @@ router.post('/kdf/profile/upgrade', auth, requireStepUp('upgrade_kdf_profile'), 
                 throw new VaultCryptographicConflict();
             }
             checkExpectedCryptographicState(current.kdfMaterial, expectedKeyVersion, expectedRootGeneration, true);
+            // The approved target and recovery wrap came from the preflight
+            // rows. A migration can change either without bumping keyVersion.
+            if (!isDeepStrictEqual(current.kdfMaterial, kdfMaterial)
+                || !isDeepStrictEqual(current.keyEnvelope, keyEnvelope)) {
+                throw new VaultCryptographicConflict();
+            }
             const writtenMaterial = await tx.userKdfMaterial.update({
                 where: { userId, keyVersion: expectedKeyVersion },
                 data: {

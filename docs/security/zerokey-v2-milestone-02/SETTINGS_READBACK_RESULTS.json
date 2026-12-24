@@ -1,0 +1,292 @@
+{
+  "base": "5e47e8c155a05f2a7b92ab3caceb2aaf5ade194d",
+  "modified": true,
+  "dateIST": "2026-12-25",
+  "platform": "Windows x64",
+  "npm": "10.9.3",
+  "postgresql": "16.12",
+  "approvedPush": {
+    "parent": "ae8b017866bc8d0cebed1a34585f38ddd6df8889",
+    "m02": "5e47e8c155a05f2a7b92ab3caceb2aaf5ade194d",
+    "main": "a54913591db6adae400fb5f35ab6ba540c37b7ef",
+    "files": 20,
+    "tree": "1a8bc9a244196677863f7a01711b5d82ac931eb9",
+    "fastForward": true
+  },
+  "scope": "Synthetic local fixtures after the approved push. Counts refer to GET status and POST upgrade HTTP requests. Scripted row changes, dropped acknowledgements and transport-only version changes are deliberate.",
+  "excluded": [
+    "Initial disposable SQLite POST returned 200 instead of 409 before fix",
+    "First Settings build stopped at installed Axios 1.21.1 vs lock 1.23.0",
+    "One preflight stopped before testing for insufficient memory",
+    "Standalone Settings compilation used for sizing"
+  ],
+  "runs": [
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "profileconflict",
+      "calls": 8,
+      "blocked": 0,
+      "interveningWritesPreserved": 4,
+      "committed": 1,
+      "staleRejected": 1
+    },
+    {
+      "dir": "runtime/m02-api-runtime-ywhgdz",
+      "node": "24.23.0",
+      "binarySHA256": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25",
+      "prisma": "7.4.2",
+      "pg": "8.16.3",
+      "postgresOnly": true,
+      "packages": 92,
+      "sourceFiles": 126,
+      "sourceSHA256": "0eadb86d12f214fc8c6374c0cf7e99e494f52d3ffe34fb714bbfba0311963d17",
+      "fixture": "postgresql",
+      "postgresqlScratch": "m02-pg-api-5d078e8ff5fa4c708173f92b93666e48",
+      "scenario": "profileconflict",
+      "calls": 8,
+      "blocked": 0,
+      "interveningWritesPreserved": 4,
+      "committed": 1,
+      "staleRejected": 1,
+      "manifestSHA256": "0686e25d8034549aed9540c266f9f7415581d14f5951775fd4ea2a162fb407c3",
+      "lockSHA256": "ed686bc1fafb4677db967d765945eb30f44cfc55e7cdc51bfe2df6e6b677663d"
+    },
+    {
+      "dir": "runtime/m02-api-runtime-cjtPSE",
+      "node": "24.23.0",
+      "binarySHA256": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25",
+      "prisma": "7.10.1",
+      "pg": "8.23.1",
+      "postgresOnly": true,
+      "packages": 95,
+      "sourceFiles": 126,
+      "sourceSHA256": "0eadb86d12f214fc8c6374c0cf7e99e494f52d3ffe34fb714bbfba0311963d17",
+      "fixture": "postgresql",
+      "postgresqlScratch": "m02-pg-api-e718cc830d9840eea81498332558fc02",
+      "scenario": "profileconflict",
+      "calls": 8,
+      "blocked": 0,
+      "interveningWritesPreserved": 4,
+      "committed": 1,
+      "staleRejected": 1,
+      "manifestSHA256": "00146f69064675e040398cba36c8dae90d77df1d361310ecf1f670e9722b24ea",
+      "lockSHA256": "e9af4e0eac027789828b998447481812cfba6225069ad4f5867deeb8713223a3"
+    },
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "settingsreadback",
+      "calls": 3,
+      "blocked": 0,
+      "lostAcknowledgement": true,
+      "changedReply": false,
+      "posts": 1,
+      "statusReads": 2,
+      "cacheWrites": 1,
+      "verifiedRecovery": true,
+      "workerPhases": [
+        0,
+        1
+      ],
+      "workersStopped": 1,
+      "target": {
+        "memoryKib": 65536,
+        "iterations": 3,
+        "parallelism": 1
+      },
+      "stage": "m02-website-profile-4awGIV",
+      "versions": {
+        "vite": "7.3.8",
+        "esbuild": "0.27.2",
+        "@noble/hashes": "2.0.1",
+        "axios": "1.23.0"
+      },
+      "hashes": {
+        "argon2Worker-CE7CdPKd.js": "66606ef07400f26ac93857010651ade0ea3a37d3dac9129da1b6d3107077d952",
+        "m02-settings-entry-CXf39PRn.mjs": "1f3dff88ef636861c026762093f55369ce3617e98983b93c8dc51edef576bf0c",
+        "no-simd-ByNQZFmN.wasm": "1f16d8de5a6d8a3a4fad5885c4784f57713d3626fd7d55f852fd79ecadbc4f8e",
+        "openPgpArgon2id-CnxGBrnr.js": "525f8c426f0211480e711840d756cacaaa2a494b2819acfa509346885bef635b",
+        "personal-vault-readback-k1rVmGZv.wasm": "749652d5faa0f640927f53a93a4c4a9adb1343ac613f95ab34cb4513c8e134f1",
+        "simd-D3K7xn2B.wasm": "50647e10fc8e0adba4f60726f3f0d77db0e3c73516b05a83ad10390b3a8b4b0e",
+        "vaultReadbackWorker-6tzpAuk6.js": "5deccd8aefcbef54e9468da1573753019c02efa299eaa3d2e533aa63de8ff609",
+        "websiteRustReadback-B0mMvHYm.mjs": "8d4218c576f9f4d885636c64aa2669b703d2f0d24d75e367233d052f2dc06777",
+        "entry.mjs": "4462b4215dc02490535d06e4e1386d66085d65a01909a1939d3b02938226cede"
+      },
+      "browser": false
+    },
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "pg": "8.16.3",
+      "postgresqlScratch": "m02-pg-api-173232b2ce7146f790e7183199a93257",
+      "fixture": "postgresql",
+      "scenario": "settingsreadback",
+      "calls": 3,
+      "blocked": 0,
+      "lostAcknowledgement": true,
+      "changedReply": true,
+      "posts": 1,
+      "statusReads": 2,
+      "cacheWrites": 0,
+      "verifiedRecovery": true,
+      "workerPhases": [
+        0
+      ],
+      "workersStopped": 1,
+      "target": {
+        "memoryKib": 65536,
+        "iterations": 3,
+        "parallelism": 1
+      },
+      "stage": "m02-website-profile-X8ntmt",
+      "versions": {
+        "vite": "7.3.8",
+        "esbuild": "0.27.2",
+        "@noble/hashes": "2.0.1",
+        "axios": "1.23.0"
+      },
+      "hashes": {
+        "argon2Worker-CE7CdPKd.js": "66606ef07400f26ac93857010651ade0ea3a37d3dac9129da1b6d3107077d952",
+        "m02-settings-entry-CXf39PRn.mjs": "1f3dff88ef636861c026762093f55369ce3617e98983b93c8dc51edef576bf0c",
+        "no-simd-ByNQZFmN.wasm": "1f16d8de5a6d8a3a4fad5885c4784f57713d3626fd7d55f852fd79ecadbc4f8e",
+        "openPgpArgon2id-CnxGBrnr.js": "525f8c426f0211480e711840d756cacaaa2a494b2819acfa509346885bef635b",
+        "personal-vault-readback-k1rVmGZv.wasm": "749652d5faa0f640927f53a93a4c4a9adb1343ac613f95ab34cb4513c8e134f1",
+        "simd-D3K7xn2B.wasm": "50647e10fc8e0adba4f60726f3f0d77db0e3c73516b05a83ad10390b3a8b4b0e",
+        "vaultReadbackWorker-6tzpAuk6.js": "5deccd8aefcbef54e9468da1573753019c02efa299eaa3d2e533aa63de8ff609",
+        "websiteRustReadback-B0mMvHYm.mjs": "8d4218c576f9f4d885636c64aa2669b703d2f0d24d75e367233d052f2dc06777",
+        "entry.mjs": "4462b4215dc02490535d06e4e1386d66085d65a01909a1939d3b02938226cede"
+      },
+      "browser": false
+    }
+  ],
+  "harnessRegression": [
+    {
+      "mode": "esm",
+      "stage": "m02-website-profile-rNLTdE",
+      "versions": {
+        "vite": "7.3.8",
+        "esbuild": "0.27.2",
+        "@noble/hashes": "2.0.1"
+      },
+      "hashes": {
+        "personal-vault-readback-k1rVmGZv.wasm": "749652d5faa0f640927f53a93a4c4a9adb1343ac613f95ab34cb4513c8e134f1",
+        "vaultReadbackWorker-6tzpAuk6.js": "5deccd8aefcbef54e9468da1573753019c02efa299eaa3d2e533aa63de8ff609",
+        "entry.mjs": "8f72acaf3e097963554146340476a80e37c57cfdc2d9c517e9e42623eb4410b3"
+      },
+      "metadataAccepted": 4,
+      "metadataRejected": 10,
+      "unicodeVariantsRejected": 2,
+      "authenticatedSnapshot": true,
+      "falseRootRejected": true,
+      "cancellations": 1,
+      "workersStopped": 0,
+      "transport": "local response and Node worker",
+      "browser": false
+    },
+    {
+      "mode": "rust",
+      "stage": "m02-website-profile-Bb3W1v",
+      "versions": {
+        "vite": "7.3.8",
+        "esbuild": "0.27.2",
+        "@noble/hashes": "2.0.1"
+      },
+      "hashes": {
+        "m02-website-entry-wZWe4495.mjs": "cde6244fff299a38cab0636026dc1cc63c1bdf04848d79556a20501a0539a051",
+        "personal-vault-readback-k1rVmGZv.wasm": "749652d5faa0f640927f53a93a4c4a9adb1343ac613f95ab34cb4513c8e134f1",
+        "vaultReadbackWorker-6tzpAuk6.js": "5deccd8aefcbef54e9468da1573753019c02efa299eaa3d2e533aa63de8ff609",
+        "websiteRustReadback-CpV_2S39.mjs": "01dc65f472774d62ef32c4a56d1ef089087398c26999806bbff18d7c48edb25d",
+        "entry.mjs": "6532431eeb5eff75d9de8f129c48c8bf8c21d029f7ca2cd8bd76f54903c33fc8"
+      },
+      "metadataAccepted": 4,
+      "metadataRejected": 10,
+      "unicodeVariantsRejected": 2,
+      "authenticatedSnapshot": true,
+      "falseRootRejected": true,
+      "cancellations": 4,
+      "workersStopped": 5,
+      "transport": "local response and Node worker",
+      "browser": false
+    }
+  ],
+  "frontend": {
+    "dir": "runtime/m02-settings-deps-e4eb345e820f5a18",
+    "installed": 532,
+    "versionMismatches": 0,
+    "axios": "1.23.0",
+    "checkoutInstalledAxios": "1.21.1",
+    "manifestSHA256": "6da34201481ef2f5c2bcbc012098a13742226fd31e28d4abc7840d9e7deadd0e",
+    "lockSHA256": "e4eb345e820f5a1871121d3332a51834aae8e81a52df78117e9c9f593fd3d567"
+  },
+  "tooling": {
+    "prisma7": "7.10.1",
+    "config": "7.10.1",
+    "effect": "3.20.0",
+    "mysql2": "3.24.4",
+    "publicMetadataChecked": true,
+    "overridesAdded": false,
+    "majorUpgradeApplied": false
+  },
+  "checks": {
+    "syntax": 10,
+    "securityAuditRegression": "passed",
+    "npmCiOffline": "passed",
+    "npmLsOffline": "passed",
+    "newAdvisoryScan": false,
+    "cloud": false,
+    "browser": false,
+    "load": false,
+    "nativeSanitizers": false,
+    "releasePackage": false,
+    "postgresqlShutdownChecks": 3
+  },
+  "patchFiles": [
+    {
+      "path": "backend/routes/auth.js",
+      "sha256": "775b52888e1dd88c587246e78fd1090f40c8d44a40ec64764e352235d79fedeb"
+    },
+    {
+      "path": "backend/scripts/run-disposable-sqlite.js",
+      "sha256": "561e512e4607f321a23dc8e6fffbb4737ef4fbd598bdd47ea4c01c68558cf850"
+    },
+    {
+      "path": "backend/tests/api-m02-scenario.js",
+      "sha256": "b19f081f16c5b52ab13db021f8536a4a80d7a7ab6149ee526a65598ef81d173b"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-profile-conflict.js",
+      "sha256": "1ad58830993991ec8762f126389a3e074108c299208bfbef6068c2d474286709"
+    },
+    {
+      "path": "backend/tests/secret-rotation-postgresql-check.js",
+      "sha256": "e0662cab28725866023f70f39d5fb8e6a41752506f6a8b46cdfd51e1c63ad2d9"
+    },
+    {
+      "path": "frontend/scripts/fixtures/m02-settings-entry.mjs",
+      "sha256": "2f9c20a5c08ba99de1959f943627e5c41e061bb59d069758b0e64323e54d93f7"
+    },
+    {
+      "path": "frontend/scripts/fixtures/m02-settings-readback.mjs",
+      "sha256": "ccaaf0d9313d916aa40cf9627768becca15e3a509097ab36b47f8103e1c39ee9"
+    },
+    {
+      "path": "frontend/scripts/fixtures/m02-website-harness.mjs",
+      "sha256": "c7d0b9e3cdbed0c74de1a576e14787a1e9ac980da46b450eb6299a8cb6730c36"
+    },
+    {
+      "path": "frontend/scripts/verify-m02-website-profiles.mjs",
+      "sha256": "f133c206aec01b9ceba6cde681db44278461b9d02461c150dee4cda5f6d49cce"
+    },
+    {
+      "path": "scripts/prepare-m02-api-runtime.mjs",
+      "sha256": "352ee034c1d47ac34ffadca3364b04ffd407ac66eedada4fecbcc77929208b10"
+    }
+  ],
+  "matrixHttpCalls": 30
+}

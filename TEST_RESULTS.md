@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## M02 Settings upgrade and lost responses
+
+25 December 2026 IST, modified `5e47e8c`. [Reproduction and limits](docs/security/zerokey-v2-milestone-02/SETTINGS_READBACK.md) and [results](docs/security/zerokey-v2-milestone-02/SETTINGS_READBACK_RESULTS.json).
+
+- Reproduced an incorrect 200 on a stale KDF upgrade before the fix. The corrected handler preserved four intervening writes per configuration. One valid commit and one stale retry were checked on each. Three configurations produced 24 HTTP observations.
+- Two local Settings cases added six requests with a compiled Rust worker. The valid readback updated the cache once. The altered reply was rejected without caching. Each issued one POST and preserved recovery. These are Node-hosted checks.
+- Fresh strict offline installs passed on 532 frontend packages and the two PostgreSQL projections. The shared harness regression, ten syntax checks and the security regression passed. No new browser or native sanitizer qualification.
+
 ## M02 Personal Vault profile status and website readback
 
 25 December 2026 IST, modified `ae8b017`. [Reproduction and scope](docs/security/zerokey-v2-milestone-02/WEBSITE_PROFILES.md) and [hashes and outcomes](docs/security/zerokey-v2-milestone-02/WEBSITE_PROFILES_RESULTS.json).

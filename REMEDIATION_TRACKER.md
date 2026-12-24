@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 conditional upgrade and Settings integration - 2026-12-25
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-settings-upgrade-and-lost-responses) and [review](docs/security/zerokey-v2-milestone-02/SETTINGS_READBACK.md).
+
+| Finding | Verified locally | Remaining work |
+| --- | --- | --- |
+| Q07 KDF preflight state · medium | Recheck both rows under lock. Four independent changes preserved on each database configuration, valid upgrade committed once. | Wider concurrent workflows and independent review |
+| Q05–Q07 Settings acknowledgement loss | Actual API and compiled Rust verifier reconciled the stored profile. Altered response rejected without caching. | Browser, CSP, live lifecycle and cancellation evidence |
+| Q08 dependency drift | New Settings builds enforce the isolated lock-matched frontend tree. The existing checkout installation still contains Axios 1.21.1. | Two aligned builder advisories remain in the retained 57. Qualify a compatible parent and review release inventory. |
+
 ### M02 Personal Vault profile status and readback - 2026-12-25
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-personal-vault-profile-status-and-website-readback) and [files, severity and review](docs/security/zerokey-v2-milestone-02/WEBSITE_PROFILES.md).
