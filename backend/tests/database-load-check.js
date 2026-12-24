@@ -127,7 +127,7 @@ async function seed(prisma) {
             notifications: latest(notifications).slice(0, 24).map(row => row.id),
             unreadCount: notifications.filter(row => !row.isRead).length,
             events: latest(events).slice(0, 24).map(row => row.id),
-            latestAlert: latest(events.filter(isAlert))[0]?.id ?? null,
+            latestAlert: latest(recent.filter(isAlert))[0]?.id ?? null,
             stats: {
                 totalEvents: recent.length,
                 accessLogs: recent.filter(row => row.category === 'auth').length,

@@ -2,6 +2,7 @@ const { logFailure } = require('../lib/secretSecurity');
 const express = require('express');
 const prisma = require('../prisma/client');
 const auth = require('../middleware/auth');
+const { readSnapshot } = require('../prisma/storeSql');
 
 const router = express.Router();
 
@@ -57,13 +58,15 @@ router.get('/', auth, async (req, res) => {
             where.category = category;
         }
 
-        const rows = await prisma.notification.findMany({
-            where,
-            orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-            take: limit,
-        });
-        const unreadCount = await prisma.notification.count({
-            where: { userId, isRead: false },
+        const { rows, unreadCount } = await readSnapshot(prisma, async tx => {
+            const rows = await tx.notification.findMany({
+                where,
+                orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+                take: limit,
+            });
+            // The badge is global for this user, even on a filtered or limited page.
+            const unreadCount = await tx.notification.count({ where: { userId, isRead: false } });
+            return { rows, unreadCount };
         });
 
         return res.json({

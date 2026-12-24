@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 activity persistence, notification snapshots and runtime comparison - 2026-12-25
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud testing paused. M03 has not started. [Results](TEST_RESULTS.md#m02-activity-and-notification-consistency) and [evidence](docs/security/zerokey-v2-milestone-02/FEED_CONSISTENCY.md).
+
+| Issue | Local disposition | Outstanding evidence |
+| --- | --- | --- |
+| Activity creation and scan recording acknowledged failed inserts | HTTP 500 and no row on failure. A successful retry inserted one row. | Real notification paths and broader application scenarios |
+| Stale summary alert and inconsistent inbox badge | One time window, deterministic sorting and consistent reads passed on both engines. | Load, browser and additional concurrent scenarios |
+| Redundant full client in isolated API package | Generated clients ran with their declared runtime utility. Both separate locks matched offline npm. | Full package and rollback qualification, 57 prior development advisory IDs |
+
 ### M02 device history and runtime identity - 2026-12-24
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud testing paused. M03 has not started. [Results](TEST_RESULTS.md#m02-device-history-and-reviewed-package-checks) and [case details](docs/security/zerokey-v2-milestone-02/DEVICE_HISTORY.md).

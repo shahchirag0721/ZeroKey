@@ -1,0 +1,154 @@
+{
+  "base": "d58a8c76594a1600cdcbc3b3ed8e51a0933f6c05",
+  "modified": true,
+  "startedIST": "2026-12-24",
+  "completedIST": "2026-12-25",
+  "platform": "Windows x64",
+  "node": "22.18.0",
+  "npm": "10.9.3",
+  "postgresql": "16.12",
+  "approvedPush": {
+    "parent": "bd1dc0fea5167197597b26ef741948412983ca69",
+    "m02": "d58a8c76594a1600cdcbc3b3ed8e51a0933f6c05",
+    "main": "a54913591db6adae400fb5f35ab6ba540c37b7ef",
+    "files": 21,
+    "fastForward": true
+  },
+  "scope": "Local synthetic HTTP checks transcribed from command output. Totals describe requests, including expected failures, not unique routes or performance measurements.",
+  "preFix": [
+    "Two explicit writes returned 200 on injected persistence failures.",
+    "A 31-day-old warning was returned as latestAlert despite zero recent alerts.",
+    "Read-all between the notification page and count queries caused the expected global count of 2 to disagree with the result."
+  ],
+  "diagnostic": "During the first post-fix PostgreSQL inbox run a fixture hook on the root delegate moved a read outside the transaction. Removed that hook, used the transaction delegate exclusively and verified the server's repeatable read setting. Failed attempt excluded.",
+  "failedPostgresqlFixture": "m02-pg-api-a9d6115561d748f680e44cbfb3eae498",
+  "cases": [
+    {
+      "scenario": "activitywrites",
+      "calls": 4,
+      "blocked": 0,
+      "failedWritesRejected": 2,
+      "persistedRetries": 2
+    },
+    {
+      "scenario": "activitywindow",
+      "calls": 4,
+      "blocked": 0,
+      "expiredAlertExcluded": true,
+      "tiedOrder": true,
+      "fullHistoryRetained": true
+    },
+    {
+      "scenario": "inbox",
+      "calls": 4,
+      "blocked": 0,
+      "pageAndGlobalCountAgree": true,
+      "otherInboxUnchanged": true
+    }
+  ],
+  "checkoutDiagnostics": {
+    "prisma": "7.4.2",
+    "pg": "8.16.3",
+    "sqlite": 12,
+    "postgresql": 12,
+    "postgresqlScratch": [
+      "m02-pg-api-d421e2d9d79446cda1c46b932018012f",
+      "m02-pg-api-258a40a60f7c4dc5a96c8ae82a6cd219",
+      "m02-pg-api-05148c1ff05c4a6e908233c65c1206f0"
+    ],
+    "includedInMatrix": false
+  },
+  "sourceFiles": 124,
+  "sourceSHA256": "a2e0c69439c1830d22578f26fc8783b67b5118eaffb1da89cdb4cffe428ab829",
+  "sqliteDDL": "c2c15580e75623d77245d967fb9ae333fc4fe2be72adbad3f307f9b4584574b3",
+  "sqliteBinding": "f83faac0db0c2737b259073402d83e05eafdde7ff046582ecee280a66056586e",
+  "offlineNpmLocks": "runtime/m02-client-only-de4e8ebde2c34f648a3330b483ecbc6a",
+  "runs": [
+    {
+      "dir": "runtime/m02-api-runtime-1clKvr",
+      "prisma": "7.4.2",
+      "pg": "8.16.3",
+      "packages": 128,
+      "sqlite": 12,
+      "postgresql": 12,
+      "postgresqlScratch": [
+        "m02-pg-api-e0749644a01d48b2bddfb4a57c13d974",
+        "m02-pg-api-9aac884163134dd5a6b089f8d1ad9947",
+        "m02-pg-api-ee1006484cde4103b9b6abe946a6b6ea"
+      ],
+      "manifestSHA256": "3153946cd44c43dc5450b4ba34eda023c2030ab2ae0131d4d02f94902e1a11b3",
+      "lockSHA256": "aeefc60e0042460cccb05cd7520595956645e84ecd51ff241a820f9a33c4d686"
+    },
+    {
+      "dir": "runtime/m02-api-runtime-tsnrV9",
+      "prisma": "7.10.1",
+      "pg": "8.16.3",
+      "packages": 131,
+      "sqlite": 12,
+      "postgresql": 12,
+      "postgresqlScratch": [
+        "m02-pg-api-9077499e666e4282b0c122c5f18e2b24",
+        "m02-pg-api-27a0572a65c24540a026e3e190b9266f",
+        "m02-pg-api-9eb8ebf175fa44c1b165ffe9c8423bcd"
+      ],
+      "manifestSHA256": "8b2cb127614aa801a20a2f24da0e3177ab0de9f8a9cff4030197eb47f6f8de17",
+      "lockSHA256": "c5ab8ad3f2b57fce906a11d08ab1cc62c3b9639cfb99f194061544aa106fe198"
+    }
+  ],
+  "patchFiles": [
+    {
+      "path": "backend/prisma/storeSql.js",
+      "sha256": "14058487b7e873b83a6a0249ed848d7b88a609309b5826e09ea0717cb1829acf"
+    },
+    {
+      "path": "backend/routes/activity.js",
+      "sha256": "eb92fe6dac9d94ee3c56611b73e41836e48d64a8b991449c158f0209f94ac4f2"
+    },
+    {
+      "path": "backend/routes/notifications.js",
+      "sha256": "dc1ca2c9d2c7f183afc06452555982d6eb600b80fc1eba1fdd248121bd67f473"
+    },
+    {
+      "path": "backend/scripts/run-disposable-sqlite.js",
+      "sha256": "703ebf54b9c9b477b95e5566c131128ab5d2fbe77a656efc1ba520d0e24f196a"
+    },
+    {
+      "path": "backend/tests/api-m02-scenario.js",
+      "sha256": "a9a1f66fce0def6a074f2f48036729630a631b29355aa051c2ac0f63f7833396"
+    },
+    {
+      "path": "backend/tests/database-load-check.js",
+      "sha256": "c3a91469405f730e647f63f255f957a434129928481aa4eb6dabe0231108eb0f"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-feed-consistency.js",
+      "sha256": "bbc52ee7462e47f0393e8f718c9f0c505439d338c2e9d7077319a37d97c45b56"
+    },
+    {
+      "path": "backend/tests/secret-rotation-postgresql-check.js",
+      "sha256": "82e7f48e3a2d0652f0642ab0e412e7cb23ce3fc6f61382e1a53efe80188629af"
+    },
+    {
+      "path": "scripts/m02-generated-runtime.mjs",
+      "sha256": "1ea1704137e2e9bc18c31d94de9c8148fe31882940634af57afb0336d2d9bf75"
+    },
+    {
+      "path": "scripts/m02-generated-runtime.test.mjs",
+      "sha256": "ae5bdca5e75bd7f75129fbfb4390eaf5660cd8b1fa6f0d2a14d5bdc61a59b44f"
+    },
+    {
+      "path": "scripts/prepare-m02-api-runtime.mjs",
+      "sha256": "a27bfbf218c808dedb27bf40670d28eeaf5ef2db4d14057ac9e693f9f763d186"
+    }
+  ],
+  "matrixHttpCalls": 48,
+  "checks": {
+    "generatedRuntimeTests": 6,
+    "mixedConfigurationsRejected": 6,
+    "syntax": 11,
+    "securityAuditRegression": "passed",
+    "postgresqlShutdownChecks": 10,
+    "loadTest": "not run",
+    "newRegistryLookup": false
+  }
+}

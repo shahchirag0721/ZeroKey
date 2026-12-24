@@ -1,8 +1,8 @@
 # ZeroKey milestone decision and evidence reconciliation
 
-**24 December 2026 · M01 verified and closed · M02 ACTIVE / HOLD · M03 planned only · production HOLD**
+**25 December 2026 · M01 verified and closed · M02 ACTIVE / HOLD · M03 planned only · production HOLD**
 
-Cloud testing is paused. The approved fast-forward from `453bd86b7aadc4c5724cc9887069181bb3868676` to `db44dbb41acf2d28f53a50b378c7b9fc6386c7af` published nine commits to `m02/cloud-qualification`. These were `09027d9`, `6c07445`, `8714982`, `c7acf97`, `20fd9db`, `2d1204d`, `5c3f5f9`, `93f14d9` and `db44dbb`. GitHub returned unchanged main at `a54913591db6adae400fb5f35ab6ba540c37b7ef`. The [session overlap work](SESSION_OVERLAP.md) was then pushed as `bd1dc0fea5167197597b26ef741948412983ca69` with main unchanged. The later [device history and runtime checks](DEVICE_HISTORY.md) used disposable local fixtures and retained evidence. No live application or production database was exercised.
+Cloud testing is paused. The approved fast-forward from `453bd86b7aadc4c5724cc9887069181bb3868676` to `db44dbb41acf2d28f53a50b378c7b9fc6386c7af` published nine commits to `m02/cloud-qualification`. These were `09027d9`, `6c07445`, `8714982`, `c7acf97`, `20fd9db`, `2d1204d`, `5c3f5f9`, `93f14d9` and `db44dbb`. GitHub returned unchanged main at `a54913591db6adae400fb5f35ab6ba540c37b7ef`. The [session overlap work](SESSION_OVERLAP.md) was then pushed as `bd1dc0fea5167197597b26ef741948412983ca69` with main unchanged. The [device history and runtime checks](DEVICE_HISTORY.md) were pushed as `d58a8c76594a1600cdcbc3b3ed8e51a0933f6c05`. The GitHub main SHA stayed unchanged. The subsequent [activity and inbox checks](FEED_CONSISTENCY.md) used synthetic local data. No live application or production database was exercised.
 
 ## M01 formal decision
 

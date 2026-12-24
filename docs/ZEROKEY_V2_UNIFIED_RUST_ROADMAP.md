@@ -1,6 +1,6 @@
 # ZeroKey V2 — Unified Rust Architecture, Verification and Execution Roadmap
 
-**Revision 13 · 24 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
+**Revision 14 · 25 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
 
 **Seedha status:** M01 verified aur closed hai. M02 mein Shared Rust Core, staged WASM bindings aur Windows native workflows ka substantial implementation hai, lekin M02 abhi **ACTIVE / HOLD** hai. M03–M12 planned hain; unka complete implementation claim nahi hai. Production readiness **HOLD** hai.
 
@@ -617,6 +617,8 @@ M02 Q07 and Q08 on modified `93f14d9`. [Session and driver checks](security/zero
 M02 Q07 and Q08 on modified `db44dbb`. [Concurrent session checks](security/zerokey-v2-milestone-02/SESSION_OVERLAP.md) cover stale first access, historical revocation times, persisted device trust and competing signed operations on local SQLite and PostgreSQL. The isolated aligned driver passed. Release, platform and development dependency findings remain open. M02 remains ACTIVE / HOLD.
 
 M02 Q07 and Q08 on modified `bd1dc0f`. The [roster and runtime verification](security/zerokey-v2-milestone-02/DEVICE_HISTORY.md) covers per-device trust history, reviewed lock inputs and module resolution. The prior dependency, platform and acceptance gates remain open. M02 remains ACTIVE / HOLD.
+
+M02 Q07 and Q08 on modified `d58a8c7`. The [activity, notification and dependency comparison](security/zerokey-v2-milestone-02/FEED_CONSISTENCY.md) covers failed event writes, matching alert windows and consistent reads across four local configurations. The two smaller runtimes remain test-only. Build findings and release evidence remain open. M02 stays ACTIVE / HOLD.
 
 ### Ongoing update template
 

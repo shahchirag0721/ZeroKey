@@ -1,11 +1,12 @@
 const { logFailure } = require('../lib/secretSecurity');
 const express = require('express');
 const prisma = require('../prisma/client');
-const { usesPostgresql } = require('../prisma/storeSql');
+const { usesPostgresql, readSnapshot } = require('../prisma/storeSql');
 const auth = require('../middleware/auth');
-const { logActivityEvent } = require('../lib/activityLogger');
+const { persistActivityEvent } = require('../lib/activityLogger');
 
 const router = express.Router();
+const NEWEST_FIRST = [{ createdAt: 'desc' }, { id: 'desc' }];
 const DEFAULT_LIMIT = 120;
 const MAX_LIMIT = 500;
 const SERVER_ONLY_ACTIVITY_ACTIONS = new Set([
@@ -176,7 +177,7 @@ router.get('/', auth, async (req, res) => {
 
         const events = await prisma.activityEvent.findMany({
             where,
-            orderBy: { createdAt: 'desc' },
+            orderBy: NEWEST_FIRST,
             take: limit,
         });
 
@@ -204,7 +205,7 @@ router.post('/', auth, async (req, res) => {
             return res.status(400).json({ error: 'This activity is recorded by the corresponding server workflow.' });
         }
 
-        await logActivityEvent({
+        const notify = await persistActivityEvent({
             userId,
             category: category.toLowerCase(),
             action,
@@ -217,6 +218,7 @@ router.post('/', auth, async (req, res) => {
             emitAlert: false,
         });
 
+        notify();
         return res.json({ ok: true });
     } catch (error) {
         logFailure('[activity] create failed');
@@ -224,21 +226,21 @@ router.post('/', auth, async (req, res) => {
     }
 });
 
-async function getActivityCounts(userId, since) {
+async function getActivityCounts(tx, userId, since) {
     if (usesPostgresql()) {
         // These predicates can use the existing per-category, action and status indexes.
         const window = { userId, createdAt: { gte: since } };
         const [totalEvents, accessLogs, vaultActions, alertFlags, passwordChanges] = await Promise.all([
-            prisma.activityEvent.count({ where: window }),
-            prisma.activityEvent.count({ where: { ...window, category: 'auth' } }),
-            prisma.activityEvent.count({ where: { ...window, category: 'vault' } }),
-            prisma.activityEvent.count({ where: { ...window, status: { in: ['failed', 'warning'] } } }),
-            prisma.activityEvent.count({ where: { ...window, action: 'vault_password_changed' } }),
+            tx.activityEvent.count({ where: window }),
+            tx.activityEvent.count({ where: { ...window, category: 'auth' } }),
+            tx.activityEvent.count({ where: { ...window, category: 'vault' } }),
+            tx.activityEvent.count({ where: { ...window, status: { in: ['failed', 'warning'] } } }),
+            tx.activityEvent.count({ where: { ...window, action: 'vault_password_changed' } }),
         ]);
         return { totalEvents, accessLogs, vaultActions, alertFlags, passwordChanges };
     }
 
-    const [counts] = await prisma.$queryRaw`
+    const [counts] = await tx.$queryRaw`
         SELECT
             (SELECT COUNT(*) FROM "ActivityEvent"
              WHERE "userId" = ${userId} AND "createdAt" >= ${since}) AS "totalEvents",
@@ -269,16 +271,18 @@ router.get('/summary', auth, async (req, res) => {
         const userId = req.user.user.id;
         const thirtyDaysAgo = new Date(Date.now() - (30 * 24 * 60 * 60 * 1000));
 
-        const [stats, latestAlert] = await Promise.all([
-            getActivityCounts(userId, thirtyDaysAgo),
-            prisma.activityEvent.findFirst({
+        const { stats, latestAlert } = await readSnapshot(prisma, async tx => {
+            const stats = await getActivityCounts(tx, userId, thirtyDaysAgo);
+            const latestAlert = await tx.activityEvent.findFirst({
                 where: {
                     userId,
+                    createdAt: { gte: thirtyDaysAgo },
                     status: { in: ['failed', 'warning'] },
                 },
-                orderBy: { createdAt: 'desc' },
-            }),
-        ]);
+                orderBy: NEWEST_FIRST,
+            });
+            return { stats, latestAlert };
+        });
 
         return res.json({
             stats,
@@ -324,7 +328,7 @@ router.post('/security-scan', auth, async (req, res) => {
             + duplicateDomains
             + unsecuredHttpUrls;
 
-        await logActivityEvent({
+        const notify = await persistActivityEvent({
             userId,
             category: 'security',
             action: 'security_scan_completed',
@@ -352,6 +356,7 @@ router.post('/security-scan', auth, async (req, res) => {
             },
         });
 
+        notify();
         return res.json({ ok: true });
     } catch (error) {
         logFailure('[activity] security scan log failed');

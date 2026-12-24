@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## M02 activity and notification consistency
+
+25 December 2026 IST, modified `d58a8c7`. [Scope and reproduction](docs/security/zerokey-v2-milestone-02/FEED_CONSISTENCY.md) and [local observations](docs/security/zerokey-v2-milestone-02/FEED_CONSISTENCY_RESULTS.json).
+
+- Two explicit event writes incorrectly acknowledged failed inserts. An old warning appeared outside the summary window and an inbox badge could disagree with its page. The corrected behavior passed three scenarios on both database engines and both generated Prisma clients, 48 final HTTP requests including expected errors.
+- Separate diagnostic requests and an earlier PostgreSQL fixture failure are recorded outside that total. The load-test expectation was updated without executing the load workload.
+- Two local test-only installations removed one redundant package each while preserving all remaining package entries. Six unit checks and six configuration rejections passed. Existing builder and production dependencies were left in place.
+
 ## M02 device history and reviewed package checks
 
 24 December 2026 IST, modified `bd1dc0f`. [Scope and reproduction](docs/security/zerokey-v2-milestone-02/DEVICE_HISTORY.md) and [execution record](docs/security/zerokey-v2-milestone-02/DEVICE_HISTORY_RESULTS.json).

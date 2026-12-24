@@ -22,6 +22,14 @@ function executeStore(tx, statement, ...values) {
     return tx.$executeRaw(bindStoreSql(statement, values), ...values);
 }
 
+// Multiple reads in one response must agree even if another tab commits
+// between statements. PostgreSQL's default READ COMMITTED cannot guarantee that.
+function readSnapshot(prisma, read) {
+    return prisma.$transaction(read, {
+        isolationLevel: usesPostgresql() ? 'RepeatableRead' : 'Serializable',
+    });
+}
+
 function memberIdMatchesJson(column) {
     if (usesPostgresql()) {
         return `EXISTS (SELECT 1 FROM json_array_elements(
@@ -35,4 +43,4 @@ function memberIdMatchesJson(column) {
     ) WHERE type = 'text' AND value = ?)`;
 }
 
-module.exports = { usesPostgresql, queryStore, executeStore, memberIdMatchesJson };
+module.exports = { usesPostgresql, queryStore, executeStore, readSnapshot, memberIdMatchesJson };

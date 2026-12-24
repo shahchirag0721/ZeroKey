@@ -77,6 +77,9 @@ async function run(scenario, ...args) {
     const fixture = await assertScenarioTarget(prisma);
     const workflows = {
         revoked: tools => revoked(tools, args),
+        activitywrites: tools => require('./fixtures/m02-feed-consistency').activitywrites({ ...tools, session }),
+        activitywindow: tools => require('./fixtures/m02-feed-consistency').activitywindow({ ...tools, session }),
+        inbox: tools => require('./fixtures/m02-feed-consistency').inbox({ ...tools, session }),
         roster: tools => require('./fixtures/m02-device-roster')({ ...tools, session }),
         admission: tools => require('./fixtures/m02-session-overlap').admission({ ...tools, session }),
         revokehistory: tools => require('./fixtures/m02-session-overlap').revokehistory({ ...tools, session }),
