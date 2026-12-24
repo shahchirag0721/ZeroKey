@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { projectRuntime } from './m02-api-projection.mjs';
 import { verifyInstalledTree } from './m02-installed-tree.mjs';
 
 const root = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
@@ -18,18 +19,7 @@ const dest = join(home, 'runtime-' + app);
 const read = (dir, name) => JSON.parse(readFileSync(join(dir, name)));
 const manifest = read(source, 'package.json');
 const lock = read(source, 'package-lock.json');
-const entries = lock.packages;
-assert.equal(lock.lockfileVersion, 3);
-assert.deepEqual(manifest.dependencies, entries[''].dependencies);
-assert.deepEqual(manifest.devDependencies, entries[''].devDependencies);
-const selected = Object.entries(entries).filter(([, p]) => !p.dev && !p.devOptional);
-const runtime = Object.fromEntries(selected);
-delete runtime[''].devDependencies;
-const { name, version, dependencies, overrides } = manifest;
-const files = {
-    'package.json': { name, version, private: true, dependencies, overrides },
-    'package-lock.json': { ...lock, packages: runtime },
-};
+const files = projectRuntime(manifest, lock);
 if (mode === 'prepare') mkdirSync(dest);
 assert.equal(realpathSync(dest), dest);
 for (const [filename, data] of Object.entries(files)) {

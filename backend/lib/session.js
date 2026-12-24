@@ -127,7 +127,26 @@ function getCsrfTokenFromRequest(req) {
     return safe;
 }
 
+async function revokeCredentialSessions(tx, userId, keepSessionId) {
+    const revokedAt = new Date();
+    const otherSessions = keepSessionId ? { not: keepSessionId } : undefined;
+    const sessions = await tx.userSession.updateMany({
+        where: { userId, revokedAt: null, ...(otherSessions ? { id: otherSessions } : {}) },
+        data: { revokedAt },
+    });
+    await tx.organizationSession.updateMany({
+        where: {
+            organizationMember: { userId },
+            revokedAt: null,
+            ...(otherSessions ? { sessionId: otherSessions } : {}),
+        },
+        data: { status: 'revoked', revokedAt },
+    });
+    return sessions.count;
+}
+
 module.exports = {
+    revokeCredentialSessions,
     SESSION_COOKIE_NAME,
     CSRF_COOKIE_NAME,
     COOKIE_HEADER_MAX_LENGTH,

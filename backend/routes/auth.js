@@ -29,6 +29,8 @@ const {
 const {
     ACCOUNT_DELETION_NOTIFICATION_TYPE,
     getAccountDeletionState,
+    getAccountDeletionStateFromNotification,
+    getLatestAccountDeletionNotification,
 } = require('../lib/accountDeletion');
 const {
     TOTP_STEP_SECONDS,
@@ -57,6 +59,7 @@ const {
 const { isBcryptHash, verifierNeedsUpgrade } = require('../lib/secretHash');
 const {
     CSRF_COOKIE_NAME,
+    revokeCredentialSessions,
     createSessionToken,
     createCsrfToken,
     hashSessionToken,
@@ -711,23 +714,6 @@ async function revokeSessionById(sessionId) {
     }).catch(() => null);
 }
 
-async function revokeCredentialSessions(tx, userId, keepSessionId) {
-    const revokedAt = new Date();
-    const otherSessions = keepSessionId ? { not: keepSessionId } : undefined;
-    await tx.userSession.updateMany({
-        where: { userId, revokedAt: null, ...(otherSessions ? { id: otherSessions } : {}) },
-        data: { revokedAt },
-    });
-    await tx.organizationSession.updateMany({
-        where: {
-            organizationMember: { userId },
-            revokedAt: null,
-            ...(otherSessions ? { sessionId: otherSessions } : {}),
-        },
-        data: { status: 'revoked', revokedAt },
-    });
-}
-
 function buildLoginResponse({ user, device, session }) {
     const kdfUpgrade = buildKdfUpgradeHint(user);
     const kdfProfileStatus = buildKdfProfileStatus(user);
@@ -864,7 +850,7 @@ function buildDeviceLabel(email, deviceNumber) {
     return `${prefix} account ${deviceNumber}`;
 }
 
-async function touchUserDevice(userId, email, req) {
+async function touchUserDevice(tx, userId, email, req) {
     const deviceId = getDeviceIdFromRequest(req);
     if (!deviceId) {
         return {
@@ -877,7 +863,7 @@ async function touchUserDevice(userId, email, req) {
     const userAgent = getHeaderValue(req, 'user-agent');
     const deviceKeyRegistration = req?.deviceKeyRegistration || null;
 
-    const existing = await prisma.userDevice.findUnique({
+    const existing = await tx.userDevice.findUnique({
         where: {
             userId_deviceId: {
                 userId,
@@ -898,7 +884,7 @@ async function touchUserDevice(userId, email, req) {
             updateData.devicePublicKeyFingerprint = deviceKeyRegistration.fingerprint;
             updateData.keyRegisteredAt = new Date();
         }
-        const device = await prisma.userDevice.update({
+        const device = await tx.userDevice.update({
             where: { id: existing.id },
             data: updateData,
         });
@@ -908,44 +894,33 @@ async function touchUserDevice(userId, email, req) {
         };
     }
 
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-        const maxDeviceNumber = await prisma.userDevice.aggregate({
-            where: { userId },
-            _max: { deviceNumber: true },
-        });
-        const nextDeviceNumber = (maxDeviceNumber._max.deviceNumber || 0) + 1;
+    const maxDeviceNumber = await tx.userDevice.aggregate({
+        where: { userId },
+        _max: { deviceNumber: true },
+    });
+    const nextDeviceNumber = (maxDeviceNumber._max.deviceNumber || 0) + 1;
 
-        try {
-            const createData = {
-                userId,
-                deviceId,
-                deviceNumber: nextDeviceNumber,
-                label: buildDeviceLabel(email, nextDeviceNumber),
-                ipAddress,
-                userAgent,
-            };
-            if (deviceKeyRegistration) {
-                createData.devicePublicKey = deviceKeyRegistration.publicKey;
-                createData.devicePublicKeyAlgorithm = deviceKeyRegistration.algorithm;
-                createData.devicePublicKeyFingerprint = deviceKeyRegistration.fingerprint;
-                createData.keyRegisteredAt = new Date();
-            }
-            const device = await prisma.userDevice.create({
-                data: createData,
-            });
-            return {
-                device,
-                isNewDevice: true,
-            };
-        } catch (error) {
-            if (error && typeof error === 'object' && error.code === 'P2002') {
-                continue;
-            }
-            throw error;
-        }
+    const createData = {
+        userId,
+        deviceId,
+        deviceNumber: nextDeviceNumber,
+        label: buildDeviceLabel(email, nextDeviceNumber),
+        ipAddress,
+        userAgent,
+    };
+    if (deviceKeyRegistration) {
+        createData.devicePublicKey = deviceKeyRegistration.publicKey;
+        createData.devicePublicKeyAlgorithm = deviceKeyRegistration.algorithm;
+        createData.devicePublicKeyFingerprint = deviceKeyRegistration.fingerprint;
+        createData.keyRegisteredAt = new Date();
     }
-
-    throw new Error('Unable to register device');
+    const device = await tx.userDevice.create({
+        data: createData,
+    });
+    return {
+        device,
+        isNewDevice: true,
+    };
 }
 
 async function createRecoveryAuditLog(userId, eventType, req) {
@@ -1042,15 +1017,19 @@ async function createLoginTwoFactorChallenge(user, req) {
 
 async function createRecoveryResetChallenge(userId, req) {
     await cleanupExpiredTwoFactorChallenges(userId);
-    return prisma.loginTwoFactorChallenge.create({
-        data: {
-            userId,
-            purpose: 'recovery_reset',
-            expiresAt: new Date(Date.now() + STEP_UP_CHALLENGE_TTL_MS),
-            ipAddress: getClientIp(req),
-            userAgent: getHeaderValue(req, 'user-agent'),
-            deviceId: getDeviceIdFromRequest(req),
-        },
+    return prisma.$transaction(async tx => {
+        await lockAccountCryptography(tx, userId);
+        if ((await getAccountDeletionState(tx, userId)).exists) return null;
+        return tx.loginTwoFactorChallenge.create({
+            data: {
+                userId,
+                purpose: 'recovery_reset',
+                expiresAt: new Date(Date.now() + STEP_UP_CHALLENGE_TTL_MS),
+                ipAddress: getClientIp(req),
+                userAgent: getHeaderValue(req, 'user-agent'),
+                deviceId: getDeviceIdFromRequest(req),
+            },
+        });
     });
 }
 
@@ -1145,6 +1124,7 @@ async function withCurrentLoginState(user, complete) {
             include: { kdfMaterial: true, keyEnvelope: true },
         });
         if (!current?.kdfMaterial || current.passwordHash !== user.passwordHash
+            || (await getAccountDeletionState(tx, user.id)).exists
             || current.kdfMaterial.keyVersion !== user.kdfMaterial.keyVersion
             || current.kdfMaterial.rootGeneration !== user.kdfMaterial.rootGeneration) {
             throw new AuthStateChangedError();
@@ -1154,15 +1134,13 @@ async function withCurrentLoginState(user, complete) {
 }
 
 async function completeLoginAndBuildResponse(user, normalizedEmail, req, res, options = {}) {
-    const [{ device, isNewDevice }, ttlMs] = await Promise.all([
-        touchUserDevice(user.id, normalizedEmail, req),
-        resolveSessionTtlMs(user.id),
-    ]);
-    const { keyEnvelope, session, cookies } = await withCurrentLoginState(user, async (tx, current) => {
+    const ttlMs = await resolveSessionTtlMs(user.id);
+    const { device, isNewDevice, keyEnvelope, session, cookies } = await withCurrentLoginState(user, async (tx, current) => {
         if (options.consumeSecondFactor) await options.consumeSecondFactor(tx);
+        const { device, isNewDevice } = await touchUserDevice(tx, user.id, normalizedEmail, req);
         const keyEnvelope = current.keyEnvelope || await ensureUserKeyEnvelopeFromMaterial(tx, user.id, current.kdfMaterial);
         await tx.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
-        return { keyEnvelope, ...await createUserSession(tx, user.id, device, req, ttlMs) };
+        return { device, isNewDevice, keyEnvelope, ...await createUserSession(tx, user.id, device, req, ttlMs) };
     });
     setAuthCookies(res, req, cookies);
     await logActivityEvent({
@@ -2532,7 +2510,11 @@ router.post('/account-deletion/cancel', async (req, res) => {
             return res.status(400).json({ error: 'Invalid recovery credentials' });
         }
 
-        const verification = await validateRecoveryCredential(user, recoverySecret);
+        // Capture the request identity before verification. Never use its state
+        // in a response until the recovery credential has been verified.
+        const observed = await getLatestAccountDeletionNotification(prisma, user.id);
+        // Keep the verified hash stable until the transaction has checked it.
+        const verification = await validateRecoveryCredential(user, recoverySecret, { upgrade: false });
         if (!verification.valid) {
             await createRecoveryAuditLog(user.id, 'account_deletion_cancel_failed', req);
             await logActivityEvent({
@@ -2545,20 +2527,32 @@ router.post('/account-deletion/cancel', async (req, res) => {
             return res.status(400).json({ error: 'Invalid recovery credentials' });
         }
 
-        const deletionState = await getAccountDeletionState(prisma, user.id);
-        if (deletionState.due) {
+        const removed = await prisma.$transaction(async tx => {
+            await lockAccountCryptography(tx, user.id);
+            const verifiedAccount = await tx.user.findFirst({
+                where: { id: user.id, recoveryHash: user.recoveryHash }, select: { id: true },
+            });
+            if (!verifiedAccount) return { changed: true };
+            const latest = await getLatestAccountDeletionNotification(tx, user.id);
+            const state = getAccountDeletionStateFromNotification(latest);
+            if (state.due) return { due: true };
+            if (!state.pending || latest.id !== observed?.id) return { count: 0 };
+            // Remove historical duplicates together so an old request cannot resurface.
+            return tx.notification.deleteMany({
+                where: { userId: user.id, type: ACCOUNT_DELETION_NOTIFICATION_TYPE },
+            });
+        });
+        if (removed.changed) return res.status(400).json({ error: 'Invalid recovery credentials' });
+        if (removed.due) {
             return res.status(403).json({ error: 'Account deletion waiting window has elapsed. Access is locked pending deletion processing.' });
         }
-        if (!deletionState.pending) {
+        if (!removed.count) {
             return res.status(400).json({ error: 'No pending account deletion request found.' });
         }
-
-        const removed = await prisma.notification.deleteMany({
-            where: {
-                userId: user.id,
-                type: ACCOUNT_DELETION_NOTIFICATION_TYPE,
-            },
-        });
+        if (isBcryptHash(user.recoveryHash)) {
+            await upgradeUserVerifierHash(user.id, 'recoveryHash', user.recoveryHash,
+                recoveryHashing.hashRecoveryVerifier(verification.resolvedRecoverySecret));
+        }
 
         await createRecoveryAuditLog(user.id, 'account_deletion_cancel_success', req);
         await logActivityEvent({
@@ -2580,6 +2574,9 @@ router.post('/account-deletion/cancel', async (req, res) => {
         });
     } catch (err) {
         if (respondToSecretHashBusy(res, err)) return;
+        if (err instanceof VaultCryptographicConflict) {
+            return res.status(400).json({ error: 'Invalid recovery credentials' });
+        }
         console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }
@@ -2637,6 +2634,9 @@ router.post('/recovery/unlock', async (req, res) => {
             });
         }
         const recoveryResetChallenge = await createRecoveryResetChallenge(user.id, req);
+        if (!recoveryResetChallenge) {
+            return res.status(403).json({ error: 'Account deletion is scheduled. Access is locked.' });
+        }
 
         await createRecoveryAuditLog(user.id, 'recovery_attempt_success', req);
         await logActivityEvent({
@@ -2675,6 +2675,9 @@ router.post('/recovery/unlock', async (req, res) => {
         });
     } catch (err) {
         if (respondToSecretHashBusy(res, err)) return;
+        if (err instanceof VaultCryptographicConflict) {
+            return res.status(400).json({ error: 'Invalid recovery credentials' });
+        }
         console.error('[auth] request failed', req.route.path);
         return res.status(500).json({ error: 'Server error' });
     }

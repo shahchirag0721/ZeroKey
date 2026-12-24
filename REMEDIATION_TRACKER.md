@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 account lifecycle and runtime dependencies - 2026-12-24
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud testing paused. M03 has not started. [Verified behavior](TEST_RESULTS.md#m02-account-scheduling-and-dependency-verification) and [case details](docs/security/zerokey-v2-milestone-02/ACCOUNT_LIFECYCLE.md).
+
+| Finding | Local result and remaining evidence |
+| --- | --- |
+| Q07 P1 schedule, revocation and rollback | Two overlapping authenticated requests wrote two notifications. Device count was returned as session count. The existing account lock now protects scheduling, personal and organization revocation and challenge retirement. Controlled overlaps and rollback passed. Broader multi-client contention remains open. |
+| Q07 P1 account transitions | Cancellation could report success after another call removed the request. Login and recovery could finish after scheduling. Rechecked the request and verifier, and serialized device and challenge creation. Both engines passed the focused lifecycle checks. Complete browser and role coverage separately. |
+| Q08 P2 development dependencies | Current locked runtime isolation now works for local API checks. The CLI and adapters remain available to the established checkout build. Nine stable Prisma 7 parent pairs were checked. Both flagged child pins persist. Keep the 57 checkout IDs open until compatible updates and a fresh assessment. |
+
 ### M02 preference writes and isolation - 2026-12-24
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. No M03 work. [Results](TEST_RESULTS.md#m02-preferences-and-dependency-isolation) and [review](docs/security/zerokey-v2-milestone-02/PREFERENCES_RUNTIME.md).

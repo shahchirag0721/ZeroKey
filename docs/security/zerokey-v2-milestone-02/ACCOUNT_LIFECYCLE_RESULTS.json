@@ -1,0 +1,455 @@
+{
+  "base": "5c3f5f9491d3f9efdd41a6c6818c7ee73d1693c1",
+  "modified": true,
+  "dateIST": "2026-12-24",
+  "platform": "Windows x64",
+  "node": "22.18.0",
+  "npm": "10.9.3",
+  "postgresql": "16.12",
+  "summary": "Local synthetic observations transcribed from process output. Counts include expected denials and the controlled rollback. They are neither unique routes nor workload samples.",
+  "patchFiles": [
+    {
+      "path": "backend/lib/session.js",
+      "sha256": "b1f59624b205172dc54cfea8580d56f162affc59f88d0f2d642bf06eb7b8f2c8"
+    },
+    {
+      "path": "backend/routes/auth.js",
+      "sha256": "85ad61621a9cead5b4ca74d5bb8faabda20b516c10f6d99c7a2d7b8cb04323cb"
+    },
+    {
+      "path": "backend/routes/preferences.js",
+      "sha256": "e64919a199360456fea14604cc029a31ceea52bd435a05c5e5b15d5437f67d77"
+    },
+    {
+      "path": "backend/scripts/run-disposable-sqlite.js",
+      "sha256": "49b8683668ff24e66a32f2dc03cc2f6668facabe537bc5c9cd450e2e03f2c90c"
+    },
+    {
+      "path": "backend/tests/api-m02-scenario.js",
+      "sha256": "3bcb82dc49bbbc996efa6ec7c114d1be164fadc621023ab13ffdccb9034e97a2"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-deletion-cancel.js",
+      "sha256": "60733cbc3476c6733e19557b8a10514fbf7d59ee4941afa3bdfffe94ccb32c4d"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-deletion-inflight.js",
+      "sha256": "e0e22477ae089f97d4b78710aae35c550f562b349af7ec6800b0b9ed0da438d9"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-deletion-request.js",
+      "sha256": "5afd6c5bc995c5d3c75daee939d0962bf8315f1bb3aed52b6440dd05522f40f5"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-deletion-rollback.js",
+      "sha256": "78c8819f1dedab4f27901bda6aaf946464bad2441d70b7a1626782bcd7dbbb18"
+    },
+    {
+      "path": "backend/tests/secret-rotation-postgresql-check.js",
+      "sha256": "6e4e8dbeb22dc3b4f6257dffe91121b25a47be6478bf0f6951ce357237b960af"
+    },
+    {
+      "path": "scripts/audit-public-npm-locks.mjs",
+      "sha256": "dccdfd2764d66fb2e01cb9908ae64bcc4e5547087a86dae400e036734a315b06"
+    },
+    {
+      "path": "scripts/m02-api-projection.mjs",
+      "sha256": "724207d47a77d27d32dca1100da946128376664b33d611005720a0dcdab7b2a1"
+    },
+    {
+      "path": "scripts/m02-api-projection.test.mjs",
+      "sha256": "027ef3f220581e810ad655537ba2e303a7143d6c8570b336c084fa10f0b0ee98"
+    },
+    {
+      "path": "scripts/m02-runtime-snapshot.mjs",
+      "sha256": "00786890d5edc27507e6deeb60330fb47f32657420da82bda7d1bbdfda223f97"
+    },
+    {
+      "path": "scripts/prepare-m02-api-runtime.mjs",
+      "sha256": "d84512028a2721c7fe5891d20a1bea6c5219bd5656a5d78fdbd1adf47a7220cb"
+    }
+  ],
+  "incompleteOrFailing": [
+    "First scheduling fixture omitted its required device label. Corrected before recording handler behavior.",
+    "Checkout SQLite originally reported two schedules and events, four removals counted as sessions and zero newly marked personal or organization sessions.",
+    "Overlapping cancellation returned a second HTTP 200 even though nothing remained to cancel.",
+    "The previous in-flight login and recovery requests returned 200, producing one new session and device, plus one reset challenge.",
+    "First isolated 7.4.2 PostgreSQL cancellation stopped during the 10-second HTTP wait. The postmaster stopped. A longer 45-second local fixture deadline applies only to auth requests in cancellation and inflight PostgreSQL tests."
+  ],
+  "apiConfigurations": [
+    {
+      "fixture": "sqlite",
+      "prisma": "7.4.2",
+      "directory": "m02-api-runtime-L22TcH",
+      "scenarios": [
+        "rollback"
+      ],
+      "calls": 4,
+      "exit": 0,
+      "blocked": 0,
+      "packages": 129,
+      "lockSHA256": "317fafb6e98817587a3596efbe90a6e32aae15f429b50ba79027adef4a359f30",
+      "sourceSHA256": "7c86614fccc48c3a10bd31883b2a6c49c9841bba24a1165422a90ac3fe488d02"
+    },
+    {
+      "fixture": "sqlite",
+      "prisma": "7.4.2",
+      "directory": "m02-api-runtime-S19dtG",
+      "scenarios": [
+        "cancellation",
+        "inflight",
+        "deletion"
+      ],
+      "calls": 19,
+      "exit": 0,
+      "blocked": 0,
+      "packages": 129,
+      "lockSHA256": "317fafb6e98817587a3596efbe90a6e32aae15f429b50ba79027adef4a359f30",
+      "sourceSHA256": "85fafbee4f4aba74b6e1daa375e7fdf1c517efc4a6f2b403f72b2a3a93d7ddc8"
+    },
+    {
+      "fixture": "postgresql",
+      "prisma": "7.4.2",
+      "directory": "checkout",
+      "scenarios": [
+        "cancellation",
+        "inflight",
+        "deletion",
+        "rollback"
+      ],
+      "calls": 23,
+      "exit": 0,
+      "blocked": 0,
+      "pgFixtures": {
+        "cancellation": {
+          "scratch": "m02-pg-api-d02a044eb5584c70b77f5d151f483f21",
+          "postmasterPidAfterExit": false
+        },
+        "inflight": {
+          "scratch": "m02-pg-api-0f506d29b9fd4c3db96df8fd636b6f1b",
+          "postmasterPidAfterExit": false
+        },
+        "deletion": {
+          "scratch": "m02-pg-api-586d67ecb1904e0a9a36ee71e8f20d8b",
+          "postmasterPidAfterExit": false
+        },
+        "rollback": {
+          "scratch": "m02-pg-api-1efdd8c7df954852b02bdafee8640d1e",
+          "postmasterPidAfterExit": false
+        }
+      }
+    },
+    {
+      "fixture": "sqlite",
+      "prisma": "7.10.1",
+      "directory": "m02-api-runtime-LTRIIE",
+      "scenarios": [
+        "cancellation",
+        "inflight",
+        "deletion",
+        "rollback"
+      ],
+      "calls": 23,
+      "exit": 0,
+      "blocked": 0,
+      "packages": 132,
+      "lockSHA256": "dbbda52c1e0b55e4a08362c6730b52b4e6f46624062a1b4c5dd9afc889ddf33b",
+      "sourceSHA256": "fa29abed234fc65d11f3ca3da885a729bfe8ca335f16dd965d0a26ebd6da40ef"
+    },
+    {
+      "fixture": "postgresql",
+      "prisma": "7.10.1",
+      "directory": "m02-api-runtime-LTRIIE",
+      "scenarios": [
+        "cancellation",
+        "inflight",
+        "deletion",
+        "rollback"
+      ],
+      "calls": 23,
+      "exit": 0,
+      "blocked": 0,
+      "packages": 132,
+      "lockSHA256": "dbbda52c1e0b55e4a08362c6730b52b4e6f46624062a1b4c5dd9afc889ddf33b",
+      "sourceSHA256": "fa29abed234fc65d11f3ca3da885a729bfe8ca335f16dd965d0a26ebd6da40ef",
+      "pgFixtures": {
+        "cancellation": {
+          "scratch": "m02-pg-api-3a51461c44fb417ab4af46974cef6e47",
+          "postmasterPidAfterExit": false
+        },
+        "inflight": {
+          "scratch": "m02-pg-api-041ccebae15a4b5bb182b72c225c007a",
+          "postmasterPidAfterExit": false
+        },
+        "deletion": {
+          "scratch": "m02-pg-api-7cb71fdf654244fe830cfe180d112405",
+          "postmasterPidAfterExit": false
+        },
+        "rollback": {
+          "scratch": "m02-pg-api-d467e3a99c34469ab8baca8e2497e8e5",
+          "postmasterPidAfterExit": false
+        }
+      }
+    },
+    {
+      "fixture": "postgresql",
+      "prisma": "7.4.2",
+      "directory": "m02-api-runtime-J1Ajco",
+      "scenarios": [
+        "cancellation"
+      ],
+      "calls": 4,
+      "exit": 0,
+      "blocked": 0,
+      "packages": 129,
+      "lockSHA256": "317fafb6e98817587a3596efbe90a6e32aae15f429b50ba79027adef4a359f30",
+      "sourceSHA256": "fa29abed234fc65d11f3ca3da885a729bfe8ca335f16dd965d0a26ebd6da40ef",
+      "pgFixtures": {
+        "cancellation": {
+          "scratch": "m02-pg-api-b4bb7183ffe5468e87d6f73dacc32d70",
+          "postmasterPidAfterExit": false
+        }
+      },
+      "additional": true,
+      "purpose": "Only the previous timeout on the projected checkout, excluded from matrix."
+    }
+  ],
+  "advisoryReview": {
+    "status": "completed",
+    "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+    "registryDate": "Thu, 24 Dec 2026 14:09:40 GMT",
+    "requestSha256": "2ed50c98ab665160e57e5515ccbee63a3db16c2142b4bf5e166b662666f334ad",
+    "responseSha256": "a9a371aab5262fc0ab4966d13912fafa0b78091247ad72d69fcddf7ca91dd7a0",
+    "packagesSubmitted": 756,
+    "versionsSubmitted": 834,
+    "distinctAdvisories": 57,
+    "results": {
+      "frontend": {
+        "lockSha256": "e4eb345e820f5a1871121d3332a51834aae8e81a52df78117e9c9f593fd3d567",
+        "classes": {
+          "dev": 380,
+          "devOptional": 2,
+          "runtime": 199
+        },
+        "excluded": 0,
+        "entries": 581,
+        "distinctAdvisories": 0,
+        "affected": []
+      },
+      "backend": {
+        "lockSha256": "79a550a7fe5eb70360bb591711814052d89a638eeb15f8e5fe59ca6b1537e45f",
+        "classes": {
+          "dev": 89,
+          "devOptional": 0,
+          "runtime": 129
+        },
+        "excluded": 0,
+        "entries": 218,
+        "distinctAdvisories": 57,
+        "idsBySeverity": {
+          "high": 9,
+          "moderate": 43,
+          "low": 5
+        },
+        "matchingIdsIn": "PREFERENCES_RUNTIME_RESULTS.json#/advisoryAfter/results/backend/developmentMatches"
+      },
+      "tools": {
+        "lockSha256": "6ef08832713129a146b46490ebcc0a2fcbb72598ab4cdeaecde26fec1a4e744b",
+        "classes": {
+          "dev": 1,
+          "devOptional": 130,
+          "runtime": 132
+        },
+        "excluded": 0,
+        "entries": 263,
+        "distinctAdvisories": 2,
+        "affected": [
+          {
+            "name": "effect",
+            "version": "3.20.0",
+            "id": 1248071,
+            "url": "https://github.com/advisories/GHSA-7589-6fvf-x4pw",
+            "severity": "high",
+            "affected": "<=3.22.0",
+            "paths": [
+              "node_modules/effect"
+            ],
+            "scopes": [
+              "devOptional"
+            ],
+            "devOnly": false
+          },
+          {
+            "name": "mysql2",
+            "version": "3.24.4",
+            "id": 1253786,
+            "url": "https://github.com/advisories/GHSA-f763-mv98-7rv9",
+            "severity": "high",
+            "affected": "<=3.24.6",
+            "paths": [
+              "node_modules/mysql2"
+            ],
+            "scopes": [
+              "devOptional"
+            ],
+            "devOnly": false
+          }
+        ]
+      },
+      "runtime": {
+        "lockSha256": "dbbda52c1e0b55e4a08362c6730b52b4e6f46624062a1b4c5dd9afc889ddf33b",
+        "classes": {
+          "dev": 0,
+          "devOptional": 0,
+          "runtime": 132
+        },
+        "excluded": 0,
+        "entries": 132,
+        "distinctAdvisories": 0,
+        "affected": []
+      },
+      "checkoutRuntime": {
+        "lockSha256": "317fafb6e98817587a3596efbe90a6e32aae15f429b50ba79027adef4a359f30",
+        "classes": {
+          "dev": 0,
+          "devOptional": 0,
+          "runtime": 129
+        },
+        "excluded": 0,
+        "entries": 129,
+        "distinctAdvisories": 0,
+        "affected": []
+      }
+    },
+    "fileSHA256": "ec4e6e038ff9ceada27f73829df177edf02c06b1f9101fd2403bb427357db5ef"
+  },
+  "stableParents": {
+    "sources": [
+      {
+        "name": "prisma",
+        "url": "https://registry.npmjs.org/prisma",
+        "sha256": "6153d446c3d2f4b1510db4f6557078e843e92c4159a0be771a21cdf3071549e6",
+        "date": "Thu, 24 Dec 2026 14:09:44 GMT"
+      },
+      {
+        "name": "@prisma/config",
+        "url": "https://registry.npmjs.org/@prisma%2fconfig",
+        "sha256": "c59136fe1720633ded86db7c4a88e73851d14aa8a00aa287b0a2b9f0b9c27202",
+        "date": "Thu, 24 Dec 2026 14:09:46 GMT"
+      }
+    ],
+    "stable": [
+      {
+        "prisma": "7.4.2",
+        "config": "7.4.2",
+        "mysql2": "3.15.3",
+        "effect": "3.18.4"
+      },
+      {
+        "prisma": "7.5.0",
+        "config": "7.5.0",
+        "mysql2": "3.15.3",
+        "effect": "3.18.4"
+      },
+      {
+        "prisma": "7.6.0",
+        "config": "7.6.0",
+        "mysql2": "3.15.3",
+        "effect": "3.20.0"
+      },
+      {
+        "prisma": "7.7.0",
+        "config": "7.7.0",
+        "mysql2": "3.15.3",
+        "effect": "3.20.0"
+      },
+      {
+        "prisma": "7.8.0",
+        "config": "7.8.0",
+        "mysql2": "3.15.3",
+        "effect": "3.20.0"
+      },
+      {
+        "prisma": "7.9.0",
+        "config": "7.9.0",
+        "mysql2": "3.15.3",
+        "effect": "3.20.0"
+      },
+      {
+        "prisma": "7.9.1",
+        "config": "7.9.1",
+        "mysql2": "3.15.3",
+        "effect": "3.20.0"
+      },
+      {
+        "prisma": "7.10.0",
+        "config": "7.10.0",
+        "mysql2": "3.15.3",
+        "effect": "3.20.0"
+      },
+      {
+        "prisma": "7.10.1",
+        "config": "7.10.1",
+        "mysql2": "3.24.4",
+        "effect": "3.20.0"
+      }
+    ]
+  },
+  "cloud": "paused",
+  "nativeSanitizers": "pending",
+  "decision": "ACTIVE / HOLD",
+  "expectedAndObserved": {
+    "deletion": {
+      "calls": 6,
+      "scheduled": 1,
+      "events": 1,
+      "newlyRevoked": 2,
+      "orgRevoked": 2,
+      "protectedPeer": 1
+    },
+    "cancellation": {
+      "calls": 4,
+      "cancelled": 1,
+      "repeated": 1,
+      "preservedReplacement": 1,
+      "preservedDue": 1,
+      "protectedPeer": 1,
+      "successEvents": 1
+    },
+    "inflight": {
+      "calls": 9,
+      "controls": 3,
+      "interrupted": 3,
+      "activeSessions": 0,
+      "devices": 0,
+      "challenges": 0
+    },
+    "rollback": {
+      "calls": 4,
+      "malformedRejected": 1,
+      "rollbacks": 1,
+      "retiredRejected": 1,
+      "schedules": 0,
+      "events": 0
+    }
+  },
+  "matrixCalls": 92,
+  "additionalSuccessfulDiagnostics": [
+    "Earlier 7.4.2 SQLite development checks before the final additions: 6 requests for scheduling, 3 for cancellation, 6 for interrupted login and recovery. Excluded from the matrix count."
+  ],
+  "timeout": {
+    "scratch": "m02-pg-api-4091bc9cdce64655a0c41e0914cd2c1a",
+    "postmasterPidAfterExit": false,
+    "exit": 1,
+    "fixture": "postgresql",
+    "prisma": "7.4.2",
+    "scenario": "cancellation"
+  },
+  "otherChecks": {
+    "projectionTests": 2,
+    "syntaxFiles": 15,
+    "securityAuditRegression": "pass",
+    "wrongPairRejectedBeforeLookup": true,
+    "retainedRuntimeVerified": 132
+  }
+}

@@ -2,6 +2,8 @@ const { logFailure } = require('../lib/secretSecurity');
 const express = require('express');
 const prisma = require('../prisma/client');
 const auth = require('../middleware/auth');
+const { lockAccountCryptography, VaultCryptographicConflict } = require('../lib/vaultRootProfiles');
+const { revokeCredentialSessions } = require('../lib/session');
 const { logActivityEvent } = require('../lib/activityLogger');
 const { parseRecoveryHashes } = require('../lib/twoFactor');
 const { decryptEmail } = require('../lib/security');
@@ -177,8 +179,9 @@ router.get('/account-deletion/status', auth, async (req, res) => {
 router.post('/account-deletion/request', auth, async (req, res) => {
     try {
         const userId = req.user.user.id;
-        const confirmText = String(req.body?.confirmText || '').trim().toUpperCase();
-        const reason = String(req.body?.reason || '').trim().slice(0, 400);
+        const confirmText = typeof req.body?.confirmText === 'string'
+            ? req.body.confirmText.trim().toUpperCase() : '';
+        const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 400) : '';
 
         if (confirmText !== ACCOUNT_DELETION_CONFIRM_TEXT) {
             return res.status(400).json({
@@ -186,25 +189,34 @@ router.post('/account-deletion/request', auth, async (req, res) => {
             });
         }
 
-        const existing = await getLatestAccountDeletionNotification(prisma, userId);
-        const existingStatus = serializeAccountDeletionStatus(existing);
-        if (existingStatus.pending) {
-            return res.json({
-                ok: true,
-                alreadyScheduled: true,
-                status: existingStatus,
-            });
-        }
-
-        const now = new Date();
-        const scheduledFor = new Date(now.getTime() + (ACCOUNT_DELETION_WAIT_DAYS * 24 * 60 * 60 * 1000));
-        const payload = JSON.stringify({
-            requestedAt: now.toISOString(),
-            scheduledFor: scheduledFor.toISOString(),
-            reason: reason || null,
-        });
-
         const scheduleResult = await prisma.$transaction(async (tx) => {
+            // Serialize the decision with other account changes before reading
+            // the latest schedule. Two sessions may have passed auth together.
+            await lockAccountCryptography(tx, userId);
+            const existing = await getLatestAccountDeletionNotification(tx, userId);
+            if (getAccountDeletionStateFromNotification(existing).exists) {
+                return { existing };
+            }
+
+            const now = new Date();
+            const active = await tx.userSession.findFirst({
+                where: {
+                    id: req.user.sessionId, userId, deviceId: req.user.sessionDeviceId,
+                    revokedAt: null, expiresAt: { gt: now },
+                },
+                select: { id: true },
+            });
+            const device = active && await tx.userDevice.findFirst({
+                where: { id: req.user.sessionDeviceId, userId }, select: { id: true },
+            });
+            if (!device) return { expired: true };
+
+            const scheduledFor = new Date(now.getTime() + ACCOUNT_DELETION_WAIT_DAYS * 86400000);
+            const payload = JSON.stringify({
+                requestedAt: now.toISOString(),
+                scheduledFor: scheduledFor.toISOString(),
+                reason: reason || null,
+            });
             const created = await tx.notification.create({
                 data: {
                     userId,
@@ -217,7 +229,8 @@ router.post('/account-deletion/request', auth, async (req, res) => {
                 },
             });
 
-            const revokedSessions = await tx.userDevice.deleteMany({
+            const revokedCount = await revokeCredentialSessions(tx, userId);
+            await tx.userDevice.deleteMany({
                 where: { userId },
             });
 
@@ -225,11 +238,17 @@ router.post('/account-deletion/request', auth, async (req, res) => {
                 where: { userId },
             });
 
-            return {
-                created,
-                revokedCount: revokedSessions.count || 0,
-            };
+            return { created, scheduledFor, revokedCount };
         });
+
+        if (scheduleResult.existing) {
+            const status = serializeAccountDeletionStatus(scheduleResult.existing);
+            if (!status.pending) return res.status(401).json({ error: 'Account deletion waiting window has elapsed.' });
+            return res.json({ ok: true, alreadyScheduled: true, status });
+        }
+        if (scheduleResult.expired) {
+            return res.status(401).json({ error: 'Session expired. Please login again.' });
+        }
 
         await logActivityEvent({
             userId,
@@ -240,7 +259,7 @@ router.post('/account-deletion/request', auth, async (req, res) => {
             targetLabel: 'Account deletion',
             req,
             metadata: {
-                scheduledFor: scheduledFor.toISOString(),
+                scheduledFor: scheduleResult.scheduledFor.toISOString(),
                 waitDays: ACCOUNT_DELETION_WAIT_DAYS,
                 hasReason: Boolean(reason),
                 revokedSessions: scheduleResult.revokedCount,
@@ -253,6 +272,9 @@ router.post('/account-deletion/request', auth, async (req, res) => {
             revokedSessions: scheduleResult.revokedCount,
         });
     } catch (error) {
+        if (error instanceof VaultCryptographicConflict) {
+            return res.status(401).json({ error: 'Session expired. Please login again.' });
+        }
         logFailure('[preferences] schedule account deletion failed');
         return res.status(500).json({ error: 'Server error' });
     }

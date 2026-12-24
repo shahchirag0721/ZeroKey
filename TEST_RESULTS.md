@@ -1,5 +1,14 @@
 # ZeroKey verification results
 
+## M02 account scheduling and dependency verification
+
+24 December 2026 IST, modified `5c3f5f9`. [Test scope and reproduction](docs/security/zerokey-v2-milestone-02/ACCOUNT_LIFECYCLE.md) and [results](docs/security/zerokey-v2-milestone-02/ACCOUNT_LIFECYCLE_RESULTS.json).
+
+- Reproduced duplicate schedules, incorrect revocation counts, double cancellation success, and login and recovery completing after scheduling. Post-fix checks cover one schedule and event, correct revocation records, interrupted requests, replacement preservation and transactional rollback.
+- The matrix counts 23 HTTP observations for each of two database engines and two Prisma versions, 92 total. See the results for the specific package and source of each run. An earlier projected PostgreSQL timeout is recorded separately.
+- The new checkout projection installed 129 packages without the CLI. The five-graph advisory lookup found zero matches on each projected runtime and the checkout frontend. The 57 checkout development IDs include the two aligned tooling findings. No supported Prisma 7 parent examined clears both.
+- M02 remains **ACTIVE / HOLD**. No hosted test, native instrumented run or deployment was performed.
+
 ## M02 preferences and dependency isolation
 
 24 December 2026 IST, modified `2d1204d`. **ACTIVE / HOLD**. [Reproduction](docs/security/zerokey-v2-milestone-02/PREFERENCES_RUNTIME.md) and [results](docs/security/zerokey-v2-milestone-02/PREFERENCES_RUNTIME_RESULTS.json).

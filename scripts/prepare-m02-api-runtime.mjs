@@ -4,11 +4,13 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { constants, copyFileSync, cpSync, lstatSync, mkdirSync, mkdtempSync,
-    readFileSync, readdirSync, realpathSync } from 'node:fs';
+    readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sqliteFixture from '../backend/tests/fixtures/m02-projected-sqlite.cjs';
+import { checkoutFiles, checkoutRuntime } from './m02-api-projection.mjs';
+import { localCheckoutLocks } from './m02-retained-locks.mjs';
 import { verifyGeneratedClient } from './m02-aligned-package.mjs';
 import { verifyInstalledTree } from './m02-installed-tree.mjs';
 
@@ -16,6 +18,8 @@ const root = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
 const runtime = join(root, 'runtime');
 assert.equal(realpathSync(runtime), runtime);
 const args = process.argv.slice(2);
+const checkout = args[0] === '--checkout';
+if (checkout) args.shift();
 const sqlite = args[0] === '--sqlite';
 if (sqlite) args.shift();
 const [input, output, action, ...extra] = args;
@@ -30,8 +34,8 @@ function workspace(directory, pattern) {
     return dir;
 }
 const aligned = workspace(input, /^m02-aligned-[A-Za-z0-9]+$/);
-const project = join(aligned, 'runtime-backend');
-const builder = join(aligned, 'backend');
+const builder = join(checkout ? root : aligned, 'backend');
+const project = checkout ? builder : join(aligned, 'runtime-backend');
 const { graphs } = JSON.parse(readFileSync(join(root, 'docs/security/zerokey-v2-milestone-02/ALIGNED_RESULTS.json')));
 const hash = file => {
     assert.equal(realpathSync(file), file);
@@ -42,9 +46,19 @@ function checkLocks(dir, expected) {
     assert.equal(hash(join(dir, 'package.json')), expected.manifestSHA256);
     assert.equal(hash(join(dir, 'package-lock.json')), expected.lockSHA256);
 }
-const graph = graphs['runtime-backend'];
-checkLocks(builder, graphs.backend);
-checkLocks(project, graph);
+const graph = checkout ? checkoutRuntime : graphs['runtime-backend'];
+let checkoutInputs;
+if (checkout) {
+    checkLocks(builder, {
+        manifestSHA256: localCheckoutLocks.backend.packageManifestSha256,
+        lockSHA256: localCheckoutLocks.backend.packageLockSha256,
+    });
+    checkoutInputs = checkoutFiles(JSON.parse(readFileSync(join(builder, 'package.json'))),
+        JSON.parse(readFileSync(join(builder, 'package-lock.json'))));
+} else {
+    checkLocks(builder, graphs.backend);
+    checkLocks(project, graph);
+}
 verifyGeneratedClient(root, builder, project);
 if (sqlite) verifyGeneratedClient(root, builder, project, 'sqlite');
 
@@ -60,7 +74,8 @@ source.push('crypto/policy/generated-v1.mjs', 'scripts/qualification-memory.cjs'
     'backend/tests/api-m02-scenario.js', ...['scopedStepUp.js', 'm02-route-cases.json', 'm02-target.js',
         'm02-retry-lifecycle.js', 'm02-secret-lifecycle.js', 'm02-member-lifecycle.js',
         'm02-invite-lifecycle.js', 'm02-closed-invites.js', 'm02-passkey-removal.js',
-        'm02-preference-writes.js', 'm02-notice-preferences.js', 'm02-range-responses.js']
+        'm02-preference-writes.js', 'm02-notice-preferences.js', 'm02-range-responses.js',
+        'm02-deletion-request.js', 'm02-deletion-cancel.js', 'm02-deletion-rollback.js', 'm02-deletion-inflight.js']
         .map(name => 'backend/tests/fixtures/' + name));
 
 if (sqlite) source.push('backend/scripts/run-disposable-sqlite.js', 'backend/tests/fixtures/m02-projected-sqlite.cjs');
@@ -81,7 +96,12 @@ for (const file of source.sort()) {
 }
 if (!output) {
     mkdirSync(join(stage, 'runtime'));
-    const copied = ['package.json', 'package-lock.json', 'prisma/generated-postgresql-client'];
+    const copied = ['prisma/generated-postgresql-client'];
+    if (checkout) {
+        for (const [file, data] of Object.entries(checkoutInputs)) {
+            writeFileSync(join(api, file), data, { flag: 'wx' });
+        }
+    } else copied.push('package.json', 'package-lock.json');
     if (sqlite) copied.push('prisma/generated-client');
     for (const name of copied) {
         cpSync(join(project, name), join(api, name), { recursive: true, force: false, errorOnExist: true });
@@ -115,7 +135,7 @@ inspect(stage);
 checkLocks(api, graph);
 verifyGeneratedClient(root, builder, api);
 const client = JSON.parse(readFileSync(join(api, 'prisma/generated-postgresql-client/package.json')));
-assert.equal(client.version, '7.10.1');
+assert.equal(client.version, checkout ? '7.4.2' : '7.10.1');
 const evidence = { directory: basename(stage), sourceFiles: source.length, sourceSHA256: inputs.digest('hex'),
     prisma: client.version, runtimeLockSHA256: graph.lockSHA256 };
 if (sqlite) {

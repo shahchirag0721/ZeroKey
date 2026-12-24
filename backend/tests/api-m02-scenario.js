@@ -77,6 +77,10 @@ async function run(scenario, ...args) {
     const fixture = await assertScenarioTarget(prisma);
     const workflows = {
         revoked: tools => revoked(tools, args),
+        cancellation: tools => require('./fixtures/m02-deletion-cancel')(tools),
+        rollback: tools => require('./fixtures/m02-deletion-rollback')(tools),
+        inflight: tools => require('./fixtures/m02-deletion-inflight')(tools),
+        deletion: tools => require('./fixtures/m02-deletion-request')({ ...tools, session }),
         preferences: tools => require('./fixtures/m02-preference-writes')({ ...tools, session }),
         notices: tools => require('./fixtures/m02-notice-preferences')({ ...tools, session }),
         ranges: tools => require('./fixtures/m02-range-responses')(tools),
@@ -104,12 +108,16 @@ async function run(scenario, ...args) {
             blocked++;
             throw new Error('External fetch disabled in the local fixture.');
         };
+        // PostgreSQL uses the default recovery verifier cost. The overlap
+        // fixture can perform two real verifications inside one request.
+        const recoveryScenario = fixture === 'postgresql' && ['cancellation', 'inflight'].includes(scenario);
         const request = async (user, method, path, expected, body) => {
             const url = new URL(path, origin);
             assert.equal(url.origin, origin);
             assert.ok(url.pathname.startsWith('/api/'));
             const response = await localFetch(url, {
-                method, headers: user.headers, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(10000),
+                method, headers: user.headers, body: JSON.stringify(body), redirect: 'error',
+                signal: AbortSignal.timeout(recoveryScenario && path.startsWith('/api/auth/') ? 45000 : 10000),
             });
             const data = await response.json();
             calls++;

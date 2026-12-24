@@ -95,7 +95,7 @@ async function main() {
     const scenario = values['m02-api-only'];
     if (scenario !== undefined) {
         const allowed = ['pg-bin', 'schema-dir', 'scratch', 'm02-api-only'];
-        assert.ok(['retries', 'secrets', 'members', 'invites', 'closed', 'passkeys', 'preferences', 'notices', 'ranges'].includes(scenario));
+        assert.ok(['retries', 'secrets', 'members', 'invites', 'closed', 'passkeys', 'preferences', 'notices', 'ranges', 'deletion', 'cancellation', 'rollback', 'inflight'].includes(scenario));
         assert.ok(tokens.length === allowed.length && allowed.every(key => tokens.some(t => t.name === key)));
         assert.equal(fs.realpathSync(values['schema-dir']), fs.realpathSync(path.resolve(__dirname, '../../database/postgresql')));
         assert.equal(path.dirname(path.resolve(values.scratch)), fs.realpathSync(path.resolve(__dirname, '../../runtime')));
