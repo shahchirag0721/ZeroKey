@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 organization session overlap and signed device trust - 2026-12-24
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud testing remains paused. M03 has not started. [Cases](docs/security/zerokey-v2-milestone-02/SESSION_OVERLAP.md) and [results](TEST_RESULTS.md#m02-session-overlap-and-aligned-postgresql-results).
+
+| Issue | Local disposition | Remaining evidence |
+| --- | --- | --- |
+| Stale organization admission and inconsistent revoke response | Serialize first admission and return the stored revocation time. | Multi-client scheduling, broader roles and session workflows |
+| Trust write silently failed | Require persisted trust and current device checks. Dispatch alerts after commit. | Browser interaction and intended delivery verification |
+| Aligned driver compatibility | Verified a 132-entry runtime on two fresh installations with pg 8.23.1. | Resolve the outstanding development-tool pins and verify the intended package |
+
 ### M02 logout, session rotation and signed devices - 2026-12-24
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud testing paused. M03 has not started. [Local results](TEST_RESULTS.md#m02-session-lifecycle-and-pg-compatibility) and [scope](docs/security/zerokey-v2-milestone-02/SESSION_DRIVER.md).

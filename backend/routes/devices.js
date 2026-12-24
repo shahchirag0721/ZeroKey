@@ -5,7 +5,7 @@ const prisma = require('../prisma/client');
 const auth = require('../middleware/auth');
 const { lockAccountCryptography, VaultCryptographicConflict } = require('../lib/vaultRootProfiles');
 const { revokeActiveSessions } = require('../lib/session');
-const { logActivityEvent, getDeviceIdFromRequest } = require('../lib/activityLogger');
+const { logActivityEvent, persistActivityEvent, getDeviceIdFromRequest } = require('../lib/activityLogger');
 
 const router = express.Router();
 
@@ -346,38 +346,31 @@ router.patch('/:id/trust', auth, requireSignedDeviceAssertion, async (req, res) 
             return res.status(400).json({ error: 'trusted must be boolean' });
         }
 
-        const device = await prisma.userDevice.findFirst({
-            where: {
-                id: req.params.id,
+        const result = await withCurrentDevice(req, async tx => {
+            const device = await tx.userDevice.findFirst({
+                where: { id: req.params.id, userId },
+                select: { id: true, label: true, deviceNumber: true },
+            });
+            if (!device) return { code: 404, error: 'Device not found' };
+
+            // The roster derives trust from this event. It is a required write.
+            const notify = await persistActivityEvent({
+                prismaClient: tx,
                 userId,
-            },
+                category: 'security',
+                action: trusted ? 'device_marked_trusted' : 'device_marked_untrusted',
+                status: trusted ? 'success' : 'warning',
+                targetType: 'session',
+                targetId: device.id,
+                targetLabel: device.label,
+                req,
+                metadata: { deviceNumber: device.deviceNumber, trusted },
+            });
+            return { id: device.id, notify };
         });
-        if (!device) {
-            return res.status(404).json({ error: 'Device not found' });
-        }
-
-        await logActivityEvent({
-            userId,
-            category: 'security',
-            action: trusted ? 'device_marked_trusted' : 'device_marked_untrusted',
-            status: trusted ? 'success' : 'warning',
-            targetType: 'session',
-            targetId: device.id,
-            targetLabel: device.label,
-            req,
-            metadata: {
-                deviceNumber: device.deviceNumber,
-                trusted,
-            },
-        });
-
-        return res.json({
-            ok: true,
-            device: {
-                id: device.id,
-                trusted,
-            },
-        });
+        if (result.error) return res.status(result.code).json({ error: result.error });
+        result.notify();
+        return res.json({ ok: true, device: { id: result.id, trusted } });
     } catch (error) {
         logFailure('[devices] trust update failed');
         return res.status(500).json({ error: 'Server error' });

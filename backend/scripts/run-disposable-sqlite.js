@@ -48,7 +48,8 @@ function main() {
     }
     const projected = mode === 'api-m02-projected';
     if (projected) {
-        if (process.argv.length !== 4 || !['preferences', 'notices', 'ranges', 'deletion', 'cancellation', 'rollback', 'inflight', 'logout', 'rotation', 'devices'].includes(process.argv[3])) {
+        if (process.argv.length !== 4 || !['preferences', 'notices', 'ranges', 'deletion', 'cancellation', 'rollback', 'inflight', 'logout', 'rotation', 'devices',
+            'admission', 'revokehistory', 'trust', 'competing'].includes(process.argv[3])) {
             throw new Error('Specify a reviewed projected API scenario.');
         }
         timeout = 60_000;

@@ -77,6 +77,10 @@ async function run(scenario, ...args) {
     const fixture = await assertScenarioTarget(prisma);
     const workflows = {
         revoked: tools => revoked(tools, args),
+        admission: tools => require('./fixtures/m02-session-overlap').admission({ ...tools, session }),
+        revokehistory: tools => require('./fixtures/m02-session-overlap').revokehistory({ ...tools, session }),
+        trust: tools => require('./fixtures/m02-session-overlap').trust({ ...tools, session }),
+        competing: tools => require('./fixtures/m02-session-overlap').competing({ ...tools, session }),
         logout: tools => require('./fixtures/m02-session-lifecycle').logout({ ...tools, session }),
         rotation: tools => require('./fixtures/m02-session-lifecycle').rotation({ ...tools, session }),
         devices: tools => require('./fixtures/m02-session-lifecycle').devices({ ...tools, session }),

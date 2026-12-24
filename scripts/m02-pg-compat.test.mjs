@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { checkoutFiles } from './m02-api-projection.mjs';
-import { pgFiles, verifyPgDriver } from './m02-pg-compat.mjs';
+import { checkoutFiles, checkoutRuntime } from './m02-api-projection.mjs';
+import { alignedPgFiles, pgFiles, verifyPgDriver } from './m02-pg-compat.mjs';
 
 const load = name => JSON.parse(readFileSync(new URL('../backend/' + name, import.meta.url)));
 
@@ -25,6 +25,14 @@ test('only the selected PostgreSQL driver changes in the isolated runtime', () =
     assert.deepEqual(packages, original);
     lock.packages['node_modules/pg'].version = '8.23.1';
     assert.throws(() => pgFiles(manifest, lock), /projection/);
+});
+
+test('aligned driver refuses swapped inputs and a checkout lock in the aligned output slot', () => {
+    const baseline = checkoutFiles(load('package.json'), load('package-lock.json'));
+    const review = JSON.parse(readFileSync(new URL(
+        '../docs/security/zerokey-v2-milestone-02/ALIGNED_RESULTS.json', import.meta.url)));
+    assert.throws(() => alignedPgFiles(baseline, review.graphs['runtime-backend']), /aligned input/);
+    assert.throws(() => alignedPgFiles(baseline, checkoutRuntime), /pg projection/);
 });
 
 for (const nested of ['none', 'parser', 'driver']) test('PostgreSQL module resolution with nested ' + nested, t => {

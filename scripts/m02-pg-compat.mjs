@@ -12,6 +12,12 @@ export const pgRuntime = Object.freeze({
     installedWindows: 129,
 });
 
+export const alignedPgRuntime = Object.freeze({
+    manifestSHA256: 'c1ffd15bdeae7836c2e02c2e9b3c925b85f03593703f82ca3e3b4a2864b2c478',
+    lockSHA256: 'bf64e0c0c3673216d51f934c72f01871fd72e57fc819cda648334b8279284a04',
+    installedWindows: 132,
+});
+
 // Complete npm lock entry. All transitive packages already match the new ranges.
 const driver = {
     version: '8.23.1',
@@ -32,18 +38,31 @@ const driver = {
 };
 
 export function pgFiles(manifest, lock) {
-    const inputs = checkoutFiles(manifest, lock);
+    return changeDriver(checkoutFiles(manifest, lock), pgRuntime);
+}
+
+export function alignedPgFiles(inputs, reviewed) {
+    for (const [name, digest] of [['package.json', reviewed.manifestSHA256],
+        ['package-lock.json', reviewed.lockSHA256]]) {
+        assert.equal(createHash('sha256').update(inputs[name]).digest('hex'), digest, 'Unexpected aligned input.');
+    }
+    return changeDriver(inputs, alignedPgRuntime);
+}
+
+function changeDriver(inputs, expected) {
     const project = JSON.parse(inputs['package.json']);
     const locked = JSON.parse(inputs['package-lock.json']);
     assert.equal(project.dependencies.pg, '8.16.3');
+    assert.equal(locked.packages['node_modules/pg'].version, project.dependencies.pg);
+    assert.deepEqual(locked.packages[''].dependencies, project.dependencies);
     project.dependencies.pg = driver.version;
     // npm drops the root-only license because the private projected manifest omits it.
     delete locked.packages[''].license;
     locked.packages[''].dependencies.pg = driver.version;
     locked.packages['node_modules/pg'] = driver;
     const files = {};
-    for (const [name, data, digest] of [['package.json', project, pgRuntime.manifestSHA256],
-        ['package-lock.json', locked, pgRuntime.lockSHA256]]) {
+    for (const [name, data, digest] of [['package.json', project, expected.manifestSHA256],
+        ['package-lock.json', locked, expected.lockSHA256]]) {
         const bytes = Buffer.from(JSON.stringify(data, null, 2) + '\n');
         assert.equal(createHash('sha256').update(bytes).digest('hex'), digest, 'Unexpected pg projection.');
         files[name] = bytes;

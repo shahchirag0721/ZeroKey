@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## M02 session overlap and aligned PostgreSQL results
+
+24 December 2026 IST, modified `db44dbb`. [Scenarios and reproduction](docs/security/zerokey-v2-milestone-02/SESSION_OVERLAP.md) and [observations](docs/security/zerokey-v2-milestone-02/SESSION_OVERLAP_RESULTS.json).
+
+- Reproduced first organization access after logout, a mismatched revocation timestamp and false success after a rejected device trust write.
+- Four synthetic workflows passed on SQLite and two PostgreSQL configurations, 72 requests total. A PostgreSQL lock-order refinement was followed by 16 additional requests on the two affected workflows. The activity test used in-memory doubles.
+- The isolated Prisma 7.10.1 and pg 8.23.1 candidate passed installation and compatibility checks. The 132-entry graph returned zero npm matches. No application manifest or source lock changed.
+
 ## M02 session lifecycle and pg compatibility
 
 24 December 2026 IST on modified `93f14d9`. [Reproduction](docs/security/zerokey-v2-milestone-02/SESSION_DRIVER.md) and [local results](docs/security/zerokey-v2-milestone-02/SESSION_DRIVER_RESULTS.json).

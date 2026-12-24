@@ -10013,14 +10013,21 @@ router.post('/:orgId/device-sessions/:sessionId/revoke', auth, requireStepUp('or
             return errorResponse(res, 403, 'Target role is outside your member management scope.', 'ORG_FORBIDDEN');
         }
 
-        const revokedAt = session.revokedAt || new Date();
         const result = await prisma.$transaction(async (tx) => {
             await lockOrganizationMembershipChanges(tx, organizationId);
             await assertCurrentMembershipRoles(tx, organizationId, actorMembership, targetMembership);
+            const revokedAt = session.revokedAt || new Date();
             const revoked = await tx.organizationSession.updateMany({
                 where: { id: session.id, organizationId, status: 'active' },
                 data: { status: 'revoked', revokedAt },
             });
+
+            // Logout or another administrator may have won after the initial read.
+            const stored = revoked.count === 1 ? { revokedAt } : await tx.organizationSession.findFirst({
+                where: { id: session.id, organizationId, organizationMemberId: targetMembership.id, status: 'revoked' },
+                select: { revokedAt: true },
+            });
+            if (!stored) throw createOrgValidationError('Session changed. Refresh and try again.', 'ORG_CONFLICT', 409);
 
             await logOrgActivity(tx, {
                 organizationId,
@@ -10037,6 +10044,7 @@ router.post('/:orgId/device-sessions/:sessionId/revoke', auth, requireStepUp('or
             });
 
             return {
+                revokedAt: stored.revokedAt,
                 memberId: targetMembership.id,
                 memberRole: targetMembership.role,
             };
@@ -10047,7 +10055,7 @@ router.post('/:orgId/device-sessions/:sessionId/revoke', auth, requireStepUp('or
             memberId: result.memberId,
             memberRole: result.memberRole,
             status: 'revoked',
-            revokedAt,
+            revokedAt: result.revokedAt,
         });
     } catch (error) {
         return handleOrgRouteError(res, error);

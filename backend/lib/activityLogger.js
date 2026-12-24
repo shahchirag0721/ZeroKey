@@ -199,7 +199,7 @@ function sanitizeTargetLabel(targetType, targetLabel) {
     return trimmed.slice(0, 256);
 }
 
-async function logActivityEvent({
+async function persistActivityEvent({
     prismaClient = prisma,
     userId,
     category,
@@ -212,27 +212,28 @@ async function logActivityEvent({
     req = null,
     emitAlert = true,
 }) {
-    if (!userId || !category || !action) return;
+    if (!userId || !category || !action) throw new Error('Incomplete activity event.');
 
-    try {
-        const safeTargetLabel = sanitizeTargetLabel(targetType, targetLabel);
-        const sanitizedMetadata = sanitizeMetadataValue(metadata, 0);
-        await prismaClient.activityEvent.create({
-            data: {
-                userId,
-                category,
-                action,
-                status,
-                targetType,
-                targetId,
-                targetLabel: safeTargetLabel,
-                ipAddress: getClientIp(req),
-                userAgent: getHeaderValue(req, 'user-agent'),
-                deviceId: getDeviceIdFromRequest(req),
-                metadataJson: toMetadataJson(sanitizedMetadata),
-            },
-        });
+    const safeTargetLabel = sanitizeTargetLabel(targetType, targetLabel);
+    const sanitizedMetadata = sanitizeMetadataValue(metadata, 0);
+    await prismaClient.activityEvent.create({
+        data: {
+            userId,
+            category,
+            action,
+            status,
+            targetType,
+            targetId,
+            targetLabel: safeTargetLabel,
+            ipAddress: getClientIp(req),
+            userAgent: getHeaderValue(req, 'user-agent'),
+            deviceId: getDeviceIdFromRequest(req),
+            metadataJson: toMetadataJson(sanitizedMetadata),
+        },
+    });
 
+    // A transactional caller must only dispatch its alert after commit.
+    return () => {
         if (emitAlert && shouldEmitSecurityAlert({ category, status })) {
             void emitSecurityAlert({
                 source: 'zerokey_activity',
@@ -249,6 +250,14 @@ async function logActivityEvent({
                 logFailure('[activity] alert hook failed');
             });
         }
+    };
+}
+
+async function logActivityEvent(options) {
+    if (!options?.userId || !options.category || !options.action) return;
+    try {
+        const notify = await persistActivityEvent(options);
+        notify();
     } catch {
         logFailure('[activity] log failed');
     }
@@ -256,6 +265,7 @@ async function logActivityEvent({
 
 module.exports = {
     logActivityEvent,
+    persistActivityEvent,
     emitOutOfBandSecurityAlert,
     getDeviceIdFromRequest,
     getHeaderValue,

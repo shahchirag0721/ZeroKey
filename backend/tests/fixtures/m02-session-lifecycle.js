@@ -124,6 +124,22 @@ async function rotation({ actor, session, request, prisma }) {
     return { failureRolledBack: true, sameDevice: true, retiredPair: true, replacementCount: 1 };
 }
 
+async function signedDeviceClient(prisma, request, owner, deviceId) {
+    const key = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
+    await prisma.userDevice.update({ where: { id: deviceId }, data: {
+        devicePublicKey: Buffer.from(await webcrypto.subtle.exportKey('spki', key.publicKey)).toString('base64'),
+        devicePublicKeyAlgorithm: 'ecdsa-p256-sha256',
+    } });
+    return async function signed(method, path, code, body = method === 'POST' ? {} : undefined) {
+        const challenge = await request(owner, 'POST', '/api/devices/assertion/challenge', 200, { method, path });
+        const bytes = await webcrypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key.privateKey,
+            Buffer.from(challenge.challenge));
+        const headers = { ...owner.headers, 'x-device-assertion-challenge-id': challenge.challengeId,
+            'x-device-assertion-signature': Buffer.from(bytes).toString('base64') };
+        return request({ headers }, method, path, code, body);
+    };
+}
+
 async function devices({ actor, session, request, prisma }) {
     await assertScenarioTarget(prisma);
     const owner = await actor('devices-owner');
@@ -151,19 +167,7 @@ async function devices({ actor, session, request, prisma }) {
     const alsoRemote = await sibling(target.deviceId);
     const sameDevice = await sibling(current.deviceId);
     const expired = await sibling(last.deviceId, true);
-    const key = await webcrypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign', 'verify']);
-    await prisma.userDevice.update({ where: { id: current.deviceId }, data: {
-        devicePublicKey: Buffer.from(await webcrypto.subtle.exportKey('spki', key.publicKey)).toString('base64'),
-        devicePublicKeyAlgorithm: 'ecdsa-p256-sha256',
-    } });
-    async function signed(method, path, code) {
-        const challenge = await request(owner, 'POST', '/api/devices/assertion/challenge', 200, { method, path });
-        const bytes = await webcrypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key.privateKey,
-            Buffer.from(challenge.challenge));
-        const headers = { ...owner.headers, 'x-device-assertion-challenge-id': challenge.challengeId,
-            'x-device-assertion-signature': Buffer.from(bytes).toString('base64') };
-        return request({ headers }, method, path, code, method === 'POST' ? {} : undefined);
-    }
+    const signed = await signedDeviceClient(prisma, request, owner, current.deviceId);
     const remove = (id, code) => signed('DELETE', '/api/devices/' + id, code);
     const bulk = code => signed('POST', '/api/devices/revoke-remote', code);
     const activity = action => prisma.activityEvent.count({ where: { userId: owner.userId, action } });
@@ -198,4 +202,4 @@ async function devices({ actor, session, request, prisma }) {
     return { failedWritesRolledBack: 2, protectedDevices: 2, countedOnce: true };
 }
 
-module.exports = { logout, rotation, devices };
+module.exports = { logout, rotation, devices, link, failWrite, signedDeviceClient };
