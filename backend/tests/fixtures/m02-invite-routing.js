@@ -119,4 +119,112 @@ async function invitedeadline({ actor, request, prisma }) {
     return { expiredAtTransaction: 1, liveRejection: 1, rejectionNotices: 1 };
 }
 
-module.exports = { invitehistory, invitedeadline };
+async function invitecancel({ actor, request, prisma }) {
+    await assertScenarioTarget(prisma);
+    assert.equal(process.env.ORG_INVITE_DELIVERY_MODE, 'disabled');
+    const owner = await actor('cancel-owner');
+    const organizationId = owner.orgId;
+    const path = '/api/orgs/' + organizationId + '/invites';
+    const create = async label => (await invite(request, owner, label + '@example.test')).inviteId;
+    const cancel = (id, expected) => request(owner, 'POST', path + '/' + id + '/cancel', expected, {});
+    const closed = async id => assert.equal((await cancel(id, 409)).code, 'ORG_INVITE_INVALID');
+    const expire = id => prisma.organizationInvite.update({
+        where: { id }, data: { expiresAt: new Date(Date.now() - 60000) },
+    });
+    const state = async (id, status) => {
+        const row = await prisma.organizationInvite.findUniqueOrThrow({ where: { id } });
+        assert.equal(row.status, status);
+        assert.equal(row.acceptedAt, null);
+        assert.equal(await prisma.organizationActivityLog.count({
+            where: { organizationId, targetId: id, actionType: 'invite_revoked' },
+        }), status === 'revoked' ? 1 : 0);
+    };
+    // Direct cancellation and cancellation after listing must agree on expiry.
+    const direct = await create('expired-direct');
+    await expire(direct);
+    await closed(direct);
+    await state(direct, 'expired');
+    await closed(direct);
+    const listed = await create('expired-listed');
+    await expire(listed);
+    assert.deepEqual((await request(owner, 'GET', path, 200)).invites, []);
+    await closed(listed);
+    await state(listed, 'expired');
+
+    const late = await create('expired-waiting');
+    const transaction = prisma.$transaction;
+    let changed = false;
+    try {
+        prisma.$transaction = async (work, ...options) => {
+            await expire(late);
+            changed = true;
+            return transaction.call(prisma, work, ...options);
+        };
+        await closed(late);
+    } finally {
+        prisma.$transaction = transaction;
+    }
+    assert.ok(changed);
+    await state(late, 'expired');
+
+    const live = await create('cancel-live');
+    assert.deepEqual(await cancel(live, 200), { inviteId: live, status: 'revoked' });
+    await state(live, 'revoked');
+    return { expired: 3, revoked: 1, falseRevocations: 0 };
+}
+
+async function invitecommit({ actor, request, prisma }) {
+    await assertScenarioTarget(prisma);
+    assert.equal(process.env.ORG_INVITE_DELIVERY_MODE, 'disabled');
+    const owner = await actor('commit-owner');
+    const receiver = await actor('commit-recipient');
+    const organizationId = owner.orgId;
+    const { inviteId, inviteToken } = await invite(request, owner, 'commit-recipient@example.test');
+    assert.ok(inviteId && inviteToken);
+    const state = async db => ({
+        invite: await db.organizationInvite.findUniqueOrThrow({
+            where: { id: inviteId }, select: { status: true, acceptedByUserId: true, acceptedAt: true },
+        }),
+        members: await db.organizationMember.count({ where: { organizationId, userId: receiver.userId } }),
+        events: await db.organizationActivityLog.count({
+            where: { organizationId, targetId: inviteId, actionType: 'invite_accepted' },
+        }),
+        notices: await db.notification.count({
+            where: { userId: owner.userId, entityId: inviteId, type: 'organization_invite_accepted' },
+        }),
+    });
+    const accepted = async db => {
+        const { invite: row, ...counts } = await state(db);
+        assert.equal(row.status, 'accepted');
+        assert.equal(row.acceptedByUserId, receiver.userId);
+        assert.ok(row.acceptedAt);
+        assert.deepEqual(counts, { members: 1, events: 1, notices: 1 });
+    };
+    const before = await state(prisma);
+    assert.deepEqual(before, { invite: { status: 'pending', acceptedByUserId: null, acceptedAt: null },
+        members: 0, events: 0, notices: 0 });
+    const transaction = prisma.$transaction;
+    const byId = code => request(receiver, 'POST', '/api/orgs/invites/' + inviteId + '/accept', code, {});
+    let interrupted = false;
+    try {
+        prisma.$transaction = (work, ...options) => transaction.call(prisma, async tx => {
+            const result = await work(tx);
+            if (!result?.membership) return result;
+            await accepted(tx);
+            interrupted = true;
+            throw new Error('Synthetic invite interruption before commit.');
+        }, ...options);
+        await byId(500);
+    } finally {
+        prisma.$transaction = transaction;
+    }
+    assert.ok(interrupted);
+    assert.deepEqual(await state(prisma), before);
+    const result = await request(receiver, 'POST', '/api/orgs/invites/accept', 200, { inviteToken });
+    assert.equal(result.organizationId, organizationId);
+    assert.equal((await byId(409)).code, 'ORG_INVITE_INVALID');
+    await accepted(prisma);
+    return { interrupted: 1, committedRetries: 1, duplicateRejected: 1 };
+}
+
+module.exports = { invitehistory, invitedeadline, invitecancel, invitecommit };

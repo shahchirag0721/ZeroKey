@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { checkoutFiles, checkoutRuntime } from './m02-api-projection.mjs';
 import { generatedFiles } from './m02-generated-runtime.mjs';
+import { postgresDriverFiles } from './m02-pg-compat.mjs';
 import { postgresFiles, verifyPostgresOnly } from './m02-postgres-only.mjs';
 
 test('the reduced graph accepts neither the checkout client nor an unreviewed input', () => {
@@ -33,11 +34,22 @@ for (const mode of ['clean', 'parent', 'nested', 'client']) {
     });
 }
 
+test('the compact driver comparison requires the exact PostgreSQL-only lock pair', () => {
+    const files = checkoutFiles(...['package.json', 'package-lock.json'].map(name =>
+        JSON.parse(readFileSync(new URL('../backend/' + name, import.meta.url)))));
+    assert.throws(() => postgresDriverFiles(files), /Unexpected aligned input/);
+    assert.throws(() => postgresDriverFiles(generatedFiles(files, checkoutRuntime, '7.4.2')), /Unexpected aligned input/);
+});
+
 test('unsupported combinations fail before workspace preparation', () => {
     for (const flags of ['--checkout --generated-only', '--aligned', '--aligned --generated-only --postgres-only --sqlite',
-        '--aligned --generated-only --postgres-only --pg-compat', '--aligned --generated-only --postgres-only --install-binding']) {
+        '--aligned --generated-only --postgres-only --pg-compat', '--aligned --generated-only --postgres-only --install-binding',
+        '--checkout --generated-only --postgres-only-pg-compat', '--aligned --postgres-only-pg-compat',
+        '--aligned --generated-only --postgres-only-pg-compat --sqlite',
+        '--aligned --generated-only --postgres-only-pg-compat --pg-compat',
+        '--aligned --generated-only --postgres-only-pg-compat --install-binding']) {
         const args = flags.split(' ');
-        if (!args.includes('--postgres-only')) args.push('--postgres-only');
+        if (!args.some(arg => arg.startsWith('--postgres-only'))) args.push('--postgres-only');
         const result = spawnSync(process.execPath, ['scripts/prepare-m02-api-runtime.mjs', ...args], {
             cwd: new URL('..', import.meta.url), encoding: 'utf8', timeout: 15000, windowsHide: true,
         });

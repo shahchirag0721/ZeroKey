@@ -12711,20 +12711,30 @@ router.post('/:orgId/invites/:inviteId/cancel', auth, async (req, res) => {
             return errorResponse(res, 403, 'Cancel action is not allowed for invited role scope.', 'ORG_FORBIDDEN');
         }
 
-        await prisma.$transaction(async (tx) => {
+        const cancelled = await prisma.$transaction(async (tx) => {
             await lockOrganizationMembershipChanges(tx, organizationId);
             const actor = await tx.organizationMember.findFirst({
                 where: { id: actorMembership.id, organizationId, status: 'active', role: actorMembership.role },
                 select: { id: true },
             });
             if (!actor) throw createOrgValidationError('Your organization membership has changed.', 'ORG_FORBIDDEN', 403);
+            const pending = {
+                id: invite.id, organizationId, status: 'pending', role: invite.role, createdByMemberId: invite.createdByMemberId,
+            };
+            const now = new Date();
             const revoked = await tx.organizationInvite.updateMany({
-                where: { id: invite.id, organizationId, status: 'pending', role: invite.role, createdByMemberId: invite.createdByMemberId },
-                data: {
-                    status: 'revoked',
-                },
+                where: { ...pending, expiresAt: { gt: now } },
+                data: { status: 'revoked' },
             });
-            if (revoked.count !== 1) throw createOrgValidationError('Invite changed. Refresh and try again.', 'ORG_INVITE_INVALID', 409);
+            if (revoked.count !== 1) {
+                // Match the owner list even when the invite expired while waiting for the lock.
+                const expired = await tx.organizationInvite.updateMany({
+                    where: { ...pending, expiresAt: { lte: now } },
+                    data: { status: 'expired' },
+                });
+                if (expired.count === 1) return false;
+                throw createOrgValidationError('Invite changed. Refresh and try again.', 'ORG_INVITE_INVALID', 409);
+            }
 
             await logOrgActivity(tx, {
                 organizationId,
@@ -12737,7 +12747,11 @@ router.post('/:orgId/invites/:inviteId/cancel', auth, async (req, res) => {
                     invitedEmail: decryptEmail(invite.email),
                 },
             });
+            return true;
         });
+        if (!cancelled) {
+            return errorResponse(res, 409, 'Invite is no longer pending.', 'ORG_INVITE_INVALID');
+        }
 
         return res.json({
             inviteId: invite.id,

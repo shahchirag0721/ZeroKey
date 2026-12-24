@@ -10,7 +10,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sqliteFixture from '../backend/tests/fixtures/m02-projected-sqlite.cjs';
 import { checkoutFiles, checkoutRuntime } from './m02-api-projection.mjs';
-import { alignedPgFiles, alignedPgRuntime, pgFiles, pgRuntime, verifyPgDriver } from './m02-pg-compat.mjs';
+import { alignedPgFiles, alignedPgRuntime, pgFiles, pgRuntime,
+    postgresDriverFiles, postgresDriverGraph, verifyPgDriver } from './m02-pg-compat.mjs';
 import { generatedFiles, generatedGraphs, verifyGeneratedRuntime } from './m02-generated-runtime.mjs';
 import { postgresFiles, postgresGraph, verifyPostgresOnly } from './m02-postgres-only.mjs';
 import { localCheckoutLocks } from './m02-retained-locks.mjs';
@@ -28,11 +29,12 @@ const generatedOnly = args[0] === '--generated-only';
 if (generatedOnly) args.shift();
 assert.ok(!generatedOnly || ((checkout || alignedComparison) && args[0] !== '--pg-compat'),
     'Select --checkout or --aligned with --generated-only and the baseline driver.');
-const postgresOnly = args[0] === '--postgres-only';
+const postgresDriver = args[0] === '--postgres-only-pg-compat';
+const postgresOnly = postgresDriver || args[0] === '--postgres-only';
 if (postgresOnly) {
     args.shift();
     assert.ok(alignedComparison && generatedOnly && !args.some(arg => arg.startsWith('--')),
-        'Use --aligned --generated-only --postgres-only without SQLite, binding or driver flags.');
+        'Use --aligned --generated-only --postgres-only without SQLite, binding or additional driver flags.');
 }
 const pgCompat = args[0] === '--pg-compat';
 if (pgCompat) args.shift();
@@ -68,7 +70,8 @@ function checkLocks(dir, expected) {
 const baseline = checkout ? checkoutRuntime : graphs['runtime-backend'];
 const version = checkout ? '7.4.2' : '7.10.1';
 const driverGraph = pgCompat ? (checkout ? pgRuntime : alignedPgRuntime) : baseline;
-const graph = postgresOnly ? postgresGraph : (generatedOnly ? generatedGraphs[version] : driverGraph);
+const postgresRuntime = postgresDriver ? postgresDriverGraph : postgresGraph;
+const graph = postgresOnly ? postgresRuntime : (generatedOnly ? generatedGraphs[version] : driverGraph);
 let projectedInputs;
 if (checkout) {
     checkLocks(builder, {
@@ -90,6 +93,7 @@ if (checkout) {
 }
 if (generatedOnly) projectedInputs = generatedFiles(projectedInputs, baseline, version);
 if (postgresOnly) projectedInputs = postgresFiles(projectedInputs);
+if (postgresDriver) projectedInputs = postgresDriverFiles(projectedInputs);
 verifyGeneratedClient(root, builder, project);
 if (sqlite) verifyGeneratedClient(root, builder, project, 'sqlite');
 
@@ -192,7 +196,7 @@ if (output) {
         assert.equal(JSON.parse(readFileSync(join(api, 'node_modules', name, 'package.json'))).version, client.version);
     }
     if (generatedOnly) evidence.generatedOnly = verifyGeneratedRuntime(api, version, sqlite);
-    evidence.pg = verifyPgDriver(api, pgCompat ? '8.23.1' : '8.16.3', client.version);
+    evidence.pg = verifyPgDriver(api, pgCompat || postgresDriver ? '8.23.1' : '8.16.3', client.version);
     if (sqlite) {
         const local = createRequire(join(api, 'package.json'));
         const adapter = createRequire(local.resolve('@prisma/adapter-better-sqlite3'));

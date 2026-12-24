@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 invite cancellation, rollback and driver comparison - 2026-12-25
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-invite-cancellation-and-acceptance-rollback) and [evidence](docs/security/zerokey-v2-milestone-02/INVITE_COMMIT.md).
+
+| Issue | Local disposition | Outstanding evidence |
+| --- | --- | --- |
+| P2 cancellation recorded expiry as revocation | Guarded expiry and live transitions verified before and after listing and with a deadline change. | Actual contention and wider role coverage |
+| Interrupted acceptance | Existing transaction rolled back and retry persisted one membership, event and notice. | Additional scoped assignments and interleavings |
+| Reduced PostgreSQL runtime compatibility | Exact 95-package comparison passed with both pg versions. | Build advisories, release packaging, independent review |
+
 ### M02 invite routing and PostgreSQL-only comparison - 2026-12-25
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-invite-routing-and-deadline-checks) and [evidence](docs/security/zerokey-v2-milestone-02/INVITE_ROUTING.md).

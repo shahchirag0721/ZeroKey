@@ -1,6 +1,6 @@
 # ZeroKey V2 — Unified Rust Architecture, Verification and Execution Roadmap
 
-**Revision 15 · 25 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
+**Revision 16 · 25 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
 
 **Seedha status:** M01 verified aur closed hai. M02 mein Shared Rust Core, staged WASM bindings aur Windows native workflows ka substantial implementation hai, lekin M02 abhi **ACTIVE / HOLD** hai. M03–M12 planned hain; unka complete implementation claim nahi hai. Production readiness **HOLD** hai.
 
@@ -621,6 +621,8 @@ M02 Q07 and Q08 on modified `bd1dc0f`. The [roster and runtime verification](sec
 M02 Q07 and Q08 on modified `d58a8c7`. The [activity, notification and dependency comparison](security/zerokey-v2-milestone-02/FEED_CONSISTENCY.md) covers failed event writes, matching alert windows and consistent reads across four local configurations. The two smaller runtimes remain test-only. Build findings and release evidence remain open. M02 stays ACTIVE / HOLD.
 
 M02 on modified `c4a5055`. [Invite and PostgreSQL evidence](security/zerokey-v2-milestone-02/INVITE_ROUTING.md) adds historical address routing and transaction-time expiry on two engines. The PostgreSQL-only comparison used 95 packages. Builder findings and release gates remain open. M02 stays ACTIVE / HOLD.
+
+M02 on modified `1a409fa`. [Cancellation, rollback and driver checks](security/zerokey-v2-milestone-02/INVITE_COMMIT.md) cover 56 local HTTP requests across four configurations. Only the test runtime selects the alternative driver. Browser, sanitizer, dependency and release gates remain open. M02 stays ACTIVE / HOLD.
 
 ### Ongoing update template
 

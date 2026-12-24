@@ -5,6 +5,7 @@ import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { checkoutFiles } from './m02-api-projection.mjs';
+import { postgresGraph } from './m02-postgres-only.mjs';
 
 export const pgRuntime = Object.freeze({
     manifestSHA256: '4f8baa7a8dbbb9d36810fe7b560746221ceb26c615d3bedf8eb93ee23153c3aa',
@@ -16,6 +17,13 @@ export const alignedPgRuntime = Object.freeze({
     manifestSHA256: 'c1ffd15bdeae7836c2e02c2e9b3c925b85f03593703f82ca3e3b4a2864b2c478',
     lockSHA256: 'bf64e0c0c3673216d51f934c72f01871fd72e57fc819cda648334b8279284a04',
     installedWindows: 132,
+});
+
+// A separate offline npm projection of the 95-package PostgreSQL-only runtime.
+export const postgresDriverGraph = Object.freeze({
+    manifestSHA256: '00146f69064675e040398cba36c8dae90d77df1d361310ecf1f670e9722b24ea',
+    lockSHA256: 'e9af4e0eac027789828b998447481812cfba6225069ad4f5867deeb8713223a3',
+    installedWindows: 95,
 });
 
 // Complete npm lock entry. All transitive packages already match the new ranges.
@@ -42,11 +50,19 @@ export function pgFiles(manifest, lock) {
 }
 
 export function alignedPgFiles(inputs, reviewed) {
+    return reviewedDriverChange(inputs, reviewed, alignedPgRuntime);
+}
+
+export function postgresDriverFiles(inputs) {
+    return reviewedDriverChange(inputs, postgresGraph, postgresDriverGraph);
+}
+
+function reviewedDriverChange(inputs, reviewed, expected) {
     for (const [name, digest] of [['package.json', reviewed.manifestSHA256],
         ['package-lock.json', reviewed.lockSHA256]]) {
         assert.equal(createHash('sha256').update(inputs[name]).digest('hex'), digest, 'Unexpected aligned input.');
     }
-    return changeDriver(inputs, alignedPgRuntime);
+    return changeDriver(inputs, expected);
 }
 
 function changeDriver(inputs, expected) {

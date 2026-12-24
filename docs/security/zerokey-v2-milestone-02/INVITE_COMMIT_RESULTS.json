@@ -1,0 +1,149 @@
+{
+  "base": "1a409fa2f8c1e7516c4c2ddc4cbc7994d02a042b",
+  "modified": true,
+  "dateIST": "2026-12-25",
+  "platform": "Windows x64",
+  "npm": "10.9.3",
+  "postgresql": "16.12",
+  "approvedPush": {
+    "parent": "c4a5055fd99bdf61962ee208e6c3f6d9b71475ae",
+    "m02": "1a409fa2f8c1e7516c4c2ddc4cbc7994d02a042b",
+    "main": "a54913591db6adae400fb5f35ab6ba540c37b7ef",
+    "files": 16,
+    "tree": "12225dff7181ff5eb711ccf87c91cb1a70fda0fa",
+    "fastForward": true
+  },
+  "scope": "Local synthetic HTTP results transcribed from process output. These totals include expected error responses and are not distinct routes.",
+  "preFixSQLite": {
+    "scenario": "invitecancel",
+    "call": 2,
+    "expected": 409,
+    "actual": 200,
+    "exit": 1
+  },
+  "cases": [
+    {
+      "scenario": "invitecancel",
+      "calls": 10,
+      "blocked": 0,
+      "expired": 3,
+      "revoked": 1,
+      "falseRevocations": 0
+    },
+    {
+      "scenario": "invitecommit",
+      "calls": 4,
+      "blocked": 0,
+      "interrupted": 1,
+      "committedRetries": 1,
+      "duplicateRejected": 1
+    }
+  ],
+  "runs": [
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "pg": "8.16.3",
+      "sqlite": 14,
+      "postgresql": 14,
+      "postgresqlScratch": [
+        "m02-pg-api-66325c2d71834cf69774c3a2d223a813",
+        "m02-pg-api-b225afd0a808437e9316e14d5f511107"
+      ]
+    },
+    {
+      "dir": "runtime/m02-api-runtime-rkQuZC",
+      "node": "24.23.0",
+      "binarySHA256": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25",
+      "prisma": "7.10.1",
+      "runtimeUtils": "7.10.1",
+      "generatedClients": 1,
+      "pg": "8.16.3",
+      "postgresOnly": true,
+      "packages": 95,
+      "sourceFiles": 123,
+      "sourceSHA256": "272d6d7aa686c4bcf03261decba9048d4862c1275b0ae6fff027f226a0302f83",
+      "sqlite": 0,
+      "postgresql": 14,
+      "postgresqlScratch": [
+        "m02-pg-api-acd65f72a2474fd99e6fbdc5511ea498",
+        "m02-pg-api-8fa5bbc5bede4316a408227a73d760a5"
+      ],
+      "manifestSHA256": "55bf71429036a1ddfd5c53255973ea6a942a18fab27d3aa4ad480cac59c0ab2b",
+      "lockSHA256": "0e6601d918aaf5c54325a26d26c01c0f4cc79b99d543e1cca720e0a7a9f2f6c2"
+    },
+    {
+      "dir": "runtime/m02-api-runtime-stAWds",
+      "node": "24.23.0",
+      "binarySHA256": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25",
+      "prisma": "7.10.1",
+      "runtimeUtils": "7.10.1",
+      "generatedClients": 1,
+      "pg": "8.23.1",
+      "postgresOnly": true,
+      "packages": 95,
+      "sourceFiles": 123,
+      "sourceSHA256": "272d6d7aa686c4bcf03261decba9048d4862c1275b0ae6fff027f226a0302f83",
+      "sqlite": 0,
+      "postgresql": 14,
+      "postgresqlScratch": [
+        "m02-pg-api-f91011b780524dc3bf64b9a4cd7649a6",
+        "m02-pg-api-c2dcd47aaa704956932ee428917b1823"
+      ],
+      "manifestSHA256": "00146f69064675e040398cba36c8dae90d77df1d361310ecf1f670e9722b24ea",
+      "lockSHA256": "e9af4e0eac027789828b998447481812cfba6225069ad4f5867deeb8713223a3"
+    }
+  ],
+  "offlineNpmLock": "runtime/m02-pg-driver-4a5c15025f4b45bcb38beca5da8e6459",
+  "checks": {
+    "unitTests": 15,
+    "invalidModesWithinUnitTests": 10,
+    "syntax": 8,
+    "securityAuditRegression": "passed",
+    "npmCiOffline": "passed",
+    "npmLsOffline": "passed",
+    "newAdvisoryScan": false,
+    "cloud": false,
+    "browser": false,
+    "load": false,
+    "nativeSanitizers": false,
+    "releasePackage": false,
+    "postgresqlShutdownChecks": 6
+  },
+  "patchFiles": [
+    {
+      "path": "backend/routes/orgs.js",
+      "sha256": "26338b36b441f53be45f43657d032b73e003268f305924e634d5d2924f7ae3f0"
+    },
+    {
+      "path": "backend/scripts/run-disposable-sqlite.js",
+      "sha256": "6aeae0bf2f5d38ad7ac3fb2d73831c946802df7e5e9bf9dcd371f924c0a3ab14"
+    },
+    {
+      "path": "backend/tests/api-m02-scenario.js",
+      "sha256": "d7aef2a56effe93537a2090068a0a2b4d0cd7e7b7519556a5a5785a84bb3279c"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-invite-routing.js",
+      "sha256": "54a4a17709bd8ea3b105ecf7cea35fcd27787cc9fb0c8d76ade0272cc7256256"
+    },
+    {
+      "path": "backend/tests/secret-rotation-postgresql-check.js",
+      "sha256": "d65637010c47f0b0296ef1a428e1521d0f24501a6f2bb5dc9ffc377fd6c9729c"
+    },
+    {
+      "path": "scripts/m02-pg-compat.mjs",
+      "sha256": "8431999359b0151c9482edb0b92ad98846e1f5c360ca66be843c055582cb5f1f"
+    },
+    {
+      "path": "scripts/m02-postgres-only.test.mjs",
+      "sha256": "21d2a9780bd6bee9e0da383416dd3d1b13f58c9ce06dd265c27f5d926038cf52"
+    },
+    {
+      "path": "scripts/prepare-m02-api-runtime.mjs",
+      "sha256": "6680f4be4514c05b0e604acc37a2d8b346befb765e7834daa7cf2eba28fd0581"
+    }
+  ],
+  "matrixHttpCalls": 56
+}

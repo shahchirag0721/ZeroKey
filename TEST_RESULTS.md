@@ -1,5 +1,12 @@
 # ZeroKey verification results
 
+## M02 invite cancellation and acceptance rollback
+
+25 December 2026 IST, modified `1a409fa`. [Procedure and findings](docs/security/zerokey-v2-milestone-02/INVITE_COMMIT.md) and [local results](docs/security/zerokey-v2-milestone-02/INVITE_COMMIT_RESULTS.json).
+
+- Reproduced HTTP 200 for direct cancellation of an expired invite. Corrected cancellation and interrupted acceptance passed 56 HTTP checks in four configurations. The injected failures returned the expected 500 and left no partial state. All six PostgreSQL fixtures stopped.
+- The two 95-package Node 24 fixtures ran identical sources on pg 8.16.3 and 8.23.1. Only the driver and root version declaration changed in the locks. Fifteen unit checks, eight syntax checks and the audit regression passed. No production upgrade or cloud testing.
+
 ## M02 invite routing and deadline checks
 
 25 December 2026 IST, modified `c4a5055`. [Reproduction](docs/security/zerokey-v2-milestone-02/INVITE_ROUTING.md) and [evidence](docs/security/zerokey-v2-milestone-02/INVITE_ROUTING_RESULTS.json).
