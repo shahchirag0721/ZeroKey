@@ -1,0 +1,164 @@
+{
+  "base": "93f14d9a465b4db1db95ed8b184a73a46699e93d",
+  "modified": true,
+  "dateIST": "2026-12-24",
+  "platform": "Windows x64",
+  "node": "22.18.0",
+  "npm": "10.9.3",
+  "postgresql": "16.12",
+  "prisma": "7.4.2",
+  "scope": "Local, synthetic, serial HTTP observations transcribed from command output. Includes expected denials and controlled database failures. No release, high-load or sanitizer qualification.",
+  "baselineFailures": [
+    "An injected failure of the old personal update reached userSession.update and logout returned 200. The separate organization write case also returned 200 without reaching the linked write.",
+    "Session rotation left the linked organization record active after the personal session was revoked.",
+    "An injected userDevice.delete failure still produced HTTP 200."
+  ],
+  "intermediate": [
+    "Before correction the rotation fixture expected 401 on a retired POST. The CSRF middleware returned 403. The final case checks that exact denial, an unauthenticated GET with 401, and replacement access with 204.",
+    "The first pg lock reproduction retained the root license npm had omitted. The digest guard rejected it. Reproducing the root metadata of the private projection matched the original npm bytes without changing either input hash."
+  ],
+  "runs": [
+    {
+      "directory": "m02-api-runtime-OPvgw8",
+      "driver": "8.23.1",
+      "sourceFiles": 119,
+      "sourceSHA256": "43a98b7d95a23ba5f204fa4bb480e525b0f255160c2ea49dac9d35f8a81599c5",
+      "runtimeLockSHA256": "9f7ea2f70f739beec360554df77073e1accbc4718d37457cf0174ac2c465fb34",
+      "manifestSHA256": "4f8baa7a8dbbb9d36810fe7b560746221ceb26c615d3bedf8eb93ee23153c3aa",
+      "packages": 129,
+      "postgresql": {
+        "logout": "m02-pg-api-f1e0107f1c0c4c7c8c43698f6c265858",
+        "rotation": "m02-pg-api-78b3852d0bab447e9539907e04fb03af",
+        "devices": "m02-pg-api-c5b912b604694c9a8876d622635e9f86"
+      },
+      "stoppedAfterEachPostgresqlCase": true
+    },
+    {
+      "directory": "m02-api-runtime-AsfH1h",
+      "driver": "8.16.3",
+      "sourceFiles": 121,
+      "sourceSHA256": "a27cfdb625722c565f516113d5655c60663f200505780fffa4536d0044984ed6",
+      "runtimeLockSHA256": "317fafb6e98817587a3596efbe90a6e32aae15f429b50ba79027adef4a359f30",
+      "manifestSHA256": "8f19c6337ebd3f67d68fd2d191e659fe8e620acd26c46ef35056dfdaa5e166fa",
+      "packages": 129,
+      "sqliteDDL": "c2c15580e75623d77245d967fb9ae333fc4fe2be72adbad3f307f9b4584574b3",
+      "sqliteBinding": "f83faac0db0c2737b259073402d83e05eafdde7ff046582ecee280a66056586e",
+      "sqlite": [
+        "logout",
+        "rotation",
+        "devices"
+      ],
+      "postgresql": {
+        "logout": "m02-pg-api-bc4abc8c2fed452b932749aec9efc615",
+        "rotation": "m02-pg-api-6ce44a240326454ab580b125bc778fb7",
+        "devices": "m02-pg-api-c21186eaa2a24443aa401ef586d1c518"
+      },
+      "stoppedAfterEachPostgresqlCase": true
+    }
+  ],
+  "observationsPerEngineAndDriver": [
+    {
+      "scenario": "logout",
+      "calls": 7,
+      "blocked": 0,
+      "failureRolledBack": true,
+      "cookiesCleared": true,
+      "priorAndLegacyTimes": true
+    },
+    {
+      "scenario": "rotation",
+      "calls": 5,
+      "blocked": 0,
+      "failureRolledBack": true,
+      "sameDevice": true,
+      "retiredPair": true,
+      "replacementCount": 1
+    },
+    {
+      "scenario": "devices",
+      "calls": 16,
+      "blocked": 0,
+      "failedWritesRolledBack": 2,
+      "protectedDevices": 2,
+      "countedOnce": true
+    }
+  ],
+  "calls": 84,
+  "candidateAdvisories": {
+    "status": "completed",
+    "endpoint": "https://registry.npmjs.org/-/npm/v1/security/advisories/bulk",
+    "registryDate": "Thu, 24 Dec 2026 15:06:46 GMT",
+    "requestSha256": "8e09f4b9dabd4333eca01fd098d6b2c7832f7aa58cde54e175101115c3e514bb",
+    "responseSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+    "packagesSubmitted": 126,
+    "versionsSubmitted": 128,
+    "distinctAdvisories": 0,
+    "results": {
+      "pgCompat": {
+        "lockSha256": "9f7ea2f70f739beec360554df77073e1accbc4718d37457cf0174ac2c465fb34",
+        "classes": {
+          "dev": 0,
+          "devOptional": 0,
+          "runtime": 129
+        },
+        "excluded": 0,
+        "entries": 129,
+        "distinctAdvisories": 0,
+        "affected": []
+      }
+    }
+  },
+  "patchFiles": [
+    {
+      "path": "backend/lib/session.js",
+      "sha256": "6dea604288e5a93481e8bb469b7308c4d5b7478f8bea7b054a80a9a8095f2400"
+    },
+    {
+      "path": "backend/routes/auth.js",
+      "sha256": "ecb6f3748b038e0d48d141c631c264226f5b27da3339a28f886c0c023800c580"
+    },
+    {
+      "path": "backend/routes/devices.js",
+      "sha256": "dd8b245a0981642c7f31b075159f395087ac400d17a5e8b40ef4e1c44b2804a6"
+    },
+    {
+      "path": "backend/routes/orgs.js",
+      "sha256": "f559685b881ac661a181d7d385ceb6f50b24ef0e71533754b2c22d873085f521"
+    },
+    {
+      "path": "backend/scripts/run-disposable-sqlite.js",
+      "sha256": "cbafc207c2a3819dac940ee1f3b6a15af658c0cf2d2ea5c25fa6266824478567"
+    },
+    {
+      "path": "backend/tests/api-m02-scenario.js",
+      "sha256": "4b3d4264d35dc70eba54ff9d4353f2272eb3a5112065e298655da44486fa72ea"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-session-lifecycle.js",
+      "sha256": "c2bd84c90723613f79e8b5c496991b8a9477573cca50de16b27043e570e0d178"
+    },
+    {
+      "path": "backend/tests/secret-rotation-postgresql-check.js",
+      "sha256": "eb72efd514b657c84231e48d27ec9f68951af9f9f10b7a7e1f7157336b77e0b1"
+    },
+    {
+      "path": "scripts/m02-pg-compat.mjs",
+      "sha256": "f04be97c0aa2a04b2f290e4c258f60acb64e556d792c88cb063f3b4f94e3e07c"
+    },
+    {
+      "path": "scripts/m02-pg-compat.test.mjs",
+      "sha256": "1e31d044a875245023760893aca10be3cfe0ceed8014c9545b8bf1e7023f6965"
+    },
+    {
+      "path": "scripts/prepare-m02-api-runtime.mjs",
+      "sha256": "2055f97a791c05fa0f858de7a03d1ddf287546f47e5524ee270b67211010399a"
+    }
+  ],
+  "checks": {
+    "syntax": 11,
+    "projectionAndResolutionCasesPassed": 4,
+    "invalidCliCombinationsRejected": 5,
+    "securityAuditRegression": "passed",
+    "candidateLockPolicy": "passed"
+  }
+}

@@ -2,7 +2,7 @@
 
 **24 December 2026 · M01 verified and closed · M02 ACTIVE / HOLD · M03 planned only · production HOLD**
 
-Cloud testing is paused. This review includes the recorded qualification push at `453bd86b7aadc4c5724cc9887069181bb3868676`, local commits `09027d9`, `6c07445`, `8714982`, `c7acf97`, `20fd9db`, `2d1204d` and `5c3f5f9`, and subsequent local API and dependency checks. The most recent recorded push left remote main at `a54913591db6adae400fb5f35ab6ba540c37b7ef`. No live environment was queried for this review.
+Cloud testing is paused. This review includes the recorded qualification push at `453bd86b7aadc4c5724cc9887069181bb3868676`, local commits `09027d9`, `6c07445`, `8714982`, `c7acf97`, `20fd9db`, `2d1204d`, `5c3f5f9` and `93f14d9`, and subsequent local API and dependency checks. The most recent recorded push left remote main at `a54913591db6adae400fb5f35ab6ba540c37b7ef`. No live environment was queried for this review.
 
 ## M01 formal decision
 
@@ -38,6 +38,8 @@ The [local continuation](LOCAL_QUALIFICATION.md) reconciled the earlier 185-rout
 The [local Windows package](LOCAL_PACKAGE.md) uses the aligned locks, a static website pair and a separate PostgreSQL runtime. Both HTTP fixtures passed on the 4,675-file inventory. The [measured receipts](LOCAL_PACKAGE_RESULTS.json) record different served entry hashes, modified source and no browser engine. The corrected metadata generator removed absolute local paths from both builds. No existing browser track or section 58 gate changes status.
 
 The [December 24 local review](PREFERENCES_RUNTIME.md) covers partial preference saves, invitation notification delivery and synthetic range responses across four local configurations. The new Axios finding cleared in the changed frontend lock. Backend development advisories, supported browser coverage, native instrumentation and release checks remain open. The projected SQLite setup uses verified local test inputs only.
+
+The [session and driver comparison](SESSION_DRIVER.md) adds nine local scenario runs and 84 HTTP observations with Prisma 7.4.2. Both PostgreSQL drivers and the baseline SQLite projection passed. The separate driver lock had zero npm advisory matches. The existing development findings, unqualified release and remaining scenario dimensions keep the gates open.
 
 The [account lifecycle update](ACCOUNT_LIFECYCLE.md) verifies scoped session retirement, duplicate scheduling and cancellation handling, interruption of login and recovery, and rollback. The 129-package checkout runtime and 132-package comparison exclude Prisma tooling in local fixtures. The nine reviewed stable 7.x parent pairs all retain affected dependencies. The outstanding gates are unchanged.
 

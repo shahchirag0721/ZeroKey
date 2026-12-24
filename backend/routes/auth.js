@@ -60,6 +60,7 @@ const { isBcryptHash, verifierNeedsUpgrade } = require('../lib/secretHash');
 const {
     CSRF_COOKIE_NAME,
     revokeCredentialSessions,
+    revokeActiveSessions,
     createSessionToken,
     createCsrfToken,
     hashSessionToken,
@@ -704,14 +705,6 @@ async function createUserSession(tx, userId, device, req, ttlMs) {
     });
 
     return { session, cookies: { sessionToken, csrfToken, expiresAt } };
-}
-
-async function revokeSessionById(sessionId) {
-    if (!sessionId) return;
-    await prisma.userSession.update({
-        where: { id: sessionId },
-        data: { revokedAt: new Date() },
-    }).catch(() => null);
 }
 
 function buildLoginResponse({ user, device, session }) {
@@ -1486,10 +1479,18 @@ router.get('/csrf', auth, async (req, res) => {
 
 router.post('/logout', auth, async (req, res) => {
     try {
-        await revokeSessionById(String(req.user?.sessionId || ''));
         clearAuthCookies(res, req);
+        const userId = req.user.user.id;
+        const count = await prisma.$transaction(async tx => {
+            await lockAccountCryptography(tx, userId);
+            return revokeActiveSessions(tx, userId, { id: String(req.user.sessionId || '') });
+        });
+        if (count !== 1) return res.status(401).json({ error: 'Session expired. Please login again.' });
         return res.json({ message: 'Logged out successfully.' });
     } catch (err) {
+        if (err instanceof VaultCryptographicConflict) {
+            return res.status(401).json({ error: 'Session expired. Please login again.' });
+        }
         logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }
@@ -1499,26 +1500,17 @@ router.post('/session/rotate', auth, async (req, res) => {
     try {
         const userId = req.user.user.id;
         const currentSessionId = String(req.user?.sessionId || '');
-        const user = await prisma.user.findUnique({
-            where: { id: userId },
-            include: { kdfMaterial: true, keyEnvelope: true },
-        });
-        if (!user) {
-            return res.status(401).json({ error: 'Session expired. Please login again.' });
-        }
-        const device = await prisma.userDevice.findUnique({
-            where: { id: String(req.user?.sessionDeviceId || '') },
-        });
-
+        const deviceId = String(req.user.sessionDeviceId || '');
         const ttlMs = await resolveSessionTtlMs(userId);
         const { session, cookies } = await prisma.$transaction(async tx => {
             await lockAccountCryptography(tx, userId);
-            const now = new Date();
-            const revoked = await tx.userSession.updateMany({
-                where: { id: currentSessionId, userId, revokedAt: null, expiresAt: { gt: now } },
-                data: { revokedAt: now },
+            const device = await tx.userDevice.findFirst({
+                where: { id: deviceId, userId, deviceId: getDeviceIdFromRequest(req) },
+                select: { id: true },
             });
-            if (revoked.count !== 1) throw new AuthStateChangedError();
+            if (!device) throw new AuthStateChangedError();
+            const count = await revokeActiveSessions(tx, userId, { id: currentSessionId, deviceId });
+            if (count !== 1) throw new AuthStateChangedError();
             return createUserSession(tx, userId, device, req, ttlMs);
         });
         setAuthCookies(res, req, cookies);

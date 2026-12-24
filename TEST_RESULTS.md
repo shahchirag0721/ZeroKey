@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## M02 session lifecycle and pg compatibility
+
+24 December 2026 IST on modified `93f14d9`. [Reproduction](docs/security/zerokey-v2-milestone-02/SESSION_DRIVER.md) and [local results](docs/security/zerokey-v2-milestone-02/SESSION_DRIVER_RESULTS.json).
+
+- The original handlers reported success after failed logout and device deletion writes. Rotation left linked organization state active. The revised handlers passed tests for rollback, paired revocation times, replacement-cookie access, current and foreign device protection, accurate counts and a no-op retry.
+- Three scenarios passed on SQLite and on PostgreSQL 16.12 with pg 8.16.3 and 8.23.1. Each configuration made 28 requests, including expected errors. Six disposable PostgreSQL clusters stopped. No external fetch was attempted by these scenarios.
+- Prisma stayed at 7.4.2. The new test-only runtime had 129 installed packages and zero npm advisory matches in the recorded lookup. The existing development findings remain open. No release, sanitizer, platform or cloud qualification is inferred.
+
 ## M02 account scheduling and dependency verification
 
 24 December 2026 IST, modified `5c3f5f9`. [Test scope and reproduction](docs/security/zerokey-v2-milestone-02/ACCOUNT_LIFECYCLE.md) and [results](docs/security/zerokey-v2-milestone-02/ACCOUNT_LIFECYCLE_RESULTS.json).

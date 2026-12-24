@@ -1,0 +1,52 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import { checkoutFiles } from './m02-api-projection.mjs';
+import { pgFiles, verifyPgDriver } from './m02-pg-compat.mjs';
+
+const load = name => JSON.parse(readFileSync(new URL('../backend/' + name, import.meta.url)));
+
+test('only the selected PostgreSQL driver changes in the isolated runtime', () => {
+    const manifest = load('package.json');
+    const lock = load('package-lock.json');
+    const baseline = checkoutFiles(manifest, lock);
+    const candidate = pgFiles(manifest, lock);
+    assert.deepEqual(checkoutFiles(manifest, lock), baseline);
+    const original = JSON.parse(baseline['package-lock.json']).packages;
+    const packages = JSON.parse(candidate['package-lock.json']).packages;
+    assert.equal(packages['node_modules/pg'].version, '8.23.1');
+    assert.equal(packages[''].dependencies.pg, '8.23.1');
+    assert.deepEqual(JSON.parse(candidate['package.json']).dependencies, packages[''].dependencies);
+    delete original[''].license;
+    original[''].dependencies.pg = '8.23.1';
+    original['node_modules/pg'] = packages['node_modules/pg'];
+    assert.deepEqual(packages, original);
+    lock.packages['node_modules/pg'].version = '8.23.1';
+    assert.throws(() => pgFiles(manifest, lock), /projection/);
+});
+
+for (const nested of ['none', 'parser', 'driver']) test('PostgreSQL module resolution with nested ' + nested, t => {
+    const api = realpathSync(mkdtempSync(join(tmpdir(), 'm02-pg-resolve-')));
+    t.after(() => rmSync(api, { recursive: true, force: true }));
+    function stub(name, version) {
+        const dir = join(api, 'node_modules', name);
+        mkdirSync(dir, { recursive: true });
+        writeFileSync(join(dir, 'index.js'), '');
+        writeFileSync(join(dir, 'package.json'), JSON.stringify({ version }));
+    }
+    stub('@prisma/adapter-pg', '7.4.2');
+    stub('pg', '8.23.1');
+    stub('pg-connection-string', '2.14.1');
+    if (nested === 'none') {
+        assert.equal(verifyPgDriver(api, '8.23.1'), '8.23.1');
+        assert.throws(() => verifyPgDriver(api, '8.16.3'), assert.AssertionError);
+    } else if (nested === 'parser') {
+        stub('pg/node_modules/pg-connection-string', '2.14.1');
+        assert.throws(() => verifyPgDriver(api, '8.23.1'), /Nested PostgreSQL parser/);
+    } else {
+        stub('@prisma/adapter-pg/node_modules/pg', '8.23.1');
+        assert.throws(() => verifyPgDriver(api, '8.23.1'), /Nested PostgreSQL driver/);
+    }
+});

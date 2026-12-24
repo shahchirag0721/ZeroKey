@@ -1,6 +1,6 @@
 # ZeroKey V2 — Unified Rust Architecture, Verification and Execution Roadmap
 
-**Revision 10 · 24 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
+**Revision 11 · 24 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
 
 **Seedha status:** M01 verified aur closed hai. M02 mein Shared Rust Core, staged WASM bindings aur Windows native workflows ka substantial implementation hai, lekin M02 abhi **ACTIVE / HOLD** hai. M03–M12 planned hain; unka complete implementation claim nahi hai. Production readiness **HOLD** hai.
 
@@ -611,6 +611,8 @@ M02 Q07 and Q08 on modified `20fd9db`. The [invite and passkey scenarios](securi
 M02 Q07 and Q08 on modified `2d1204d`. [Preference and dependency evidence](security/zerokey-v2-milestone-02/PREFERENCES_RUNTIME.md) records a two-session correction and 156 local API observations. Axios 1.23.0 cleared one new frontend advisory. The 57 backend development findings and remaining release gates stay open. M02 remains ACTIVE / HOLD.
 
 M02 Q07 and Q08 on modified `5c3f5f9`. [Account lifecycle and runtime checks](security/zerokey-v2-milestone-02/ACCOUNT_LIFECYCLE.md) cover four new workflows across both engines and two Prisma versions. Development dependency updates, wider regression evidence, native instrumentation and operational acceptance remain open. M02 remains ACTIVE / HOLD.
+
+M02 Q07 and Q08 on modified `93f14d9`. [Session and driver checks](security/zerokey-v2-milestone-02/SESSION_DRIVER.md) cover logout, rotation and signed device actions in 84 local HTTP observations across three configurations. The pg 8.23.1 candidate stays test-only. Development dependencies and release gates remain open. Cloud testing is paused and M02 remains ACTIVE / HOLD.
 
 ### Ongoing update template
 

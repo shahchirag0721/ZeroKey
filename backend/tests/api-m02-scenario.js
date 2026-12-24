@@ -77,6 +77,9 @@ async function run(scenario, ...args) {
     const fixture = await assertScenarioTarget(prisma);
     const workflows = {
         revoked: tools => revoked(tools, args),
+        logout: tools => require('./fixtures/m02-session-lifecycle').logout({ ...tools, session }),
+        rotation: tools => require('./fixtures/m02-session-lifecycle').rotation({ ...tools, session }),
+        devices: tools => require('./fixtures/m02-session-lifecycle').devices({ ...tools, session }),
         cancellation: tools => require('./fixtures/m02-deletion-cancel')(tools),
         rollback: tools => require('./fixtures/m02-deletion-rollback')(tools),
         inflight: tools => require('./fixtures/m02-deletion-inflight')(tools),
@@ -111,7 +114,7 @@ async function run(scenario, ...args) {
         // PostgreSQL uses the default recovery verifier cost. The overlap
         // fixture can perform two real verifications inside one request.
         const recoveryScenario = fixture === 'postgresql' && ['cancellation', 'inflight'].includes(scenario);
-        const request = async (user, method, path, expected, body) => {
+        const request = async (user, method, path, expected, body, inspectHeaders) => {
             const url = new URL(path, origin);
             assert.equal(url.origin, origin);
             assert.ok(url.pathname.startsWith('/api/'));
@@ -119,13 +122,14 @@ async function run(scenario, ...args) {
                 method, headers: user.headers, body: JSON.stringify(body), redirect: 'error',
                 signal: AbortSignal.timeout(recoveryScenario && path.startsWith('/api/auth/') ? 45000 : 10000),
             });
-            const data = await response.json();
+            const data = response.status === 204 ? null : await response.json();
             calls++;
             if (response.status !== expected) {
                 console.error('Request', calls, method, 'expected', expected, 'received', response.status,
-                    /^[A-Z0-9_]+$/.test(data.code || '') ? data.code : '');
+                    /^[A-Z0-9_]+$/.test(data?.code || '') ? data.code : '');
             }
             assert.equal(response.status, expected);
+            inspectHeaders?.(response.headers);
             return data;
         };
         const result = await workflows[scenario]({ prisma, actor, request, grant: grantFixtureActions.bind(null, prisma) });

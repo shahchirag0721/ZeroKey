@@ -10,6 +10,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import sqliteFixture from '../backend/tests/fixtures/m02-projected-sqlite.cjs';
 import { checkoutFiles, checkoutRuntime } from './m02-api-projection.mjs';
+import { pgFiles, pgRuntime, verifyPgDriver } from './m02-pg-compat.mjs';
 import { localCheckoutLocks } from './m02-retained-locks.mjs';
 import { verifyGeneratedClient } from './m02-aligned-package.mjs';
 import { verifyInstalledTree } from './m02-installed-tree.mjs';
@@ -20,6 +21,9 @@ assert.equal(realpathSync(runtime), runtime);
 const args = process.argv.slice(2);
 const checkout = args[0] === '--checkout';
 if (checkout) args.shift();
+const pgCompat = args[0] === '--pg-compat';
+if (pgCompat) args.shift();
+assert.ok(!pgCompat || (checkout && args[0] !== '--sqlite'), 'Use --checkout --pg-compat for PostgreSQL only.');
 const sqlite = args[0] === '--sqlite';
 if (sqlite) args.shift();
 const [input, output, action, ...extra] = args;
@@ -46,14 +50,14 @@ function checkLocks(dir, expected) {
     assert.equal(hash(join(dir, 'package.json')), expected.manifestSHA256);
     assert.equal(hash(join(dir, 'package-lock.json')), expected.lockSHA256);
 }
-const graph = checkout ? checkoutRuntime : graphs['runtime-backend'];
+const graph = pgCompat ? pgRuntime : checkout ? checkoutRuntime : graphs['runtime-backend'];
 let checkoutInputs;
 if (checkout) {
     checkLocks(builder, {
         manifestSHA256: localCheckoutLocks.backend.packageManifestSha256,
         lockSHA256: localCheckoutLocks.backend.packageLockSha256,
     });
-    checkoutInputs = checkoutFiles(JSON.parse(readFileSync(join(builder, 'package.json'))),
+    checkoutInputs = (pgCompat ? pgFiles : checkoutFiles)(JSON.parse(readFileSync(join(builder, 'package.json'))),
         JSON.parse(readFileSync(join(builder, 'package-lock.json'))));
 } else {
     checkLocks(builder, graphs.backend);
@@ -75,7 +79,8 @@ source.push('crypto/policy/generated-v1.mjs', 'scripts/qualification-memory.cjs'
         'm02-retry-lifecycle.js', 'm02-secret-lifecycle.js', 'm02-member-lifecycle.js',
         'm02-invite-lifecycle.js', 'm02-closed-invites.js', 'm02-passkey-removal.js',
         'm02-preference-writes.js', 'm02-notice-preferences.js', 'm02-range-responses.js',
-        'm02-deletion-request.js', 'm02-deletion-cancel.js', 'm02-deletion-rollback.js', 'm02-deletion-inflight.js']
+        'm02-deletion-request.js', 'm02-deletion-cancel.js', 'm02-deletion-rollback.js', 'm02-deletion-inflight.js',
+        'm02-session-lifecycle.js']
         .map(name => 'backend/tests/fixtures/' + name));
 
 if (sqlite) source.push('backend/scripts/run-disposable-sqlite.js', 'backend/tests/fixtures/m02-projected-sqlite.cjs');
@@ -150,6 +155,7 @@ if (output) {
     for (const name of names) {
         assert.equal(JSON.parse(readFileSync(join(api, 'node_modules', name, 'package.json'))).version, client.version);
     }
+    if (checkout) evidence.pg = verifyPgDriver(api, pgCompat ? '8.23.1' : '8.16.3');
     if (sqlite) {
         const local = createRequire(join(api, 'package.json'));
         const adapter = createRequire(local.resolve('@prisma/adapter-better-sqlite3'));

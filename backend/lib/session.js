@@ -127,6 +127,26 @@ function getCsrfTokenFromRequest(req) {
     return safe;
 }
 
+// Call with the account lock held. Pair only the rows this transaction actually retired.
+async function revokeActiveSessions(tx, userId, selection, revokedAt = new Date()) {
+    const sessions = await tx.userSession.updateManyAndReturn({
+        where: { ...selection, userId, revokedAt: null, expiresAt: { gt: revokedAt } },
+        data: { revokedAt },
+        select: { id: true },
+    });
+    if (sessions.length) {
+        await tx.organizationSession.updateMany({
+            where: {
+                organizationMember: { userId },
+                sessionId: { in: sessions.map(row => row.id) },
+                revokedAt: null,
+            },
+            data: { status: 'revoked', revokedAt },
+        });
+    }
+    return sessions.length;
+}
+
 async function revokeCredentialSessions(tx, userId, keepSessionId) {
     const revokedAt = new Date();
     const otherSessions = keepSessionId ? { not: keepSessionId } : undefined;
@@ -147,6 +167,7 @@ async function revokeCredentialSessions(tx, userId, keepSessionId) {
 
 module.exports = {
     revokeCredentialSessions,
+    revokeActiveSessions,
     SESSION_COOKIE_NAME,
     CSRF_COOKIE_NAME,
     COOKIE_HEADER_MAX_LENGTH,

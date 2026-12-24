@@ -9954,7 +9954,7 @@ router.get('/:orgId/device-sessions', auth, async (req, res) => {
                     status,
                     createdAt: orgSession.createdAt,
                     expiresAt: session?.expiresAt || null,
-                    revokedAt: orgSession.revokedAt,
+                    revokedAt: orgSession.revokedAt || session?.revokedAt || null,
                     deviceId,
                 };
             })

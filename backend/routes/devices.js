@@ -3,6 +3,8 @@ const crypto = require('node:crypto');
 const express = require('express');
 const prisma = require('../prisma/client');
 const auth = require('../middleware/auth');
+const { lockAccountCryptography, VaultCryptographicConflict } = require('../lib/vaultRootProfiles');
+const { revokeActiveSessions } = require('../lib/session');
 const { logActivityEvent, getDeviceIdFromRequest } = require('../lib/activityLogger');
 
 const router = express.Router();
@@ -382,74 +384,52 @@ router.patch('/:id/trust', auth, requireSignedDeviceAssertion, async (req, res) 
     }
 });
 
+async function withCurrentDevice(req, work) {
+    const userId = req.user.user.id;
+    const sessionId = String(req.user.sessionId || '');
+    const deviceId = String(req.user.sessionDeviceId || '');
+    const binding = getDeviceIdFromRequest(req);
+    const expired = { code: 401, error: 'Session expired. Current session context missing.' };
+    if (!sessionId || !deviceId || !binding) return expired;
+    return prisma.$transaction(async tx => {
+        try {
+            await lockAccountCryptography(tx, userId);
+        } catch (error) {
+            if (error instanceof VaultCryptographicConflict) return expired;
+            throw error;
+        }
+        const now = new Date();
+        const current = await tx.userSession.findFirst({
+            where: { id: sessionId, userId, deviceId, revokedAt: null, expiresAt: { gt: now } },
+            select: { id: true },
+        });
+        if (!current || !await tx.userDevice.findFirst({
+            where: { id: deviceId, userId, deviceId: binding }, select: { id: true },
+        })) return expired;
+        return work(tx, { sessionId, deviceId, binding, now });
+    });
+}
+
 router.delete('/:id', auth, requireSignedDeviceAssertion, async (req, res) => {
     try {
         const userId = req.user.user.id;
-        const currentSessionId = String(req.user?.sessionId || '').trim();
-        const currentDeviceId = getDeviceIdFromRequest(req);
-        const currentSessionDeviceId = typeof req.user?.sessionDeviceId === 'string'
-            ? req.user.sessionDeviceId
-            : '';
-        if (!currentSessionId) {
-            return res.status(401).json({ error: 'Session expired. Current session context missing.' });
-        }
-
-        const device = await prisma.userDevice.findFirst({
-            where: {
-                id: req.params.id,
-                userId,
-            },
-        });
-        if (!device) {
-            return res.status(404).json({ error: 'Device not found' });
-        }
-
-        if ((currentDeviceId && device.deviceId === currentDeviceId) || (currentSessionDeviceId && device.id === currentSessionDeviceId)) {
-            return res.status(400).json({ error: 'Current device session cannot be terminated here.' });
-        }
-
-        const activeSessions = await prisma.userSession.findMany({
-            where: {
-                userId,
-                deviceId: device.id,
-                revokedAt: null,
-                expiresAt: { gt: new Date() },
-            },
-            select: {
-                id: true,
-            },
-        });
-        const sessionsToRevoke = activeSessions
-            .map((entry) => entry.id)
-            .filter((sessionId) => sessionId && sessionId !== currentSessionId);
-
-        if (sessionsToRevoke.length > 0) {
-            await prisma.userSession.updateMany({
-                where: {
-                    id: { in: sessionsToRevoke },
-                    userId,
-                    revokedAt: null,
-                },
-                data: {
-                    revokedAt: new Date(),
-                },
+        const result = await withCurrentDevice(req, async (tx, current) => {
+            const device = await tx.userDevice.findFirst({
+                where: { id: req.params.id, userId },
+                select: { id: true, deviceId: true, deviceNumber: true, label: true },
             });
-        }
-
-        const remainingActiveSessions = await prisma.userSession.count({
-            where: {
-                userId,
-                deviceId: device.id,
-                revokedAt: null,
-                expiresAt: { gt: new Date() },
-            },
+            if (!device) return { code: 404, error: 'Device not found' };
+            if (device.id === current.deviceId || device.deviceId === current.binding) {
+                return { code: 400, error: 'Current device session cannot be terminated here.' };
+            }
+            const revokedSessionCount = await revokeActiveSessions(tx, userId, {
+                deviceId: device.id, id: { not: current.sessionId },
+            }, current.now);
+            await tx.userDevice.delete({ where: { id: device.id, userId } });
+            return { device, revokedSessionCount };
         });
-
-        if (remainingActiveSessions < 1) {
-            await prisma.userDevice.delete({
-                where: { id: device.id },
-            }).catch(() => null);
-        }
+        if (result.error) return res.status(result.code).json({ error: result.error });
+        const { device, revokedSessionCount } = result;
 
         await logActivityEvent({
             userId,
@@ -462,14 +442,14 @@ router.delete('/:id', auth, requireSignedDeviceAssertion, async (req, res) => {
             req,
             metadata: {
                 deviceNumber: device.deviceNumber,
-                revokedSessionCount: sessionsToRevoke.length,
+                revokedSessionCount,
             },
         });
 
         return res.json({
             ok: true,
-            revokedSessionCount: sessionsToRevoke.length,
-            deviceRemoved: remainingActiveSessions < 1,
+            revokedSessionCount,
+            deviceRemoved: true,
         });
     } catch (error) {
         logFailure('[devices] revoke failed');
@@ -480,79 +460,25 @@ router.delete('/:id', auth, requireSignedDeviceAssertion, async (req, res) => {
 router.post('/revoke-remote', auth, requireSignedDeviceAssertion, async (req, res) => {
     try {
         const userId = req.user.user.id;
-        const currentSessionId = String(req.user?.sessionId || '').trim();
-        const currentDeviceId = getDeviceIdFromRequest(req);
-        const currentSessionDeviceId = typeof req.user?.sessionDeviceId === 'string'
-            ? req.user.sessionDeviceId
-            : '';
-        if (!currentSessionId) {
-            return res.status(401).json({ error: 'Session expired. Current session context missing.' });
-        }
-
-        const sessions = await prisma.userSession.findMany({
-            where: { userId },
-            select: {
-                id: true,
-                deviceId: true,
-                revokedAt: true,
-                expiresAt: true,
-            },
-        });
-
-        const now = Date.now();
-        const remoteSessionIds = sessions
-            .filter((session) => !session.revokedAt && session.expiresAt.getTime() > now)
-            .filter((session) => session.id !== currentSessionId)
-            .filter((session) => currentSessionDeviceId ? session.deviceId !== currentSessionDeviceId : true)
-            .map((session) => session.id);
-
-        if (remoteSessionIds.length === 0) {
-            return res.json({ ok: true, revokedCount: 0 });
-        }
-
-        await prisma.userSession.updateMany({
-            where: {
-                userId,
-                id: { in: remoteSessionIds },
-                revokedAt: null,
-            },
-            data: {
-                revokedAt: new Date(),
-            },
-        });
-
-        const activeDeviceRows = await prisma.userSession.findMany({
-            where: {
-                userId,
-                revokedAt: null,
-                expiresAt: { gt: new Date() },
-            },
-            select: { deviceId: true },
-        });
-        const activeDeviceIdSet = new Set(activeDeviceRows.map((entry) => String(entry.deviceId || '').trim()).filter(Boolean));
-        const allDevices = await prisma.userDevice.findMany({
-            where: { userId },
-            select: {
-                id: true,
-                deviceId: true,
-            },
-        });
-        const removableDeviceIds = allDevices
-            .filter((device) => {
-                if (currentSessionDeviceId && device.id === currentSessionDeviceId) return false;
-                if (currentDeviceId && device.deviceId === currentDeviceId) return false;
-                return !activeDeviceIdSet.has(device.id);
-            })
-            .map((device) => device.id);
-
-        if (removableDeviceIds.length > 0) {
-            await prisma.userDevice.deleteMany({
-                where: {
-                    userId,
-                    id: { in: removableDeviceIds },
-                },
+        const result = await withCurrentDevice(req, async (tx, current) => {
+            const revokedCount = await revokeActiveSessions(tx, userId, {
+                id: { not: current.sessionId },
+                OR: [{ deviceId: null }, { deviceId: { not: current.deviceId } }],
+            }, current.now);
+            if (!revokedCount) return { revokedCount };
+            const active = await tx.userSession.findMany({
+                where: { userId, revokedAt: null, expiresAt: { gt: current.now } },
+                select: { deviceId: true },
             });
-        }
+            const retained = new Set([current.deviceId, ...active.map(row => row.deviceId).filter(Boolean)]);
+            await tx.userDevice.deleteMany({
+                where: { userId, id: { notIn: [...retained] }, deviceId: { not: current.binding } },
+            });
+            return { revokedCount };
+        });
+        if (result.error) return res.status(result.code).json({ error: result.error });
+        const { revokedCount } = result;
+        if (!revokedCount) return res.json({ ok: true, revokedCount });
 
         await logActivityEvent({
             userId,
@@ -563,13 +489,13 @@ router.post('/revoke-remote', auth, requireSignedDeviceAssertion, async (req, re
             targetLabel: 'All remote sessions',
             req,
             metadata: {
-                revokedCount: remoteSessionIds.length,
+                revokedCount,
             },
         });
 
         return res.json({
             ok: true,
-            revokedCount: remoteSessionIds.length,
+            revokedCount,
         });
     } catch (error) {
         logFailure('[devices] revoke remote failed');

@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 logout, session rotation and signed devices - 2026-12-24
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud testing paused. M03 has not started. [Local results](TEST_RESULTS.md#m02-session-lifecycle-and-pg-compatibility) and [scope](docs/security/zerokey-v2-milestone-02/SESSION_DRIVER.md).
+
+| Finding | Local evidence | Outstanding work |
+| --- | --- | --- |
+| Failed logout and device removal returned success | Database failures roll back. Signed actions now count committed personal revocations. | Concurrent device operations and browser sign-out behavior |
+| Inconsistent personal and organization session history | Linked sessions retire in the same transaction. The roster preserves prior timestamps and reads legacy rows. | Wider role and organization coverage |
+| PostgreSQL driver prerequisite | Both isolated driver versions passed 28 PostgreSQL requests each with Prisma 7.4.2. | Aligned toolchain, 57 previously recorded development IDs, release packaging and independent acceptance |
+
 ### M02 account lifecycle and runtime dependencies - 2026-12-24
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud testing paused. M03 has not started. [Verified behavior](TEST_RESULTS.md#m02-account-scheduling-and-dependency-verification) and [case details](docs/security/zerokey-v2-milestone-02/ACCOUNT_LIFECYCLE.md).
