@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## M02 recovery and rotation consistency
+
+25 December 2026 IST, modified `bb58646`. [Steps and observations](docs/security/zerokey-v2-milestone-02/RECOVERY_READBACK.md) and [local evidence](docs/security/zerokey-v2-milestone-02/RECOVERY_READBACK_RESULTS.json).
+
+- Before the fix, two stale unlocks and three stale updates received 200 on SQLite. After the fix the unlocks failed without issuing a challenge. Reset and both rotations returned 409 and retained the separate migration. Fresh requests and historical bcrypt migration passed.
+- The Node-hosted Login caller completed recovery after a lost acknowledgement and rejected a changed reply in a second run. Each run preserved the root and posted one reset. Both prior sessions were revoked.
+- 39 HTTP requests across six existing routes included 28 new-case observations and 11 affected prior checks. Eleven syntax checks and the security regression passed. No cloud, browser, native sanitizer or live execution.
+
 ## M02 Settings upgrade and lost responses
 
 25 December 2026 IST, modified `5e47e8c`. [Reproduction and limits](docs/security/zerokey-v2-milestone-02/SETTINGS_READBACK.md) and [results](docs/security/zerokey-v2-milestone-02/SETTINGS_READBACK_RESULTS.json).

@@ -193,12 +193,18 @@ async function validateRecoveryCredential(user, recoverySecret, { upgrade = true
         };
     }
 
+    let verifiedRecoveryHash = user.recoveryHash;
     if (upgrade && isBcryptHash(user.recoveryHash)) {
-        await upgradeUserVerifierHash(user.id, 'recoveryHash', user.recoveryHash, recoveryHashing.hashRecoveryVerifier(resolvedRecoverySecret));
+        // Only our successful conditional migration may replace the verified snapshot.
+        const migration = recoveryHashing.hashRecoveryVerifier(resolvedRecoverySecret);
+        if (await upgradeUserVerifierHash(user.id, 'recoveryHash', user.recoveryHash, migration)) {
+            verifiedRecoveryHash = await migration;
+        }
     }
 
     return {
         valid: true,
+        verifiedRecoveryHash,
         resolvedRecoverySecret,
     };
 }
@@ -452,6 +458,24 @@ function buildKdfMaterialResponse(material, keyEnvelope = null) {
         rootGeneration: material.rootGeneration,
         ...profiles,
     };
+}
+
+// Call only after locking this account. A migration may update either
+// record without changing the key version or root generation.
+function requireUnchangedVaultProfile(current, previous) {
+    if (!current || !isDeepStrictEqual(current.kdfMaterial, previous.kdfMaterial)
+        || !isDeepStrictEqual(current.keyEnvelope, previous.keyEnvelope)) {
+        throw new VaultCryptographicConflict();
+    }
+}
+
+async function recheckLockedVaultProfile(tx, previous) {
+    const current = await tx.user.findUnique({
+        where: { id: previous.id },
+        select: { passwordHash: true, recoveryHash: true, kdfMaterial: true, keyEnvelope: true },
+    });
+    requireUnchangedVaultProfile(current, previous);
+    return current;
 }
 
 function requirePersistedVaultProfile(saved, envelope, expected, expectedEnvelope) {
@@ -1014,11 +1038,14 @@ async function createLoginTwoFactorChallenge(user, req) {
     }));
 }
 
-async function createRecoveryResetChallenge(userId, req) {
+async function createRecoveryResetChallenge(user, verifiedRecoveryHash, req) {
+    const userId = user.id;
     await cleanupExpiredTwoFactorChallenges(userId);
     return prisma.$transaction(async tx => {
         await lockAccountCryptography(tx, userId);
         if ((await getAccountDeletionState(tx, userId)).exists) return null;
+        const current = await recheckLockedVaultProfile(tx, user);
+        if (current.recoveryHash !== verifiedRecoveryHash) throw new VaultCryptographicConflict();
         return tx.loginTwoFactorChallenge.create({
             data: {
                 userId,
@@ -1591,12 +1618,7 @@ router.post('/kdf/profile/upgrade', auth, requireStepUp('upgrade_kdf_profile'), 
                 throw new VaultCryptographicConflict();
             }
             checkExpectedCryptographicState(current.kdfMaterial, expectedKeyVersion, expectedRootGeneration, true);
-            // The approved target and recovery wrap came from the preflight
-            // rows. A migration can change either without bumping keyVersion.
-            if (!isDeepStrictEqual(current.kdfMaterial, kdfMaterial)
-                || !isDeepStrictEqual(current.keyEnvelope, keyEnvelope)) {
-                throw new VaultCryptographicConflict();
-            }
+            requireUnchangedVaultProfile(current, user);
             const writtenMaterial = await tx.userKdfMaterial.update({
                 where: { userId, keyVersion: expectedKeyVersion },
                 data: {
@@ -2637,7 +2659,7 @@ router.post('/recovery/unlock', async (req, res) => {
                 error: 'Account deletion is scheduled. Cancel deletion request first, then recover password.',
             });
         }
-        const recoveryResetChallenge = await createRecoveryResetChallenge(user.id, req);
+        const recoveryResetChallenge = await createRecoveryResetChallenge(user, verification.verifiedRecoveryHash, req);
         if (!recoveryResetChallenge) {
             return res.status(403).json({ error: 'Account deletion is scheduled. Access is locked.' });
         }
@@ -2836,6 +2858,7 @@ router.post('/recovery/reset', async (req, res) => {
         phase = 'profile transaction';
         const updated = await timedRecoveryPhase('reset_transaction', () => prisma.$transaction(async (tx) => {
             await timedRecoveryPhase('reset_lock_query', () => lockAccountCryptography(tx, user.id));
+            await recheckLockedVaultProfile(tx, user);
             await consumeAuthChallenge(tx.loginTwoFactorChallenge, challengeValidation.challengeId);
             const updatedUser = await tx.user.updateMany({
                 where: { id: user.id, passwordHash: user.passwordHash, recoveryHash: user.recoveryHash },
@@ -3093,6 +3116,7 @@ router.post('/master-key/rotate', auth, requireStepUp('rotate_master_key'), asyn
         const passwordHash = await hashAuthVerifier(newPassword);
         const updated = await prisma.$transaction(async (tx) => {
             await lockAccountCryptography(tx, userId);
+            await recheckLockedVaultProfile(tx, user);
             const updatedUser = await tx.user.updateMany({
                 where: { id: userId, passwordHash: user.passwordHash },
                 data: { passwordHash },
@@ -3243,8 +3267,8 @@ router.post('/vault-root-key/rotate', auth, requireStepUp('rotate_vault_root_key
         }
         const updated = await prisma.$transaction(async (tx) => {
             await lockAccountCryptography(tx, userId);
-            const current = await tx.user.findUnique({ where: { id: userId }, include: { kdfMaterial: true } });
-            if (!current?.kdfMaterial || current.passwordHash !== user.passwordHash) throw new VaultCryptographicConflict();
+            const current = await recheckLockedVaultProfile(tx, user);
+            if (current.passwordHash !== user.passwordHash) throw new VaultCryptographicConflict();
             checkExpectedCryptographicState(current.kdfMaterial, expectedKeyVersion, expectedRootGeneration, true);
             const vaultItems = await tx.vaultPassword.findMany({
                 where: { userId },

@@ -100,6 +100,12 @@ async function run(scenario, ...args) {
             const { runSettingsReadback } = await import('../../frontend/scripts/fixtures/m02-settings-readback.mjs');
             return runSettingsReadback(tools);
         },
+        recoveryreadback: async tools => {
+            const { runRecoveryReadback } = await import('../../frontend/scripts/fixtures/m02-recovery-readback.mjs');
+            return runRecoveryReadback(tools);
+        },
+        unlockconflict: tools => require('./fixtures/m02-unlock-conflict')(tools),
+        wrapconflict: tools => require('./fixtures/m02-wrap-conflict')(tools),
         profileconflict: tools => require('./fixtures/m02-profile-conflict')(tools),
         profilehistory: tools => require('./fixtures/m02-profile-readback').profilehistory(tools),
         invitescope: tools => require('./fixtures/m02-invite-scope').invitescope(tools),
@@ -134,7 +140,7 @@ async function run(scenario, ...args) {
         };
         // PostgreSQL uses the default recovery verifier cost. The overlap
         // fixture can perform two real verifications inside one request.
-        const recoveryScenario = fixture === 'postgresql' && ['cancellation', 'inflight'].includes(scenario);
+        const recoveryScenario = fixture === 'postgresql' && ['cancellation', 'inflight', 'wrapconflict', 'unlockconflict', 'recoveryreadback'].includes(scenario);
         const request = async (user, method, path, expected, body, inspectHeaders) => {
             const url = new URL(path, origin);
             assert.equal(url.origin, origin);

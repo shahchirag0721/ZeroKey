@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 recovery and rotation consistency - 2026-12-25
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-recovery-and-rotation-consistency) and [scope and review](docs/security/zerokey-v2-milestone-02/RECOVERY_READBACK.md).
+
+| Finding | Local verification | Remaining work |
+| --- | --- | --- |
+| Q07 recovery challenge · high priority | Locked profile and verifier checks prevent stale issuance. A verified conditional bcrypt migration succeeds. | Further cancellation and real lifecycle coverage |
+| Q07 reset and both rotations · medium priority | Revalidated stored rows before writes. Intervening migrations survived each 409 and fresh retry. | Nonempty vault rotation under contention and broader roles |
+| Q05–Q08 Login recovery integration | One reset after a lost acknowledgement. A changed readback was rejected. Shared launcher verified package identity and location. | Browser and device checks, builder advisories and independent release review |
+
 ### M02 conditional upgrade and Settings integration - 2026-12-25
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-settings-upgrade-and-lost-responses) and [review](docs/security/zerokey-v2-milestone-02/SETTINGS_READBACK.md).

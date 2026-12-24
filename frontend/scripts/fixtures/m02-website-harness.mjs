@@ -1,13 +1,15 @@
-// Shared by the focused metadata and Settings tests. All assets stay local.
+// Shared by the profile, Settings and Login recovery tests. All assets stay local.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, readdir, realpath } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Worker as NodeWorker } from 'node:worker_threads';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
-export async function buildWebsiteFixture(rust, settings = false) {
+export async function buildWebsiteFixture(rust, client) {
+    assert.ok(client === undefined || client === 'settings' || client === 'recovery');
     const root = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
     const runtime = join(root, '..', 'runtime');
     const output = await mkdtemp(join(runtime, 'm02-website-profile-'));
@@ -16,18 +18,21 @@ export async function buildWebsiteFixture(rust, settings = false) {
     const lock = await readFile(join(root, 'package-lock.json'));
     const manifest = JSON.parse(lock);
     // The legacy checkout may contain older installed packages. Resolve the
-    // Settings graph and Vite itself from the isolated, lock-matched install.
-    const dependencies = settings ? join(runtime, 'm02-settings-deps-' + sha(lock).slice(0, 16)) : root;
+    // client graph and Vite itself from the isolated, lock-matched install.
+    const dependencies = client ? join(runtime, 'm02-settings-deps-' + sha(lock).slice(0, 16)) : root;
     assert.equal(await realpath(dependencies), dependencies);
-    if (settings) {
+    if (client) {
         for (const name of ['package-lock.json', 'package.json']) {
             assert.ok((await readFile(join(dependencies, name))).equals(await readFile(join(root, name))));
         }
     }
     const versions = {};
-    for (const name of ['vite', 'esbuild', '@noble/hashes', ...(settings ? ['axios'] : [])]) {
+    for (const name of ['vite', 'esbuild', '@noble/hashes', ...(client ? ['axios'] : [])]) {
         const key = 'node_modules/' + name;
-        const meta = JSON.parse(await readFile(join(dependencies, key, 'package.json')));
+        const directory = join(dependencies, key);
+        assert.equal(await realpath(directory), directory, 'Package resolved outside the selected install');
+        const meta = JSON.parse(await readFile(join(directory, 'package.json')));
+        assert.equal(meta.name, name);
         assert.equal(meta.version, manifest.packages[key].version);
         versions[name] = meta.version;
     }
@@ -40,8 +45,8 @@ export async function buildWebsiteFixture(rust, settings = false) {
     const loaded = new Set();
     await build({
         resolve: { alias: { '@': join(root, 'src') }, dedupe: ['axios', '@noble/hashes'] },
-        plugins: settings ? [{
-            name: 'm02-check-settings-dependencies',
+        plugins: client ? [{
+            name: 'm02-check-client-dependencies',
             moduleParsed({ id }) {
                 const path = id.replaceAll('\\', '/');
                 if (!path.includes('/node_modules/')) return;
@@ -57,13 +62,13 @@ export async function buildWebsiteFixture(rust, settings = false) {
         build: {
             outDir: output, emptyOutDir: false, modulePreload: false, assetsInlineLimit: 0,
             rollupOptions: {
-                input: join(root, settings ? 'scripts/fixtures/m02-settings-entry.mjs' : 'scripts/fixtures/m02-website-entry.mjs'),
+                input: join(root, client ? 'scripts/fixtures/m02-' + client + '-entry.mjs' : 'scripts/fixtures/m02-website-entry.mjs'),
                 preserveEntrySignatures: 'strict',
                 output: { entryFileNames: 'entry.mjs', chunkFileNames: 'assets/[name]-[hash].mjs' },
             },
         },
     });
-    if (settings) assert.deepEqual([...loaded].sort(), ['@noble/hashes', 'axios']);
+    if (client) assert.deepEqual([...loaded].sort(), ['@noble/hashes', 'axios']);
     const assets = await readdir(output, { recursive: true });
     const hashes = {};
     for (const path of assets.sort()) {
@@ -88,15 +93,28 @@ export async function buildWebsiteFixture(rust, settings = false) {
         assert.doesNotMatch(await readFile(join(output, 'entry.mjs'), 'utf8'), /personal-vault-readback|websiteRustReadback|vaultReadbackWorker/);
     }
     const built = { rust, output, versions, hashes, wasm, worker };
-    if (!settings) built.app = await import(pathToFileURL(join(output, 'entry.mjs')));
+    if (!client) built.app = await import(pathToFileURL(join(output, 'entry.mjs')));
     return built;
 }
 
-// Run Vite separately so the Settings test can release the bundler before
-// deriving keys or starting the verification worker.
+// Each child starts with no application configuration and exits before any
+// key derivation or readback worker starts in the parent.
+export async function buildClientFixture(client) {
+    assert.ok(['settings', 'recovery'].includes(client));
+    const builder = fileURLToPath(import.meta.url);
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
+        /^(?:PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|SYSTEMDRIVE|COMSPEC|PATHEXT)$/i.test(name)));
+    const built = JSON.parse(execFileSync(process.execPath, ['--max-old-space-size=192', builder, '--' + client], {
+        encoding: 'utf8', env: { ...env, GOMAXPROCS: '1' }, timeout: 60000, windowsHide: true,
+    }));
+    const { output } = built;
+    const app = await import(pathToFileURL(join(output, 'entry.mjs')));
+    return { built, app };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-    assert.deepEqual(process.argv.slice(2), ['--settings']);
-    console.log(JSON.stringify(await buildWebsiteFixture(true, true)));
+    assert.ok(process.argv.length === 3 && ['--settings', '--recovery'].includes(process.argv[2]));
+    console.log(JSON.stringify(await buildWebsiteFixture(true, process.argv[2].slice(2))));
 }
 
 export function attachReadbackWorker({ rust, output, wasm, worker }) {

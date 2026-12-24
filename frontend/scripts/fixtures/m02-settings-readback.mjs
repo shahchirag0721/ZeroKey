@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { basename, join } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { basename } from 'node:path';
 import target from '../../../backend/tests/fixtures/m02-target.js';
 import verifier from '../../../backend/lib/secretHash.js';
 import { matchesVaultProfileReadback } from '../../../backend/lib/vaultProfileContract.mjs';
-import { attachReadbackWorker } from './m02-website-harness.mjs';
+import { attachReadbackWorker, buildClientFixture } from './m02-website-harness.mjs';
 
 // Exercise the Settings caller, compiled worker, real loopback HTTP handlers and
 // disposable store in one operation. No secrets or records leave this process
@@ -24,14 +22,8 @@ export async function runSettingsReadback(tools) {
 async function exerciseSettings({ prisma, actor, grant, request }) {
     const database = await target.assertScenarioTarget(prisma);
     const changedReply = database === 'postgresql';
-    const builder = fileURLToPath(new URL('./m02-website-harness.mjs', import.meta.url));
-    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
-        /^(?:PATH|SYSTEMROOT|WINDIR|TEMP|TMP|TMPDIR|HOME|USERPROFILE|LOCALAPPDATA|APPDATA|SYSTEMDRIVE|COMSPEC|PATHEXT)$/i.test(name)));
-    const built = JSON.parse(execFileSync(process.execPath, ['--max-old-space-size=192', builder, '--settings'], {
-        encoding: 'utf8', env: { ...env, GOMAXPROCS: '1' }, timeout: 60000, windowsHide: true,
-    }));
+    const { built, app } = await buildClientFixture('settings');
     const { output, versions, hashes } = built;
-    const app = await import(pathToFileURL(join(output, 'entry.mjs')));
     const owner = await actor('settings-upgrade');
     const where = { userId: owner.userId };
     const phrase = '  Synthetic e\u0301 \u9375 \u{1f511}\u3000';

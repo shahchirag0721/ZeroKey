@@ -1,0 +1,305 @@
+{
+  "base": "bb586464f3dacd3fe472c2a86a4709a2dcdc35d6",
+  "modified": true,
+  "dateIST": "2026-12-25",
+  "platform": "Windows x64",
+  "npm": "10.9.3",
+  "postgresql": "16.12",
+  "approvedPush": {
+    "parent": "5e47e8c155a05f2a7b92ab3caceb2aaf5ade194d",
+    "m02": "bb586464f3dacd3fe472c2a86a4709a2dcdc35d6",
+    "main": "a54913591db6adae400fb5f35ab6ba540c37b7ef",
+    "files": 17,
+    "tree": "4f1cea7befdd96120cba1b6f0fa8c4419cf59fe2",
+    "fastForward": true
+  },
+  "scope": "Local synthetic requests over loopback. Controlled interleaving of writes. Browser APIs simulated with Node worker threads. Counters include expected 4xx responses. The Settings and KDF regression rows cover changed shared code.",
+  "excluded": [
+    "Initial SQLite stale reset and both rotations returned 200 instead of 409",
+    "Two stale SQLite unlocks returned 200 instead of 400 before the fix",
+    "Initial SQLite recovery readback test looked for a consumed challenge after the next unlock had pruned it. Corrected observation order."
+  ],
+  "runs": [
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "unlockconflict",
+      "calls": 3,
+      "blocked": 0,
+      "historicalRehash": true,
+      "staleUnlocksRejected": 2,
+      "staleChallenges": 0
+    },
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "wrapconflict",
+      "calls": 7,
+      "blocked": 0,
+      "staleRejected": 3,
+      "migrationPreserved": 3,
+      "freshCommits": 3,
+      "challengePreservedThenConsumed": true
+    },
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "profileconflict",
+      "calls": 8,
+      "blocked": 0,
+      "interveningWritesPreserved": 4,
+      "committed": 1,
+      "staleRejected": 1
+    },
+    {
+      "dir": "runtime/m02-api-runtime-Yl8dd2",
+      "node": "24.23.0",
+      "prisma": "7.10.1",
+      "pg": "8.23.1",
+      "postgresqlScratch": "m02-pg-api-fd2bf56591a942e9aa949129974f4503",
+      "fixture": "postgresql",
+      "scenario": "unlockconflict",
+      "calls": 3,
+      "blocked": 0,
+      "historicalRehash": true,
+      "staleUnlocksRejected": 2,
+      "staleChallenges": 0
+    },
+    {
+      "dir": "runtime/m02-api-runtime-Yl8dd2",
+      "node": "24.23.0",
+      "prisma": "7.10.1",
+      "pg": "8.23.1",
+      "postgresqlScratch": "m02-pg-api-8b1861aafacc4961ae6e4242d3792349",
+      "fixture": "postgresql",
+      "scenario": "wrapconflict",
+      "calls": 7,
+      "blocked": 0,
+      "staleRejected": 3,
+      "migrationPreserved": 3,
+      "freshCommits": 3,
+      "challengePreservedThenConsumed": true
+    },
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "recoveryreadback",
+      "calls": 4,
+      "blocked": 0,
+      "lostAcknowledgement": true,
+      "changedReply": false,
+      "resetPosts": 1,
+      "unlockPosts": 3,
+      "rootPreserved": true,
+      "challengeConsumedThenPruned": true,
+      "activeSessions": 0,
+      "oldRecoveryRejected": true,
+      "accepted": true,
+      "workerPhases": [
+        0,
+        1
+      ],
+      "workersStopped": 1,
+      "stage": "m02-website-profile-ovN8ho",
+      "versions": {
+        "vite": "7.3.8",
+        "esbuild": "0.27.2",
+        "@noble/hashes": "2.0.1",
+        "axios": "1.23.0"
+      },
+      "hashes": {
+        "argon2Worker-CE7CdPKd.js": "66606ef07400f26ac93857010651ade0ea3a37d3dac9129da1b6d3107077d952",
+        "m02-recovery-entry-UQO8CiM6.mjs": "142e1aaed0a56d768e3347f302857b0f46831408638d23dc03337d907c7c3d29",
+        "no-simd-ByNQZFmN.wasm": "1f16d8de5a6d8a3a4fad5885c4784f57713d3626fd7d55f852fd79ecadbc4f8e",
+        "openPgpArgon2id-CnxGBrnr.js": "525f8c426f0211480e711840d756cacaaa2a494b2819acfa509346885bef635b",
+        "personal-vault-readback-k1rVmGZv.wasm": "749652d5faa0f640927f53a93a4c4a9adb1343ac613f95ab34cb4513c8e134f1",
+        "simd-D3K7xn2B.wasm": "50647e10fc8e0adba4f60726f3f0d77db0e3c73516b05a83ad10390b3a8b4b0e",
+        "vaultReadbackWorker-6tzpAuk6.js": "5deccd8aefcbef54e9468da1573753019c02efa299eaa3d2e533aa63de8ff609",
+        "websiteRustReadback-BmtwafbG.mjs": "eea7325d4ca85e8adf971a7061da17fe8ff62f9858c041fdfa044e1b5083a1ff",
+        "entry.mjs": "0bf8867abbe47db4f31464b4a19fc608269db1242115a5fed4901b742de2b80f"
+      },
+      "browser": false
+    },
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "pg": "8.16.3",
+      "postgresqlScratch": "m02-pg-api-4af32f29718240b3a092d4b9e8fb4319",
+      "fixture": "postgresql",
+      "scenario": "recoveryreadback",
+      "calls": 4,
+      "blocked": 0,
+      "lostAcknowledgement": true,
+      "changedReply": true,
+      "resetPosts": 1,
+      "unlockPosts": 3,
+      "rootPreserved": true,
+      "challengeConsumedThenPruned": true,
+      "activeSessions": 0,
+      "oldRecoveryRejected": true,
+      "accepted": false,
+      "workerPhases": [
+        0
+      ],
+      "workersStopped": 1,
+      "stage": "m02-website-profile-ZpPlXv",
+      "versions": {
+        "vite": "7.3.8",
+        "esbuild": "0.27.2",
+        "@noble/hashes": "2.0.1",
+        "axios": "1.23.0"
+      },
+      "hashes": {
+        "argon2Worker-CE7CdPKd.js": "66606ef07400f26ac93857010651ade0ea3a37d3dac9129da1b6d3107077d952",
+        "m02-recovery-entry-UQO8CiM6.mjs": "142e1aaed0a56d768e3347f302857b0f46831408638d23dc03337d907c7c3d29",
+        "no-simd-ByNQZFmN.wasm": "1f16d8de5a6d8a3a4fad5885c4784f57713d3626fd7d55f852fd79ecadbc4f8e",
+        "openPgpArgon2id-CnxGBrnr.js": "525f8c426f0211480e711840d756cacaaa2a494b2819acfa509346885bef635b",
+        "personal-vault-readback-k1rVmGZv.wasm": "749652d5faa0f640927f53a93a4c4a9adb1343ac613f95ab34cb4513c8e134f1",
+        "simd-D3K7xn2B.wasm": "50647e10fc8e0adba4f60726f3f0d77db0e3c73516b05a83ad10390b3a8b4b0e",
+        "vaultReadbackWorker-6tzpAuk6.js": "5deccd8aefcbef54e9468da1573753019c02efa299eaa3d2e533aa63de8ff609",
+        "websiteRustReadback-BmtwafbG.mjs": "eea7325d4ca85e8adf971a7061da17fe8ff62f9858c041fdfa044e1b5083a1ff",
+        "entry.mjs": "0bf8867abbe47db4f31464b4a19fc608269db1242115a5fed4901b742de2b80f"
+      },
+      "browser": false
+    },
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "settingsreadback",
+      "calls": 3,
+      "blocked": 0,
+      "lostAcknowledgement": true,
+      "changedReply": false,
+      "posts": 1,
+      "statusReads": 2,
+      "cacheWrites": 1,
+      "verifiedRecovery": true,
+      "workerPhases": [
+        0,
+        1
+      ],
+      "workersStopped": 1,
+      "target": {
+        "memoryKib": 65536,
+        "iterations": 3,
+        "parallelism": 1
+      },
+      "stage": "m02-website-profile-gpQDe0",
+      "versions": {
+        "vite": "7.3.8",
+        "esbuild": "0.27.2",
+        "@noble/hashes": "2.0.1",
+        "axios": "1.23.0"
+      },
+      "hashes": {
+        "argon2Worker-CE7CdPKd.js": "66606ef07400f26ac93857010651ade0ea3a37d3dac9129da1b6d3107077d952",
+        "m02-settings-entry-CXf39PRn.mjs": "1f3dff88ef636861c026762093f55369ce3617e98983b93c8dc51edef576bf0c",
+        "no-simd-ByNQZFmN.wasm": "1f16d8de5a6d8a3a4fad5885c4784f57713d3626fd7d55f852fd79ecadbc4f8e",
+        "openPgpArgon2id-CnxGBrnr.js": "525f8c426f0211480e711840d756cacaaa2a494b2819acfa509346885bef635b",
+        "personal-vault-readback-k1rVmGZv.wasm": "749652d5faa0f640927f53a93a4c4a9adb1343ac613f95ab34cb4513c8e134f1",
+        "simd-D3K7xn2B.wasm": "50647e10fc8e0adba4f60726f3f0d77db0e3c73516b05a83ad10390b3a8b4b0e",
+        "vaultReadbackWorker-6tzpAuk6.js": "5deccd8aefcbef54e9468da1573753019c02efa299eaa3d2e533aa63de8ff609",
+        "websiteRustReadback-B0mMvHYm.mjs": "8d4218c576f9f4d885636c64aa2669b703d2f0d24d75e367233d052f2dc06777",
+        "entry.mjs": "4462b4215dc02490535d06e4e1386d66085d65a01909a1939d3b02938226cede"
+      },
+      "browser": false
+    }
+  ],
+  "aligned": {
+    "sourceFiles": 128,
+    "sourceSHA256": "687dcdf0b879185c8cf735991be6f88628d3526d387599599fb613839a9f41b0",
+    "prisma": "7.10.1",
+    "runtimeLockSHA256": "e9af4e0eac027789828b998447481812cfba6225069ad4f5867deeb8713223a3",
+    "packages": 95,
+    "postgresOnly": true,
+    "generatedOnly": {
+      "generatedClients": 1,
+      "runtimeUtils": "7.10.1",
+      "callers": 3
+    },
+    "pg": "8.23.1",
+    "dir": "runtime/m02-api-runtime-Yl8dd2",
+    "node": "24.23.0",
+    "binarySHA256": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25",
+    "manifestSHA256": "00146f69064675e040398cba36c8dae90d77df1d361310ecf1f670e9722b24ea",
+    "lockSHA256": "e9af4e0eac027789828b998447481812cfba6225069ad4f5867deeb8713223a3"
+  },
+  "frontend": {
+    "dir": "runtime/m02-settings-deps-e4eb345e820f5a18",
+    "manifestSHA256": "6da34201481ef2f5c2bcbc012098a13742226fd31e28d4abc7840d9e7deadd0e",
+    "lockSHA256": "e4eb345e820f5a1871121d3332a51834aae8e81a52df78117e9c9f593fd3d567",
+    "installedVersionsMatched": 532
+  },
+  "checks": {
+    "syntax": 11,
+    "securityAuditRegression": "passed",
+    "alignedNpmCiOffline": "passed",
+    "alignedNpmLsOffline": "passed",
+    "newAdvisoryScan": false,
+    "cloud": false,
+    "browser": false,
+    "load": false,
+    "nativeSanitizers": false,
+    "releasePackage": false,
+    "postgresqlShutdownChecks": 3
+  },
+  "patchFiles": [
+    {
+      "path": "backend/routes/auth.js",
+      "sha256": "8be5c0f0bfff36005512af04e4060b082640cf5489e6b2a5f4d17974f74b35e9"
+    },
+    {
+      "path": "backend/scripts/run-disposable-sqlite.js",
+      "sha256": "026292f7350165303849c4274905fd26894c00f8bd435da49381f8593f1216dd"
+    },
+    {
+      "path": "backend/tests/api-m02-scenario.js",
+      "sha256": "a06214dc148a1658fccf29d875b236c236b931d44be6cb447fb4429e8489592f"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-unlock-conflict.js",
+      "sha256": "72813946ed060673fac3a2475a64a140bfdc9b1c1aba73ecb457dbab5606d6bf"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-wrap-conflict.js",
+      "sha256": "f396fa7088080d3eed960e38817684c0e3cbd3b63389d75ff0f0b08848c09840"
+    },
+    {
+      "path": "backend/tests/secret-rotation-postgresql-check.js",
+      "sha256": "77a85959e4c0bcbdb110c82231d8393107311af975d73ea788bec182da5ae93e"
+    },
+    {
+      "path": "frontend/scripts/fixtures/m02-recovery-entry.mjs",
+      "sha256": "20a3d9f209f42b096a01151371e80e75771c75b1b432eedff775d9c1c7d33e0f"
+    },
+    {
+      "path": "frontend/scripts/fixtures/m02-recovery-readback.mjs",
+      "sha256": "abc978de2a50b2a26d4fab3bc5385c0a8313c1b311acd44749460abd093036ce"
+    },
+    {
+      "path": "frontend/scripts/fixtures/m02-settings-readback.mjs",
+      "sha256": "cdaa2aa404485738f37c329fd64841f3fe4a0035b3815e12890fa4e18e09826a"
+    },
+    {
+      "path": "frontend/scripts/fixtures/m02-website-harness.mjs",
+      "sha256": "bdcc464e7b16167fc268ccf8bd853ba2608687ff2115878966c949b8807c6784"
+    },
+    {
+      "path": "scripts/prepare-m02-api-runtime.mjs",
+      "sha256": "1a7a44e928e106a74a2cb71b8bc563d3b7f7f1c4b432330418b64535d368a8a5"
+    }
+  ],
+  "matrixHttpCalls": 39,
+  "sharedCodeRegressionCalls": 11
+}
