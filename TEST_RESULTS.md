@@ -1,5 +1,12 @@
 # ZeroKey verification results
 
+## M02 device history and reviewed package checks
+
+24 December 2026 IST, modified `bd1dc0f`. [Scope and reproduction](docs/security/zerokey-v2-milestone-02/DEVICE_HISTORY.md) and [execution record](docs/security/zerokey-v2-milestone-02/DEVICE_HISTORY_RESULTS.json).
+
+- A historical untrusted device incorrectly displayed as trusted after another device generated 1,000 more recent decisions. Four local configurations passed five requests each after the fix. Both disposable PostgreSQL clusters stopped.
+- The previous snapshot helper accepted matching changes to build metadata. The new guards rejected those changes, a different runtime lock and a synthetic SQLite binding. Six focused unit cases passed. The retained backend and frontend installs contained 132 and 200 packages. Both the aligned preflight and retained paired package passed the new resolution checks.
+
 ## M02 session overlap and aligned PostgreSQL results
 
 24 December 2026 IST, modified `db44dbb`. [Scenarios and reproduction](docs/security/zerokey-v2-milestone-02/SESSION_OVERLAP.md) and [observations](docs/security/zerokey-v2-milestone-02/SESSION_OVERLAP_RESULTS.json).

@@ -48,11 +48,16 @@ function checkPlatform() {
     assert.equal(process.version, 'v22.18.0');
 }
 
-function installBinding(source, api) {
-    assertStage(api);
+function reviewedBinding(source) {
     checkPlatform();
     const data = bytes(binding(source));
     assert.equal(digest(data), bindingSHA256, 'Unexpected SQLite binding.');
+    return data;
+}
+
+function installBinding(source, api) {
+    assertStage(api);
+    const data = reviewedBinding(source);
     // Stage only into a fresh script-free installation. Never replace an existing build.
     const parent = driver(api);
     assert.equal(fs.realpathSync(parent), parent);
@@ -78,4 +83,4 @@ function verifyBinding(api) {
     return bindingSHA256;
 }
 
-module.exports = { installBinding, reviewedSql, stageSchema, verifyBinding, ddlPath };
+module.exports = { reviewedBinding, installBinding, reviewedSql, stageSchema, verifyBinding, ddlPath };

@@ -106,17 +106,32 @@ async function cleanupDeviceAssertionChallenges(sessionId) {
     });
 }
 
-function toTrustedStateByDeviceId(events) {
-    const state = new Map();
-    for (const event of events) {
-        if (!event.targetId || state.has(event.targetId)) continue;
-        state.set(event.targetId, event.action === 'device_marked_trusted');
+async function readDeviceTrust(userId, deviceIds) {
+    if (!deviceIds.length) return new Map();
+    // Return at most two timestamps per device. A shared event limit lets one
+    // device's history hide another device's last explicit trust decision.
+    const decisions = await prisma.activityEvent.groupBy({
+        by: ['targetId', 'action'],
+        where: {
+            userId, targetType: 'session', targetId: { in: deviceIds }, action: { in: TRUST_ACTIONS },
+        },
+        _max: { createdAt: true },
+    });
+    const latest = new Map();
+    for (const { targetId, action, _max } of decisions) {
+        const time = _max.createdAt.getTime();
+        const trusted = action === 'device_marked_trusted';
+        const prior = latest.get(targetId);
+        // On equal timestamps the relative order is unknown. Prefer untrusted.
+        if (!prior || time > prior.time || (time === prior.time && !trusted)) {
+            latest.set(targetId, { time, trusted });
+        }
     }
-    return state;
+    return latest;
 }
 
 function serializeDevice(device, currentDeviceId, currentSessionDeviceId, trustedById) {
-    const trusted = trustedById.has(device.id) ? Boolean(trustedById.get(device.id)) : true;
+    const trusted = trustedById.get(device.id)?.trusted ?? true;
     const current = (Boolean(currentSessionDeviceId) && device.id === currentSessionDeviceId)
         || (Boolean(currentDeviceId) && device.deviceId === currentDeviceId);
     const status = current ? 'current' : trusted ? 'trusted' : 'unverified';
@@ -239,22 +254,7 @@ router.get('/', auth, async (req, res) => {
             orderBy: { lastSeenAt: 'desc' },
         });
 
-        const deviceIds = devices.map((device) => device.id);
-        let trustEvents = [];
-        if (deviceIds.length > 0) {
-            trustEvents = await prisma.activityEvent.findMany({
-                where: {
-                    userId,
-                    targetType: 'session',
-                    targetId: { in: deviceIds },
-                    action: { in: TRUST_ACTIONS },
-                },
-                orderBy: { createdAt: 'desc' },
-                take: 1000,
-            });
-        }
-
-        const trustedById = toTrustedStateByDeviceId(trustEvents);
+        const trustedById = await readDeviceTrust(userId, devices.map(device => device.id));
         const serialized = devices.map((device) => serializeDevice(
             device,
             currentDeviceId,

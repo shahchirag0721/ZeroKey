@@ -36,3 +36,22 @@ export function checkoutFiles(manifest, lock) {
     }
     return files;
 }
+
+// Pin both sides independently. A matching edit in a manifest and its lock
+// must not authorize a new dependency graph or a new install directory.
+export function reviewedProjection(inputs, build, runtime) {
+    const pairs = [['package.json', 'manifestSHA256'], ['package-lock.json', 'lockSHA256']];
+    for (const [name, field] of pairs) {
+        assert.equal(createHash('sha256').update(inputs[name]).digest('hex'), build[field],
+            'Unexpected build input: ' + name);
+    }
+    const output = projectRuntime(JSON.parse(inputs['package.json']), JSON.parse(inputs['package-lock.json']));
+    const files = {};
+    for (const [name, field] of pairs) {
+        const bytes = Buffer.from(JSON.stringify(output[name], null, 2) + '\n');
+        assert.equal(createHash('sha256').update(bytes).digest('hex'), runtime[field],
+            'Unexpected runtime output: ' + name);
+        files[name] = bytes;
+    }
+    return files;
+}

@@ -2,7 +2,7 @@
 
 **24 December 2026 · M01 verified and closed · M02 ACTIVE / HOLD · M03 planned only · production HOLD**
 
-Cloud testing is paused. The approved fast-forward from `453bd86b7aadc4c5724cc9887069181bb3868676` to `db44dbb41acf2d28f53a50b378c7b9fc6386c7af` published nine commits to `m02/cloud-qualification`. These were `09027d9`, `6c07445`, `8714982`, `c7acf97`, `20fd9db`, `2d1204d`, `5c3f5f9`, `93f14d9` and `db44dbb`. GitHub returned unchanged main at `a54913591db6adae400fb5f35ab6ba540c37b7ef`. The subsequent [session overlap work](SESSION_OVERLAP.md) used disposable local fixtures. No live application or production database was exercised.
+Cloud testing is paused. The approved fast-forward from `453bd86b7aadc4c5724cc9887069181bb3868676` to `db44dbb41acf2d28f53a50b378c7b9fc6386c7af` published nine commits to `m02/cloud-qualification`. These were `09027d9`, `6c07445`, `8714982`, `c7acf97`, `20fd9db`, `2d1204d`, `5c3f5f9`, `93f14d9` and `db44dbb`. GitHub returned unchanged main at `a54913591db6adae400fb5f35ab6ba540c37b7ef`. The [session overlap work](SESSION_OVERLAP.md) was then pushed as `bd1dc0fea5167197597b26ef741948412983ca69` with main unchanged. The later [device history and runtime checks](DEVICE_HISTORY.md) used disposable local fixtures and retained evidence. No live application or production database was exercised.
 
 ## M01 formal decision
 

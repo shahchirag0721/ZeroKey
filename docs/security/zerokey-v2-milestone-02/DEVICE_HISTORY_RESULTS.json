@@ -1,0 +1,162 @@
+{
+  "base": "bd1dc0fea5167197597b26ef741948412983ca69",
+  "modified": true,
+  "dateIST": "2026-12-24",
+  "platform": "Windows x64",
+  "node": "22.18.0",
+  "npm": "10.9.3",
+  "postgresql": "16.12",
+  "approvedPush": {
+    "parent": "db44dbb41acf2d28f53a50b378c7b9fc6386c7af",
+    "m02": "bd1dc0fea5167197597b26ef741948412983ca69",
+    "main": "a54913591db6adae400fb5f35ab6ba540c37b7ef",
+    "files": 21,
+    "fastForward": true
+  },
+  "scope": "Local synthetic checks transcribed from command output. The unchanged aligned packages were inspected, not deployed. No new advisory lookup or sanitizer execution.",
+  "preFix": [
+    "SQLite roster assertion failed at m02-device-roster.js line 32 after 1000 changes on a second device.",
+    "The previous snapshot helper accepted matching manifest and lock metadata drift and wrote output in m02-aligned-1mONap."
+  ],
+  "observedPerConfiguration": {
+    "scenario": "roster",
+    "calls": 5,
+    "blocked": 0,
+    "newerEventsOnAnotherDevice": 1000,
+    "tiedHistory": true,
+    "unrelatedExcluded": true,
+    "signedChangeVisible": true
+  },
+  "runs": [
+    {
+      "engine": "sqlite",
+      "prisma": "7.4.2",
+      "runtime": "checkout"
+    },
+    {
+      "engine": "postgresql",
+      "prisma": "7.4.2",
+      "pg": "8.16.3",
+      "runtime": "checkout",
+      "scratch": "m02-pg-api-3b5d2dba69684f128bf2d34f20f0cf77"
+    },
+    {
+      "engine": "sqlite",
+      "prisma": "7.10.1",
+      "runtime": "runtime/m02-api-runtime-fJfyjP"
+    },
+    {
+      "engine": "postgresql",
+      "prisma": "7.10.1",
+      "pg": "8.16.3",
+      "runtime": "runtime/m02-api-runtime-fJfyjP",
+      "scratch": "m02-pg-api-ce8afb20fe0c40bfb756cbdafa4a021b"
+    }
+  ],
+  "alignedApi": {
+    "directory": "m02-api-runtime-fJfyjP",
+    "sourceFiles": 123,
+    "sourceSHA256": "8106e9ef1070626648f6f6abc7b506369ea9fda230787972bb5ddc61d61f1d54",
+    "prisma": "7.10.1",
+    "runtimeLockSHA256": "dbbda52c1e0b55e4a08362c6730b52b4e6f46624062a1b4c5dd9afc889ddf33b",
+    "sqliteDDL": "c2c15580e75623d77245d967fb9ae333fc4fe2be72adbad3f307f9b4584574b3",
+    "packages": 132,
+    "pg": "8.16.3",
+    "sqliteBinding": "f83faac0db0c2737b259073402d83e05eafdde7ff046582ecee280a66056586e"
+  },
+  "checks": {
+    "syntax": 14,
+    "securityAuditRegression": "passed",
+    "projectionAndDriverUnitCases": 6,
+    "postgresqlShutdownChecks": 2,
+    "matchedDriftRefusedInPrepareAndVerify": true,
+    "newInputsMatchPriorSnapshots": true,
+    "unexpectedBindingRefused": true,
+    "prismaRejectedChangedLockBeforeCopy": true,
+    "verifiedBindingCopy": true,
+    "frontendPackages": 200,
+    "backendPackages": 132,
+    "preflightAndRetainedStage": "m02-local-stage-6c07445-02",
+    "actualAdapterChecks": [
+      [
+        "7.4.2",
+        "8.16.3"
+      ],
+      [
+        "7.4.2",
+        "8.23.1"
+      ],
+      [
+        "7.10.1",
+        "8.16.3"
+      ],
+      [
+        "7.10.1",
+        "8.23.1"
+      ]
+    ],
+    "scratch": [
+      "m02-aligned-J52Fai",
+      "m02-aligned-7hdMqv"
+    ]
+  },
+  "patchFiles": [
+    {
+      "path": "backend/routes/devices.js",
+      "sha256": "7cd7028873ff2226f287a3645377fb689327385e7890671fddd8885a56c556c0"
+    },
+    {
+      "path": "backend/scripts/run-disposable-sqlite.js",
+      "sha256": "2e45aaf0e9a650011fd8a138fae7435b78f09d277fafbfce7195ba1ead6439de"
+    },
+    {
+      "path": "backend/tests/api-m02-scenario.js",
+      "sha256": "7792bf26b0b6b67b1035bba82daa874d47365b112cdc12820a17353905108d41"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-device-roster.js",
+      "sha256": "b32817df68ced872290f51629f2fbc5b2375bf663627cea5e53e42fafc18b2f6"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-projected-sqlite.cjs",
+      "sha256": "ffb8b42027eff41184e692c48cf267444e79f619977da5c6930ee23077a9e355"
+    },
+    {
+      "path": "backend/tests/secret-rotation-postgresql-check.js",
+      "sha256": "ebc8473805a5caaf269c6da5289e551bd1cdd103576d1f32c14f261c3d4227da"
+    },
+    {
+      "path": "scripts/m02-aligned-package.mjs",
+      "sha256": "f670f4fcee08f02d065a94b3daf32e2a0bd46a3c9047ce86a3db8c8056c266e7"
+    },
+    {
+      "path": "scripts/m02-api-projection.mjs",
+      "sha256": "be1023f41d6db91c1c380d2ca9f59f73b3715f301f0a1f0f08b8581624ea755f"
+    },
+    {
+      "path": "scripts/m02-api-projection.test.mjs",
+      "sha256": "948c453a4336663ed133226ff5eacfd353412f40de9a4895aac3126895f8a7da"
+    },
+    {
+      "path": "scripts/m02-pg-compat.mjs",
+      "sha256": "90ee0754f484e63c07b8fc1fed6dd7cee1928df5c1fa12c4cd795c690c16b844"
+    },
+    {
+      "path": "scripts/m02-pg-compat.test.mjs",
+      "sha256": "268ec02073bf61e6f6b52e3798363c11241276403f6e286b66ebed4e73079086"
+    },
+    {
+      "path": "scripts/m02-runtime-snapshot.mjs",
+      "sha256": "f9ad3f46562ffce53b7fd6e528a6d47199f9b289d5a5f11c2ab6216f67884737"
+    },
+    {
+      "path": "scripts/prepare-m02-api-runtime.mjs",
+      "sha256": "34c1ccabe090816989d375d0b3674af5af7f6145dba098213db0959a8c729597"
+    },
+    {
+      "path": "scripts/prepare-m02-prisma.mjs",
+      "sha256": "5f9fa806542418bbdd6f925d3d837482f0552cc4254d0b7857fb98eb3a91fe7b"
+    }
+  ],
+  "httpCalls": 20
+}

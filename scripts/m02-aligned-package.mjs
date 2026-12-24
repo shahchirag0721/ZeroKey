@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
+import { verifyPgDriver } from './m02-pg-compat.mjs';
 import { verifyInstalledTree } from './m02-installed-tree.mjs';
 
 const hash = path => {
@@ -95,8 +96,9 @@ export function alignedInputs(root, input, stage) {
     assert.equal(count, graph.installedWindows);
     const client = 'prisma/generated-postgresql-client';
     verifyGeneratedClient(root, join(home, 'backend'), dir);
-    assert.equal(JSON.parse(readFileSync(join(dir, client, 'package.json'))).version,
-      JSON.parse(readFileSync(join(dir, 'node_modules/@prisma/client/package.json'))).version);
+    const version = JSON.parse(readFileSync(join(dir, client, 'package.json'))).version;
+    assert.equal(version, JSON.parse(readFileSync(join(dir, 'node_modules/@prisma/client/package.json'))).version);
+    verifyPgDriver(dir, '8.16.3', version);
   };
   return {
     api,

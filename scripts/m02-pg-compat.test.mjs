@@ -35,26 +35,30 @@ test('aligned driver refuses swapped inputs and a checkout lock in the aligned o
     assert.throws(() => alignedPgFiles(baseline, checkoutRuntime), /pg projection/);
 });
 
-for (const nested of ['none', 'parser', 'driver']) test('PostgreSQL module resolution with nested ' + nested, t => {
+for (const nested of ['none', 'parser', 'driver', 'adapter', 'redirect']) test('PostgreSQL module resolution with nested ' + nested, t => {
     const api = realpathSync(mkdtempSync(join(tmpdir(), 'm02-pg-resolve-')));
     t.after(() => rmSync(api, { recursive: true, force: true }));
-    function stub(name, version) {
+    function stub(name, version, subdir = '') {
         const dir = join(api, 'node_modules', name);
-        mkdirSync(dir, { recursive: true });
-        writeFileSync(join(dir, 'index.js'), '');
-        writeFileSync(join(dir, 'package.json'), JSON.stringify({ version }));
+        mkdirSync(join(dir, subdir), { recursive: true });
+        writeFileSync(join(dir, subdir, 'index.js'), '');
+        writeFileSync(join(dir, 'package.json'), JSON.stringify({ version, main: join(subdir, 'index.js') }));
     }
-    stub('@prisma/adapter-pg', '7.4.2');
-    stub('pg', '8.23.1');
+    stub('@prisma/adapter-pg', nested === 'adapter' ? '7.10.1' : '7.4.2', 'dist');
+    stub('pg', '8.23.1', nested === 'redirect' ? 'other' : 'lib');
     stub('pg-connection-string', '2.14.1');
     if (nested === 'none') {
-        assert.equal(verifyPgDriver(api, '8.23.1'), '8.23.1');
-        assert.throws(() => verifyPgDriver(api, '8.16.3'), assert.AssertionError);
+        assert.equal(verifyPgDriver(api, '8.23.1', '7.4.2'), '8.23.1');
+        assert.throws(() => verifyPgDriver(api, '8.16.3', '7.4.2'), assert.AssertionError);
+    } else if (nested === 'adapter') {
+        assert.throws(() => verifyPgDriver(api, '8.23.1', '7.4.2'), assert.AssertionError);
+    } else if (nested === 'redirect') {
+        assert.throws(() => verifyPgDriver(api, '8.23.1', '7.4.2'), /Unexpected module entry/);
     } else if (nested === 'parser') {
         stub('pg/node_modules/pg-connection-string', '2.14.1');
-        assert.throws(() => verifyPgDriver(api, '8.23.1'), /Nested PostgreSQL parser/);
+        assert.throws(() => verifyPgDriver(api, '8.23.1', '7.4.2'), /Nested PostgreSQL parser/);
     } else {
         stub('@prisma/adapter-pg/node_modules/pg', '8.23.1');
-        assert.throws(() => verifyPgDriver(api, '8.23.1'), /Nested PostgreSQL driver/);
+        assert.throws(() => verifyPgDriver(api, '8.23.1', '7.4.2'), /Nested PostgreSQL driver/);
     }
 });

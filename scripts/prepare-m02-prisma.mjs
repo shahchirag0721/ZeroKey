@@ -5,6 +5,7 @@ import { constants, copyFileSync, existsSync, mkdirSync, readFileSync, realpathS
 import { dirname, basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import sqliteFixture from '../backend/tests/fixtures/m02-projected-sqlite.cjs';
 import { retainedInputs } from './m02-retained-locks.mjs';
 
 const root = realpathSync(fileURLToPath(new URL('..', import.meta.url)));
@@ -18,7 +19,9 @@ const tools = join(home, 'backend');
 const runtime = join(home, 'runtime-backend');
 const read = file => JSON.parse(readFileSync(file));
 const hash = file => createHash('sha256').update(readFileSync(file)).digest('hex');
-const spec = read(join(root, 'docs/security/zerokey-v2-milestone-02/aligned-lock-delta.json')).backend;
+const evidence = join(root, 'docs/security/zerokey-v2-milestone-02');
+const spec = read(join(evidence, 'aligned-lock-delta.json')).backend;
+const projection = read(join(evidence, 'ALIGNED_RESULTS.json')).graphs['runtime-backend'];
 const retained = retainedInputs(root, 'backend');
 for (const file of ['package.json', 'package-lock.json']) {
     assert.equal(createHash('sha256').update(retained[file]).digest('hex'), spec[file].before);
@@ -26,6 +29,12 @@ for (const file of ['package.json', 'package-lock.json']) {
 }
 assert.equal(realpathSync(tools), tools);
 assert.equal(realpathSync(runtime), runtime);
+for (const [name, digest] of [['package.json', projection.manifestSHA256],
+    ['package-lock.json', projection.lockSHA256]]) {
+    const file = join(runtime, name);
+    assert.equal(realpathSync(file), file);
+    assert.equal(hash(file), digest, 'Unexpected aligned runtime input: ' + name);
+}
 assert.ok(!existsSync(join(runtime, 'node_modules/prisma')));
 function copy(from, to) {
     assert.equal(realpathSync(from), from);
@@ -43,6 +52,7 @@ function copy(from, to) {
 }
 
 if (mode === 'inputs') {
+    sqliteFixture.reviewedBinding(source);
     for (const file of ['prisma/schema.prisma', 'prisma/databaseUrl.js', 'prisma/client.js',
         'prisma.config.ts', 'prisma.generate.config.ts', 'prisma.postgresql.config.ts',
         'scripts/generate-postgresql-client.js', 'lib/secretSecurity.js', 'lib/securityAlertSigning.js']) {
@@ -56,6 +66,7 @@ if (mode === 'inputs') {
     assert.equal(installed.version, read(join(source, name, 'package.json')).version);
     const native = join(name, 'build/Release/better_sqlite3.node');
     copy(join(source, native), join(runtime, native));
+    sqliteFixture.reviewedBinding(runtime);
     console.log('Local SQLite binding SHA-256', hash(join(runtime, native)));
 } else {
     for (const dir of ['generated-client', 'generated-postgresql-client', 'postgresql']) {

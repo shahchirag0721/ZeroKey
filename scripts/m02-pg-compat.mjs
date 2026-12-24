@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { join, sep } from 'node:path';
+import { join } from 'node:path';
 import { checkoutFiles } from './m02-api-projection.mjs';
 
 export const pgRuntime = Object.freeze({
@@ -71,18 +71,23 @@ function changeDriver(inputs, expected) {
 }
 
 // Resolution, not just the presence of a top-level package, determines which driver runs.
-export function verifyPgDriver(api, expected) {
+export function verifyPgDriver(api, expected, prismaVersion) {
     const local = createRequire(join(api, 'prisma/client.js'));
-    const adapter = createRequire(local.resolve('@prisma/adapter-pg'));
+    const adapterEntry = local.resolve('@prisma/adapter-pg');
+    const adapter = createRequire(adapterEntry);
     const entry = local.resolve('pg');
     const parser = local.resolve('pg-connection-string');
     assert.equal(adapter.resolve('pg'), entry, 'Nested PostgreSQL driver.');
     assert.equal(createRequire(entry).resolve('pg-connection-string'), parser, 'Nested PostgreSQL parser.');
-    for (const [name, path, version] of [['pg', entry, expected], ['pg-connection-string', parser, '2.14.1']]) {
+    for (const [name, path, version, file] of [
+        ['@prisma/adapter-pg', adapterEntry, prismaVersion, 'dist/index.js'],
+        ['pg', entry, expected, 'lib/index.js'],
+        ['pg-connection-string', parser, '2.14.1', 'index.js'],
+    ]) {
         const dir = join(api, 'node_modules', name);
         assert.equal(realpathSync(path), path);
         assert.equal(realpathSync(dir), dir);
-        assert.ok(path.startsWith(dir + sep), 'Unexpected package location.');
+        assert.equal(path, join(dir, file), 'Unexpected module entry: ' + name);
         assert.equal(JSON.parse(readFileSync(join(dir, 'package.json'))).version, version);
     }
     return expected;

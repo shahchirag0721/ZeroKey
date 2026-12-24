@@ -1,5 +1,14 @@
 # ZeroKey remediation tracker
 
+### M02 device history and runtime identity - 2026-12-24
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud testing paused. M03 has not started. [Results](TEST_RESULTS.md#m02-device-history-and-reviewed-package-checks) and [case details](docs/security/zerokey-v2-milestone-02/DEVICE_HISTORY.md).
+
+| Issue | Local disposition | Outstanding evidence |
+| --- | --- | --- |
+| A busy device displaced another device's trust history | Per-device aggregation passed on both database engines and Prisma versions. | Browser presentation and production-scale query cost |
+| The snapshot accepted a changed input pair | Build and runtime digests checked independently before output. Verified module identity and binding checks. | 57 prior development advisory IDs, independent package review and release acceptance |
+
 ### M02 organization session overlap and signed device trust - 2026-12-24
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud testing remains paused. M03 has not started. [Cases](docs/security/zerokey-v2-milestone-02/SESSION_OVERLAP.md) and [results](TEST_RESULTS.md#m02-session-overlap-and-aligned-postgresql-results).

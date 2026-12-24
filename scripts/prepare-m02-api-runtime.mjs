@@ -90,7 +90,7 @@ source.push('crypto/policy/generated-v1.mjs', 'scripts/qualification-memory.cjs'
         'm02-invite-lifecycle.js', 'm02-closed-invites.js', 'm02-passkey-removal.js',
         'm02-preference-writes.js', 'm02-notice-preferences.js', 'm02-range-responses.js',
         'm02-deletion-request.js', 'm02-deletion-cancel.js', 'm02-deletion-rollback.js', 'm02-deletion-inflight.js',
-        'm02-session-lifecycle.js', 'm02-session-overlap.js']
+        'm02-session-lifecycle.js', 'm02-session-overlap.js', 'm02-device-roster.js']
         .map(name => 'backend/tests/fixtures/' + name));
 
 if (sqlite) source.push('backend/scripts/run-disposable-sqlite.js', 'backend/tests/fixtures/m02-projected-sqlite.cjs');
@@ -165,7 +165,7 @@ if (output) {
     for (const name of names) {
         assert.equal(JSON.parse(readFileSync(join(api, 'node_modules', name, 'package.json'))).version, client.version);
     }
-    if (checkout || alignedComparison) evidence.pg = verifyPgDriver(api, pgCompat ? '8.23.1' : '8.16.3');
+    evidence.pg = verifyPgDriver(api, pgCompat ? '8.23.1' : '8.16.3', client.version);
     if (sqlite) {
         const local = createRequire(join(api, 'package.json'));
         const adapter = createRequire(local.resolve('@prisma/adapter-better-sqlite3'));
