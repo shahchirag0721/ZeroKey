@@ -384,6 +384,12 @@ function toPositiveVersion(value, fallback) {
     return parsed;
 }
 
+function materialKdfVersion(material, envelope) {
+    // Independent wraps are authoritative even when the migration row is missing or older.
+    return material.masterWrapProfile != null ? INDEPENDENT_ROOT_WRAP_VERSION
+        : toPositiveVersion(envelope?.kdfVersion, ROOT_KEY_KDF_VERSION);
+}
+
 function materialToKeyEnvelopeData(material, options = {}) {
     if (!material) return null;
     const wrapVersion = toPositiveVersion(
@@ -392,8 +398,7 @@ function materialToKeyEnvelopeData(material, options = {}) {
     );
 
     return {
-        kdfVersion: material.masterWrapProfile != null ? INDEPENDENT_ROOT_WRAP_VERSION
-            : toPositiveVersion(options.kdfVersion ?? ROOT_KEY_KDF_VERSION, ROOT_KEY_KDF_VERSION),
+        kdfVersion: materialKdfVersion(material, options),
         argonProfileVersion: toPositiveVersion(
             options.argonProfileVersion ?? ROOT_KEY_ARGON_PROFILE_VERSION,
             ROOT_KEY_ARGON_PROFILE_VERSION
@@ -438,7 +443,7 @@ function buildKdfMaterialResponse(material, keyEnvelope = null) {
         wrappedRootKeyByUnlock: wrappedByUnlock,
         unlockWrapNonce: unlockNonce,
         wrappedRootKeyByRecovery: wrappedByRecovery,
-        kdfVersion: profiles.masterWrapProfile ? INDEPENDENT_ROOT_WRAP_VERSION : toPositiveVersion(resolvedEnvelope?.kdfVersion, ROOT_KEY_KDF_VERSION),
+        kdfVersion: materialKdfVersion(material, resolvedEnvelope),
         argonProfileVersion: toPositiveVersion(resolvedEnvelope?.argonProfileVersion, ROOT_KEY_ARGON_PROFILE_VERSION),
         wrapVersion: toPositiveVersion(resolvedEnvelope?.wrapVersion, 1),
         migrationState: resolvedEnvelope?.migrationState || ROOT_KEY_MIGRATION_ACTIVE,
@@ -553,7 +558,7 @@ function buildKdfProfileStatus(user) {
 
     return {
         kdfAlgorithm: user.kdfMaterial.kdfAlgorithm || LEGACY_KDF_ALGORITHM,
-        kdfVersion: toPositiveVersion(user?.keyEnvelope?.kdfVersion, ROOT_KEY_KDF_VERSION),
+        kdfVersion: materialKdfVersion(user.kdfMaterial, user.keyEnvelope),
         currentArgonProfileVersion,
         targetArgonProfileVersion,
         currentWrapProfile,

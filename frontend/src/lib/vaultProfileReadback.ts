@@ -1,3 +1,4 @@
+import { profileSnapshot } from './vaultReadbackSnapshot.ts';
 import { matchesVaultProfileReadback, type VaultKdfMaterial } from '../../../backend/lib/vaultProfileContract.mjs';
 
 export type VaultReadbackPolicy = 'exact' | 'recovery';
@@ -31,10 +32,18 @@ export async function verifyVaultProfileReadback(input: VaultReadbackInput, sele
     assertCurrent();
     return confirmed;
   }
-  if (!matchesVaultProfileReadback(expected, candidate, { legacyGeneration: policy === 'recovery' })
-    || (await verifyRoot(candidate)) !== true) {
+  // Authenticate and return the same immutable fields, even if the request
+  // owner updates its response object while the root check is pending.
+  let snapshot: unknown;
+  try {
+    snapshot = profileSnapshot(candidate);
+  } catch {
+    throw new Error(rejectionMessage);
+  }
+  if (!matchesVaultProfileReadback(expected, snapshot, { legacyGeneration: policy === 'recovery' })
+    || (await verifyRoot(snapshot)) !== true) {
     throw new Error(rejectionMessage);
   }
   assertCurrent();
-  return candidate;
+  return snapshot;
 }

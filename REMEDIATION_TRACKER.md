@@ -1,5 +1,15 @@
 # ZeroKey remediation tracker
 
+### M02 Personal Vault profile status and readback - 2026-12-25
+
+M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-personal-vault-profile-status-and-website-readback) and [files, severity and review](docs/security/zerokey-v2-milestone-02/WEBSITE_PROFILES.md).
+
+| Issue | Local outcome | Remaining evidence |
+| --- | --- | --- |
+| Q07 KDF status · medium | Missing or older envelope versions no longer override independent wrap metadata. 21 HTTP observations passed. | Broader workflow and concurrency scenarios |
+| Q05–Q07 readback integrity · medium | ESM and Rust share a frozen copy of the verified fields. Changed inputs, malformed self-matches and false root results covered. | Exact website builds in browsers, lifecycle and device checks |
+| Q06 and Q08 interoperability | Synthetic historical upgrade passed in both Noble directions. Two PostgreSQL lock pairs matched previous receipts. | Independent archive review, builder advisories and approved release evidence |
+
 ### M02 scoped invite transactions and checkout dependencies - 2026-12-25
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-scoped-invite-rollback-and-lock-waits) and [evidence](docs/security/zerokey-v2-milestone-02/INVITE_SCOPE.md).

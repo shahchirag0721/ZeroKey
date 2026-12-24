@@ -1,3 +1,4 @@
+import { profileSnapshot } from '../vaultReadbackSnapshot.ts';
 import type { VaultReadbackVerifier } from '../vaultProfileReadback.ts';
 import type { VaultKdfMaterial } from '../vaultCrypto.ts';
 
@@ -18,32 +19,6 @@ function snapshotScope(scope: Scope) {
     || !Number.isSafeInteger(epoch) || epoch < 1 || !Number.isSafeInteger(operation) || operation < 1
     || (cancelled !== undefined && typeof cancelled !== 'boolean')) throw new Error('Invalid vault SDK scope');
   return { account, epoch, operation, cancelled };
-}
-
-const profileFields = [
-  'kdfAlgorithm', 'kdfSalt', 'argon2MemoryKib', 'argon2Iterations', 'argon2Parallelism',
-  'keyVersion', 'rootGeneration', 'vaultKeyWrappedByMaster', 'masterWrapNonce',
-  'vaultKeyWrappedByRecovery', 'recoveryWrapNonce', 'masterWrapProfile', 'recoveryWrapProfile',
-] as const;
-const wrapFields = ['version', 'purpose', 'algorithm', 'salt', 'memoryKib', 'iterations', 'parallelism', 'generation'] as const;
-
-function fields(input: unknown, keys: readonly string[]) {
-  if (input === null || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid vault readback profile');
-  const result: Record<string, unknown> = {};
-  for (const key of keys) {
-    const descriptor = Object.getOwnPropertyDescriptor(input, key);
-    if (descriptor && !('value' in descriptor)) throw new Error('Invalid vault readback field');
-    if (descriptor?.value !== undefined) result[key] = descriptor.value;
-  }
-  return result;
-}
-
-function profileSnapshot(input: unknown): Fields {
-  const profile = fields(input, profileFields);
-  for (const name of ['masterWrapProfile', 'recoveryWrapProfile']) {
-    if (profile[name] !== undefined) profile[name] = Object.freeze(fields(profile[name], wrapFields));
-  }
-  return Object.freeze(profile);
 }
 
 // Fixed v1 encoding shared with readback_wire.rs. The writer only encodes

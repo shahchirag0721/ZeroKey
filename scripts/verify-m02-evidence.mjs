@@ -160,6 +160,7 @@ const sourceFiles = [
   ...await rustSources('crypto'),
   ...callers.map(([file]) => file),
   workerPath, 'frontend/src/lib/crypto/rustRecoveryReadback.ts', 'frontend/src/lib/vaultProfileReadback.ts',
+  'frontend/src/lib/vaultReadbackSnapshot.ts',
   'crypto/policy/v1.json', 'crypto/policy/generated-v1.mjs', 'scripts/generate-crypto-policy.mjs',
   'frontend/package-lock.json', 'backend/package-lock.json',
 ];

@@ -1,6 +1,6 @@
 # ZeroKey V2 — Unified Rust Architecture, Verification and Execution Roadmap
 
-**Revision 17 · 25 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
+**Revision 18 · 25 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
 
 **Seedha status:** M01 verified aur closed hai. M02 mein Shared Rust Core, staged WASM bindings aur Windows native workflows ka substantial implementation hai, lekin M02 abhi **ACTIVE / HOLD** hai. M03–M12 planned hain; unka complete implementation claim nahi hai. Production readiness **HOLD** hai.
 
@@ -625,6 +625,8 @@ M02 on modified `c4a5055`. [Invite and PostgreSQL evidence](security/zerokey-v2-
 M02 on modified `1a409fa`. [Cancellation, rollback and driver checks](security/zerokey-v2-milestone-02/INVITE_COMMIT.md) cover 56 local HTTP requests across four configurations. Only the test runtime selects the alternative driver. Browser, sanitizer, dependency and release gates remain open. M02 stays ACTIVE / HOLD.
 
 M02 on modified `53ca516`. The [scoped transaction and dependency checks](security/zerokey-v2-milestone-02/INVITE_SCOPE.md) add 41 local HTTP observations, including confirmed PostgreSQL lock contention. The checkout-only comparison preserves the existing aligned lock pairs. Q07 and Q08 remain open. M02 stays ACTIVE / HOLD.
+
+M02 on modified `ae8b017`. The [profile comparison](security/zerokey-v2-milestone-02/WEBSITE_PROFILES.md) verifies consistent status responses, immutable ESM and Rust readback, and historical master upgrades with recovery preserved. The website selects a single verifier per build. Browser, dependency and release gates remain open. M02 stays ACTIVE / HOLD.
 
 ### Ongoing update template
 

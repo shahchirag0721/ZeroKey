@@ -112,7 +112,7 @@ source.push('crypto/policy/generated-v1.mjs', 'scripts/qualification-memory.cjs'
         'm02-preference-writes.js', 'm02-notice-preferences.js', 'm02-range-responses.js',
         'm02-deletion-request.js', 'm02-deletion-cancel.js', 'm02-deletion-rollback.js', 'm02-deletion-inflight.js',
         'm02-session-lifecycle.js', 'm02-session-overlap.js', 'm02-device-roster.js',
-        'm02-feed-consistency.js', 'm02-invite-routing.js', 'm02-invite-scope.js']
+        'm02-feed-consistency.js', 'm02-invite-routing.js', 'm02-invite-scope.js', 'm02-profile-readback.js']
         .map(name => 'backend/tests/fixtures/' + name));
 
 if (sqlite) source.push('backend/scripts/run-disposable-sqlite.js', 'backend/tests/fixtures/m02-projected-sqlite.cjs');

@@ -97,7 +97,7 @@ async function main() {
         const allowed = ['pg-bin', 'schema-dir', 'scratch', 'm02-api-only'];
         assert.ok(['retries', 'secrets', 'members', 'invites', 'closed', 'passkeys', 'preferences', 'notices', 'ranges', 'deletion', 'cancellation', 'rollback', 'inflight', 'logout', 'rotation', 'devices',
             'admission', 'revokehistory', 'trust', 'competing', 'roster', 'activitywrites', 'activitywindow', 'inbox',
-            'invitehistory', 'invitedeadline', 'invitecancel', 'invitecommit', 'invitescope', 'invitecontention'].includes(scenario));
+            'invitehistory', 'invitedeadline', 'invitecancel', 'invitecommit', 'profilehistory', 'invitescope', 'invitecontention'].includes(scenario));
         assert.ok(tokens.length === allowed.length && allowed.every(key => tokens.some(t => t.name === key)));
         assert.equal(fs.realpathSync(values['schema-dir']), fs.realpathSync(path.resolve(__dirname, '../../database/postgresql')));
         assert.equal(path.dirname(path.resolve(values.scratch)), fs.realpathSync(path.resolve(__dirname, '../../runtime')));

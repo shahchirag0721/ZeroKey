@@ -1,5 +1,13 @@
 # ZeroKey verification results
 
+## M02 Personal Vault profile status and website readback
+
+25 December 2026 IST, modified `ae8b017`. [Reproduction and scope](docs/security/zerokey-v2-milestone-02/WEBSITE_PROFILES.md) and [hashes and outcomes](docs/security/zerokey-v2-milestone-02/WEBSITE_PROFILES_RESULTS.json).
+
+- Fixed inconsistent KDF status versions and mutable readback results. All 21 requests for one status route passed on SQLite and two disposable PostgreSQL configurations. Expected rejections are included.
+- Each focused website build accepted four metadata cases and rejected ten. Authenticated readback, rejection of a failed root check and cancellation passed under Node. Noble 2.0.1 and 2.4.0 read each other's synthetic legacy archives and preserved recovery through upgrade.
+- Recovery commit, security regression, ten syntax checks, focused TypeScript and ESLint passed. No browser, native sanitizer, cloud, deployment or new advisory scan results.
+
 ## M02 scoped invite rollback and lock waits
 
 25 December 2026 IST, modified `53ca516`. [Reproduction](docs/security/zerokey-v2-milestone-02/INVITE_SCOPE.md) and [results](docs/security/zerokey-v2-milestone-02/INVITE_SCOPE_RESULTS.json).
