@@ -46,13 +46,13 @@ function main() {
     } else if (!Object.hasOwn(entryPoints, mode)) {
         throw new Error('Specify a disposable SQLite command.');
     }
-    const websiteReadback = mode === 'api-m02-scenario' && ['settingsreadback', 'recoveryreadback'].includes(process.argv[3]);
+    const websiteReadback = mode === 'api-m02-scenario' && ['settingsreadback', 'recoveryreadback', 'recoverycancel'].includes(process.argv[3]);
     if (websiteReadback) timeout = 180_000;
     const projected = mode === 'api-m02-projected';
     if (projected) {
         if (process.argv.length !== 4 || !['preferences', 'notices', 'ranges', 'deletion', 'cancellation', 'rollback', 'inflight', 'logout', 'rotation', 'devices',
             'admission', 'revokehistory', 'trust', 'competing', 'roster', 'activitywrites', 'activitywindow', 'inbox',
-            'invitehistory', 'invitedeadline', 'invitecancel', 'invitecommit', 'profilehistory', 'profileconflict', 'wrapconflict', 'unlockconflict', 'invitescope'].includes(process.argv[3])) {
+            'invitehistory', 'invitedeadline', 'invitecancel', 'invitecommit', 'profilehistory', 'profileconflict', 'wrapconflict', 'unlockconflict', 'cancelscope', 'canceloverlap', 'invitescope'].includes(process.argv[3])) {
             throw new Error('Specify a reviewed projected API scenario.');
         }
         timeout = 60_000;

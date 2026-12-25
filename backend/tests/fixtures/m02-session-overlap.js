@@ -122,4 +122,4 @@ async function competing(tools) {
     return { overlappingActions: 2, committedEvents: 2 };
 }
 
-module.exports = { admission, revokehistory, trust, competing };
+module.exports = { interleave, admission, revokehistory, trust, competing };

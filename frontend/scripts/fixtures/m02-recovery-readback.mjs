@@ -15,9 +15,8 @@ export async function runRecoveryReadback(tools) {
     }
 }
 
-async function exerciseRecovery({ prisma, actor, request }) {
+export async function prepareRecoveryFixture({ prisma, actor, request }) {
     const database = await target.assertScenarioTarget(prisma);
-    const changedReply = database === 'postgresql';
     const { built, app } = await buildClientFixture('recovery');
     const label = 'website-recovery';
     const owner = await actor(label);
@@ -52,6 +51,23 @@ async function exerciseRecovery({ prisma, actor, request }) {
     const newAuthSecret = await app.deriveAuthSecret(nextPhrase, opened.authSalt || previous.kdfSalt,
         app.resolveSafeAuthArgon2Profile(opened), accountKey);
     const newRecoverySecret = await app.deriveRecoverySecret(nextKey, email);
+    const begin = () => app.withWebsiteVaultReadback(AbortSignal.timeout(120000), (selected, signal) => {
+        assert.ok(selected);
+        return app.commitRecoveryReset({
+            email, recoverySecret, recoveryResetChallengeId: challenge, newAuthSecret,
+            newRecoverySecret, previous, prepared, signal,
+        }, undefined, selected);
+    });
+    return { app, built, database, owner, device, where, challenge, reset, unlock, begin, email,
+        oldPhrase, nextPhrase, accountKey, oldKey, nextKey, initial, recoverySecret, newRecoverySecret, newAuthSecret };
+}
+
+async function exerciseRecovery(tools) {
+    const { prisma, request } = tools;
+    const { app, built, database, owner, device, where, challenge, reset, unlock, begin, email,
+        oldPhrase, nextPhrase, accountKey, oldKey, nextKey, initial, recoverySecret, newRecoverySecret, newAuthSecret } =
+        await prepareRecoveryFixture(tools);
+    const changedReply = database === 'postgresql';
     const calls = [];
     let committed;
     let reread;
@@ -91,13 +107,7 @@ async function exerciseRecovery({ prisma, actor, request }) {
             if (changedReply) data.kdfMaterial.recoveryWrapProfile.generation++;
             return { data, status: 200, headers: {}, config };
         };
-        const operation = app.withWebsiteVaultReadback(AbortSignal.timeout(120000), (selected, signal) => {
-            assert.ok(selected);
-            return app.commitRecoveryReset({
-                email, recoverySecret, recoveryResetChallengeId: challenge, newAuthSecret,
-                newRecoverySecret, previous, prepared, signal,
-            }, undefined, selected);
-        });
+        const operation = begin();
         if (changedReply) {
             await assert.rejects(operation, /recovery change could not be confirmed/);
             assert.deepEqual(worker.phases, [0]);

@@ -13,7 +13,7 @@ const {
 } = require('../lib/vaultRootProfiles');
 const { AccountIdentityConflict, createAccount, findAccountByEmail } = require('../lib/accountIdentity');
 const auth = require('../middleware/auth');
-const { requireStepUp, storeStepUpGrant } = require('../middleware/stepUp');
+const { requireStepUp, storeStepUpGrant, evaluateStepUpGrant } = require('../middleware/stepUp');
 const { ADMIN_STEP_UP_ACTIONS } = require('../admin/adminStepUp');
 const { logActivityEvent, emitOutOfBandSecurityAlert } = require('../lib/activityLogger');
 const { toPositiveInt } = require('../lib/attemptLimiter');
@@ -2972,30 +2972,45 @@ router.post('/recovery/reset', async (req, res) => {
 router.post('/recovery/cancel-active', auth, requireStepUp('recovery_settings_change'), async (req, res) => {
     try {
         const userId = req.user.user.id;
-        const currentUser = await prisma.user.findUnique({
-            where: { id: userId },
-            select: { emailEncrypted: true },
-        });
-        const recipientEmail = currentUser?.emailEncrypted
-            ? normalizeEmail(decryptEmail(currentUser.emailEncrypted))
-            : '';
-        const safeChallengeId = typeof req.body?.recoveryResetChallengeId === 'string'
-            ? req.body.recoveryResetChallengeId.trim()
-            : '';
-        const now = new Date();
-        const updateWhere = {
-            userId,
-            purpose: 'recovery_reset',
-            consumedAt: null,
-            expiresAt: { gt: now },
-            ...(safeChallengeId ? { id: safeChallengeId } : {}),
-        };
+        // Settings sends an empty object to cancel all. A malformed selector
+        // must never broaden a single cancellation to the entire account.
+        const body = req.body;
+        if (!body || typeof body !== 'object' || Array.isArray(body)
+            || Object.keys(body).some(key => key !== 'recoveryResetChallengeId')
+            || (Object.hasOwn(body, 'recoveryResetChallengeId')
+                && (typeof body.recoveryResetChallengeId !== 'string' || !body.recoveryResetChallengeId.trim()))) {
+            return res.status(400).json({ error: 'Invalid recovery cancellation scope.' });
+        }
+        const safeChallengeId = body.recoveryResetChallengeId?.trim();
+        const outcome = await prisma.$transaction(async tx => {
+            // Serialize with logout, session rotation and recovery challenge
+            // creation. The original grant may have expired while waiting.
+            await lockAccountCryptography(tx, userId);
+            const grant = await evaluateStepUpGrant(req, 'recovery_settings_change', { client: tx });
+            if (!grant.ok) return { denied: grant };
 
-        const cancelled = await prisma.loginTwoFactorChallenge.updateMany({
-            where: updateWhere,
-            data: { consumedAt: now },
+            const currentUser = await tx.user.findUnique({
+                where: { id: userId },
+                select: { emailEncrypted: true },
+            });
+            const recipientEmail = currentUser?.emailEncrypted
+                ? normalizeEmail(decryptEmail(currentUser.emailEncrypted))
+                : '';
+            const now = new Date();
+            const cancelled = await tx.loginTwoFactorChallenge.updateMany({
+                where: {
+                    userId, purpose: 'recovery_reset', consumedAt: null, expiresAt: { gt: now },
+                    ...(safeChallengeId ? { id: safeChallengeId } : {}),
+                },
+                data: { consumedAt: now },
+            });
+            return { cancelled, recipientEmail };
         });
-
+        if (outcome.denied) {
+            const { code, error } = outcome.denied;
+            return res.status(code).json({ error, stepUpRequired: code === 403, action: 'recovery_settings_change' });
+        }
+        const { cancelled, recipientEmail } = outcome;
         if (cancelled.count > 0) {
             await createRecoveryAuditLog(userId, 'recovery_reset_cancelled', req);
             await logActivityEvent({
@@ -3044,6 +3059,9 @@ router.post('/recovery/cancel-active', auth, requireStepUp('recovery_settings_ch
             cancelledChallenges: cancelled.count,
         });
     } catch (err) {
+        if (err instanceof VaultCryptographicConflict) {
+            return res.status(401).json({ error: 'Session expired. Please login again.' });
+        }
         logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }

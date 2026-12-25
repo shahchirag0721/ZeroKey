@@ -104,6 +104,12 @@ async function run(scenario, ...args) {
             const { runRecoveryReadback } = await import('../../frontend/scripts/fixtures/m02-recovery-readback.mjs');
             return runRecoveryReadback(tools);
         },
+        recoverycancel: async tools => {
+            const { runCancelledRecovery } = await import('../../frontend/scripts/fixtures/m02-recovery-cancel.mjs');
+            return runCancelledRecovery(tools);
+        },
+        cancelscope: tools => require('./fixtures/m02-recovery-cancel').cancelscope(tools),
+        canceloverlap: tools => require('./fixtures/m02-recovery-cancel').canceloverlap(tools),
         unlockconflict: tools => require('./fixtures/m02-unlock-conflict')(tools),
         wrapconflict: tools => require('./fixtures/m02-wrap-conflict')(tools),
         profileconflict: tools => require('./fixtures/m02-profile-conflict')(tools),
@@ -140,7 +146,7 @@ async function run(scenario, ...args) {
         };
         // PostgreSQL uses the default recovery verifier cost. The overlap
         // fixture can perform two real verifications inside one request.
-        const recoveryScenario = fixture === 'postgresql' && ['cancellation', 'inflight', 'wrapconflict', 'unlockconflict', 'recoveryreadback'].includes(scenario);
+        const recoveryScenario = fixture === 'postgresql' && ['cancellation', 'inflight', 'wrapconflict', 'unlockconflict', 'recoveryreadback', 'recoverycancel'].includes(scenario);
         const request = async (user, method, path, expected, body, inspectHeaders) => {
             const url = new URL(path, origin);
             assert.equal(url.origin, origin);

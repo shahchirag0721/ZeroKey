@@ -1,5 +1,9 @@
 # ZeroKey remediation tracker
 
+### M02 recovery cancellation integrity - 2026-12-25
+
+The [cancellation review](docs/security/zerokey-v2-milestone-02/RECOVERY_CANCELLATION.md) records two local fixes after `7b50366`. Invalid selectors could cancel all active recovery challenges. A session or grant retired during a request could still authorize cancellation. The handler now validates scope and checks current authorization under the account lock. SQLite and PostgreSQL verified both fixes. The Login integration also covered each ordering of reset and cancellation once. No automatic replay occurred. The isolated dependency graph reproduced the prior lock. Tooling advisories and browser, sanitizer and operational acceptance remain open. M02 stays ACTIVE / HOLD.
+
 ### M02 recovery and rotation consistency - 2026-12-25
 
 M01 **VERIFIED AND CLOSED**. M02 **ACTIVE / HOLD**. Cloud paused. M03 has not started. [Results](TEST_RESULTS.md#m02-recovery-and-rotation-consistency) and [scope and review](docs/security/zerokey-v2-milestone-02/RECOVERY_READBACK.md).

@@ -1,5 +1,9 @@
 # ZeroKey verification results
 
+## M02 recovery cancellation and Login reset ordering
+
+25 December 2026 IST. On local changes after `7b50366`, eight [disposable runs](docs/security/zerokey-v2-milestone-02/RECOVERY_CANCELLATION.md) produced 62 expected HTTP outcomes including denials. The 50 new observations cover targeted and account-wide cancellation, authorization changes and both reset orderings. The 12 affected-caller observations cover single-use step-up and Rust readback after a lost acknowledgement. All three PostgreSQL instances stopped. [Recorded results](docs/security/zerokey-v2-milestone-02/RECOVERY_CANCELLATION_RESULTS.json) separate the earlier failures. Ten syntax checks, the security audit regression and offline dependency checks passed. Real browser and native sanitizer execution remain pending. Cloud testing is paused and M02 stays ACTIVE / HOLD.
+
 ## M02 recovery and rotation consistency
 
 25 December 2026 IST, modified `bb58646`. [Steps and observations](docs/security/zerokey-v2-milestone-02/RECOVERY_READBACK.md) and [local evidence](docs/security/zerokey-v2-milestone-02/RECOVERY_READBACK_RESULTS.json).

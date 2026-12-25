@@ -43,14 +43,14 @@ async function storeStepUpGrant(tx, userId, sessionId, action, method) {
     return true;
 }
 
-async function evaluateStepUpGrant(req, action, { consume = false } = {}) {
+async function evaluateStepUpGrant(req, action, { consume = false, client = prisma } = {}) {
     const sessionId = String(req.user?.sessionId || '').trim();
     const userId = req.user?.user?.id;
     if (!sessionId || !userId) {
         return { ok: false, code: 401, reason: 'session_required', error: 'Session required.' };
     }
     const now = new Date();
-    const session = await prisma.userSession.findFirst({
+    const session = await client.userSession.findFirst({
         where: { id: sessionId, userId, revokedAt: null, expiresAt: { gt: now } },
         select: { id: true },
     });
@@ -68,7 +68,7 @@ async function evaluateStepUpGrant(req, action, { consume = false } = {}) {
         expiresAt: { gt: now },
     };
     const denial = { ok: false, code: 403, reason: 'step_up_required', error: 'Step-up authentication required.' };
-    const grant = await prisma.stepUpChallenge.findFirst({
+    const grant = await client.stepUpChallenge.findFirst({
         where: grantWhere,
         orderBy: { createdAt: 'desc' },
         select: { id: true, action: true, createdAt: true },
@@ -76,7 +76,7 @@ async function evaluateStepUpGrant(req, action, { consume = false } = {}) {
     if (!grant) return denial;
 
     if (consume) {
-        const result = await prisma.stepUpChallenge.deleteMany({ where: { id: grant.id, ...grantWhere } });
+        const result = await client.stepUpChallenge.deleteMany({ where: { id: grant.id, ...grantWhere } });
         if (result.count !== 1) return denial;
     }
     return { ok: true, code: 200, reason: '', stepUp: { at: grant.createdAt, method: grant.action.slice(prefix.length) } };
