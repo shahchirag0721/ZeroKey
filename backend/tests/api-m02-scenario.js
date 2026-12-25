@@ -123,6 +123,8 @@ async function run(scenario, ...args) {
         invites: tools => require('./fixtures/m02-invite-lifecycle')(tools),
         closed: tools => require('./fixtures/m02-closed-invites')(tools),
         passkeys: tools => require('./fixtures/m02-passkey-removal')({ ...tools, session }),
+        passkeysession: tools => require('./fixtures/m02-passkey-removal').passkeysession(tools),
+        passkeyhistory: tools => require('./fixtures/m02-passkey-removal').passkeyhistory(tools),
         organizations: tools => require('./fixtures/m02-organization-list')(tools),
         approvals: tools => require('./fixtures/m02-approval-lifecycle')(tools),
         retries: tools => require('./fixtures/m02-retry-lifecycle')(tools),

@@ -15,7 +15,7 @@ const { AccountIdentityConflict, createAccount, findAccountByEmail } = require('
 const auth = require('../middleware/auth');
 const { requireStepUp, storeStepUpGrant, evaluateStepUpGrant } = require('../middleware/stepUp');
 const { ADMIN_STEP_UP_ACTIONS } = require('../admin/adminStepUp');
-const { logActivityEvent, emitOutOfBandSecurityAlert } = require('../lib/activityLogger');
+const { logActivityEvent, persistActivityEvent, emitOutOfBandSecurityAlert } = require('../lib/activityLogger');
 const { toPositiveInt } = require('../lib/attemptLimiter');
 const { getAuthThrottle } = require('../lib/authThrottle');
 const {
@@ -1917,26 +1917,38 @@ router.delete('/passkeys/:passkeyId', auth, requireStepUp('remove_passkey'), asy
             return res.status(404).json({ error: 'Passkey not found.' });
         }
 
-        // Only the request that actually removed the credential may log success.
-        const removed = await prisma.userPasskey.deleteMany({
-            where: { id: passkeyId, userId, credentialId: existing.credentialId },
+        // Step-up has already consumed the one-use grant. Order the write
+        // against logout and rotation, then check the original session again.
+        const notify = await prisma.$transaction(async tx => {
+            await lockAccountCryptography(tx, userId);
+            const session = await tx.userSession.findFirst({
+                where: { id: String(req.user.sessionId || ''), userId, revokedAt: null, expiresAt: { gt: new Date() } },
+                select: { id: true },
+            });
+            if (!session) throw new AuthStateChangedError();
+            const removed = await tx.userPasskey.deleteMany({
+                where: { id: passkeyId, userId, credentialId: existing.credentialId },
+            });
+            if (removed.count !== 1) return null;
+            return persistActivityEvent({
+                prismaClient: tx,
+                userId,
+                category: 'security',
+                action: 'passkey_removed',
+                status: 'warning',
+                targetType: 'passkey',
+                targetId: existing.id,
+                targetLabel: existing.nickname || 'Passkey',
+                req,
+            });
         });
-        if (removed.count !== 1) {
-            return res.status(404).json({ error: 'Passkey not found.' });
-        }
-        await logActivityEvent({
-            userId,
-            category: 'security',
-            action: 'passkey_removed',
-            status: 'warning',
-            targetType: 'passkey',
-            targetId: existing.id,
-            targetLabel: existing.nickname || 'Passkey',
-            req,
-        });
-
+        if (!notify) return res.status(404).json({ error: 'Passkey not found.' });
+        notify();
         return res.json({ message: 'Passkey removed.' });
     } catch (err) {
+        if (err instanceof AuthStateChangedError || err instanceof VaultCryptographicConflict) {
+            return res.status(401).json({ error: 'Session expired. Please login again.' });
+        }
         logFailure('Authentication request');
         return res.status(500).json({ error: 'Server error' });
     }

@@ -1,5 +1,9 @@
 # ZeroKey remediation tracker
 
+### M02 passkey removal and worker dependencies - 2026-12-25
+
+[Q07 P1 local fixes](docs/security/zerokey-v2-milestone-02/PASSKEY_CONSISTENCY.md#q07-passkey-removal) on modified `c0456db` address removals after a session ended and success despite a missing history write. Both SQLite and PostgreSQL verified rejection of retired sessions and atomic rollback with a fresh grant required for retry. Independent source review found no blocker. The [Q08 website fixtures](docs/security/zerokey-v2-milestone-02/PASSKEY_CONSISTENCY.md#q08-website-worker-dependencies) now verify the main and worker import paths separately. The installed checkout Axios mismatch, Prisma tooling findings, browser and operational acceptance remain open. Cloud testing is paused. M02 stays ACTIVE / HOLD.
+
 ### M02 recovery cancellation integrity - 2026-12-25
 
 The [cancellation review](docs/security/zerokey-v2-milestone-02/RECOVERY_CANCELLATION.md) records two local fixes after `7b50366`. Invalid selectors could cancel all active recovery challenges. A session or grant retired during a request could still authorize cancellation. The handler now validates scope and checks current authorization under the account lock. SQLite and PostgreSQL verified both fixes. The Login integration also covered each ordering of reset and cancellation once. No automatic replay occurred. The isolated dependency graph reproduced the prior lock. Tooling advisories and browser, sanitizer and operational acceptance remain open. M02 stays ACTIVE / HOLD.

@@ -52,7 +52,7 @@ function main() {
     if (projected) {
         if (process.argv.length !== 4 || !['preferences', 'notices', 'ranges', 'deletion', 'cancellation', 'rollback', 'inflight', 'logout', 'rotation', 'devices',
             'admission', 'revokehistory', 'trust', 'competing', 'roster', 'activitywrites', 'activitywindow', 'inbox',
-            'invitehistory', 'invitedeadline', 'invitecancel', 'invitecommit', 'profilehistory', 'profileconflict', 'wrapconflict', 'unlockconflict', 'cancelscope', 'canceloverlap', 'invitescope'].includes(process.argv[3])) {
+            'invitehistory', 'invitedeadline', 'invitecancel', 'invitecommit', 'profilehistory', 'profileconflict', 'wrapconflict', 'unlockconflict', 'cancelscope', 'canceloverlap', 'passkeysession', 'passkeyhistory', 'invitescope'].includes(process.argv[3])) {
             throw new Error('Specify a reviewed projected API scenario.');
         }
         timeout = 60_000;

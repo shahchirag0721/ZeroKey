@@ -1,5 +1,9 @@
 # ZeroKey verification results
 
+## M02 passkey removal and website worker dependencies
+
+25 December 2026 IST. Local changes after `c0456db` produced 36 expected HTTP outcomes in six [disposable runs](docs/security/zerokey-v2-milestone-02/PASSKEY_CONSISTENCY.md). The 18 new observations cover session retirement and history rollback. The 18 affected-handler regression observations cover competing removal, single-use grants and isolation. The [results](docs/security/zerokey-v2-milestone-02/PASSKEY_CONSISTENCY_RESULTS.json) exclude the original failures. All three PostgreSQL instances stopped. Four dependency graph tests and two isolated website builds passed. All nine assets per build matched prior hashes. Seven syntax checks, the security audit regression and offline dependency checks passed. No real browser, runtime worker or sanitizer qualification was performed in this batch.
+
 ## M02 recovery cancellation and Login reset ordering
 
 25 December 2026 IST. On local changes after `7b50366`, eight [disposable runs](docs/security/zerokey-v2-milestone-02/RECOVERY_CANCELLATION.md) produced 62 expected HTTP outcomes including denials. The 50 new observations cover targeted and account-wide cancellation, authorization changes and both reset orderings. The 12 affected-caller observations cover single-use step-up and Rust readback after a lost acknowledgement. All three PostgreSQL instances stopped. [Recorded results](docs/security/zerokey-v2-milestone-02/RECOVERY_CANCELLATION_RESULTS.json) separate the earlier failures. Ten syntax checks, the security audit regression and offline dependency checks passed. Real browser and native sanitizer execution remain pending. Cloud testing is paused and M02 stays ACTIVE / HOLD.

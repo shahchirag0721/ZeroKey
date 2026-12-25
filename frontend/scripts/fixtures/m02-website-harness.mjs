@@ -8,6 +8,53 @@ import { Worker as NodeWorker } from 'node:worker_threads';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
+// Vite builds each worker as a separate Rollup graph. A main-entry plugin
+// cannot attest to a worker's dependencies, even when the build uses dedupe.
+export function clientDependencyGraphs(root, dependencies, client) {
+    const slash = path => path.replaceAll('\\', '/');
+    const modules = slash(join(dependencies, 'node_modules')) + '/';
+    const main = 'scripts/fixtures/m02-' + client + '-entry.mjs';
+    const expected = {
+        [main]: ['@noble/hashes', 'axios'],
+        'src/workers/argon2Worker.ts': ['@noble/hashes'],
+        'src/workers/vaultReadbackWorker.ts': [],
+    };
+    const graphs = new Map();
+    function plugin(worker) {
+        const names = new Set();
+        return {
+            name: 'm02-check-client-dependencies',
+            moduleParsed({ id, isEntry }) {
+                const path = slash(id).split('?', 1)[0];
+                if (isEntry) {
+                    const entry = Object.keys(expected).find(key => path === slash(join(root, key)));
+                    assert.ok(entry && worker === (entry !== main), 'Unexpected client entry');
+                    assert.ok(!graphs.has(entry), 'Duplicate client entry');
+                    graphs.set(entry, names);
+                }
+                if (!/\/node_modules\//i.test(path)) return;
+                const name = expected[main].find(key => path.startsWith(modules + key + '/'));
+                assert.ok(name && !/\/(?:node_modules|\.\.)\//i.test(path.slice(modules.length)),
+                    'Unexpected dependency location');
+                names.add(name);
+            },
+        };
+    }
+    return {
+        plugins: [plugin(false)],
+        workerPlugins: () => [plugin(true)],
+        receipt() {
+            const result = {};
+            for (const [entry, required] of Object.entries(expected)) {
+                assert.ok(graphs.has(entry), 'Missing graph for ' + entry);
+                result[entry] = [...graphs.get(entry)].sort();
+                assert.deepEqual(result[entry], required, 'Unexpected dependencies for ' + entry);
+            }
+            return result;
+        },
+    };
+}
+
 export async function buildWebsiteFixture(rust, client) {
     assert.ok(client === undefined || client === 'settings' || client === 'recovery');
     const root = await realpath(fileURLToPath(new URL('../../', import.meta.url)));
@@ -42,22 +89,12 @@ export async function buildWebsiteFixture(rust, client) {
     const modules = join(dependencies, 'node_modules').replaceAll('\\', '/') + '/';
     assert.ok(vite.replaceAll('\\', '/').startsWith(modules + 'vite/'));
     const { build } = await import(pathToFileURL(vite));
-    const loaded = new Set();
+    const graphs = client && clientDependencyGraphs(root, dependencies, client);
     await build({
         resolve: { alias: { '@': join(root, 'src') }, dedupe: ['axios', '@noble/hashes'] },
-        plugins: client ? [{
-            name: 'm02-check-client-dependencies',
-            moduleParsed({ id }) {
-                const path = id.replaceAll('\\', '/');
-                if (!path.includes('/node_modules/')) return;
-                assert.ok(path.startsWith(modules), 'Unexpected dependency location');
-                for (const name of ['axios', '@noble/hashes']) {
-                    if (path.startsWith(modules + name + '/')) loaded.add(name);
-                }
-            },
-        }] : [],
+        plugins: graphs?.plugins ?? [],
         root: dependencies, configFile: false, envFile: false, publicDir: false, logLevel: 'error',
-        worker: { format: 'es' },
+        worker: { format: 'es', plugins: graphs?.workerPlugins },
         define: { __ZEROKEY_RUST_VAULT_READBACK__: JSON.stringify(rust) },
         build: {
             outDir: output, emptyOutDir: false, modulePreload: false, assetsInlineLimit: 0,
@@ -68,7 +105,6 @@ export async function buildWebsiteFixture(rust, client) {
             },
         },
     });
-    if (client) assert.deepEqual([...loaded].sort(), ['@noble/hashes', 'axios']);
     const assets = await readdir(output, { recursive: true });
     const hashes = {};
     for (const path of assets.sort()) {
@@ -93,7 +129,8 @@ export async function buildWebsiteFixture(rust, client) {
         assert.doesNotMatch(await readFile(join(output, 'entry.mjs'), 'utf8'), /personal-vault-readback|websiteRustReadback|vaultReadbackWorker/);
     }
     const built = { rust, output, versions, hashes, wasm, worker };
-    if (!client) built.app = await import(pathToFileURL(join(output, 'entry.mjs')));
+    if (client) built.dependencyGraphs = graphs.receipt();
+    else built.app = await import(pathToFileURL(join(output, 'entry.mjs')));
     return built;
 }
 

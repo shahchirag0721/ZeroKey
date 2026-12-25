@@ -1,6 +1,6 @@
 # ZeroKey V2 — Unified Rust Architecture, Verification and Execution Roadmap
 
-**Revision 21 · 25 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
+**Revision 22 · 25 December 2026 IST.** The [milestone review](security/zerokey-v2-milestone-02/MILESTONE_REVIEW.md) updates the December 5 baseline. M02 remains ACTIVE / HOLD. Hosted testing is paused.
 
 **Seedha status:** M01 verified aur closed hai. M02 mein Shared Rust Core, staged WASM bindings aur Windows native workflows ka substantial implementation hai, lekin M02 abhi **ACTIVE / HOLD** hai. M03–M12 planned hain; unka complete implementation claim nahi hai. Production readiness **HOLD** hai.
 
@@ -633,6 +633,8 @@ M02 on modified `5e47e8c`. The [Settings and API checks](security/zerokey-v2-mil
 M02 on modified `bb58646`. The [recovery and rotation checks](security/zerokey-v2-milestone-02/RECOVERY_READBACK.md) exercise the Login recovery caller and compiled Rust worker against disposable SQLite and PostgreSQL. The API rechecks the profile before issuing a challenge or applying a credential change. Browser, dependency and operational acceptance remain open. M02 stays ACTIVE / HOLD.
 
 M02 on modified `7b50366`. The [cancellation checks](security/zerokey-v2-milestone-02/RECOVERY_CANCELLATION.md) cover scope validation and current authorization under the account lock. The compiled Login caller handled both reset orderings without replay. Rust verification ran separately in the shared recovery regression. Browser, native sanitizer, dependency and operational acceptance remain open. M02 stays ACTIVE / HOLD.
+
+M02 on modified `c0456db`. The [passkey and worker checks](security/zerokey-v2-milestone-02/PASSKEY_CONSISTENCY.md) confirm session revalidation and atomic removal history in local fixtures. Both website builds verified separate worker imports and reproduced the prior assets. Browser execution, native sanitizers, dependency review and operational acceptance remain open. M02 stays ACTIVE / HOLD.
 
 ### Ongoing update template
 

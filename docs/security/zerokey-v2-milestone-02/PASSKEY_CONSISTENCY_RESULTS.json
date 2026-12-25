@@ -1,0 +1,252 @@
+{
+  "base": "c0456dbe89237582ec8e2e851953893d808247c1",
+  "modified": true,
+  "dateIST": "2026-12-25",
+  "platform": "Windows x64",
+  "npm": "10.9.3",
+  "postgresql": "16.12",
+  "approvedPush": {
+    "parent": "7b503668eeaa318622ccd6ba43f333105f1644bd",
+    "m02": "c0456dbe89237582ec8e2e851953893d808247c1",
+    "main": "a54913591db6adae400fb5f35ab6ba540c37b7ef",
+    "files": 17,
+    "tree": "a26443a2b6873ca4249e1943ce9d142cc21f6519",
+    "fastForward": true
+  },
+  "scope": "Local disposable HTTP fixtures with synthetic passkey rows. Existing passkey removal tests were rerun only because the handler changed. Controlled operation ordering. No WebAuthn ceremony.",
+  "excluded": [
+    "Before the change SQLite removals after logout, rotation and expiry each returned 200 and wrote a removal record.",
+    "SQLite with simulated history write failure returned 200 instead of rolling back with 500."
+  ],
+  "matrixHttpCalls": 36,
+  "newScenarioHttpCalls": 18,
+  "affectedRegressionHttpCalls": 18,
+  "runs": [
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "passkeysession",
+      "calls": 5,
+      "blocked": 0,
+      "staleSessionsDenied": 3,
+      "passkeysPreserved": 3,
+      "removalEvents": 0
+    },
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "passkeyhistory",
+      "calls": 4,
+      "blocked": 0,
+      "failureRolledBack": true,
+      "reusedGrantDenied": 2,
+      "removed": 1,
+      "removalEvents": 1
+    },
+    {
+      "dir": ".",
+      "node": "22.18.0",
+      "prisma": "7.4.2",
+      "fixture": "sqlite",
+      "scenario": "passkeys",
+      "calls": 9,
+      "blocked": 0,
+      "sessions": 2,
+      "removed": 1,
+      "removalEvents": 1,
+      "foreignPreserved": 1
+    },
+    {
+      "dir": "runtime/m02-api-runtime-Y3w4xJ",
+      "node": "24.23.0",
+      "prisma": "7.10.1",
+      "pg": "8.23.1",
+      "postgresqlScratch": "m02-pg-api-795e259716704fe39089628f0d0dc5b9",
+      "fixture": "postgresql",
+      "scenario": "passkeysession",
+      "calls": 5,
+      "blocked": 0,
+      "staleSessionsDenied": 3,
+      "passkeysPreserved": 3,
+      "removalEvents": 0
+    },
+    {
+      "dir": "runtime/m02-api-runtime-Y3w4xJ",
+      "node": "24.23.0",
+      "prisma": "7.10.1",
+      "pg": "8.23.1",
+      "postgresqlScratch": "m02-pg-api-35284ad27b3b48b7ac1fcd3f3e83926b",
+      "fixture": "postgresql",
+      "scenario": "passkeyhistory",
+      "calls": 4,
+      "blocked": 0,
+      "failureRolledBack": true,
+      "reusedGrantDenied": 2,
+      "removed": 1,
+      "removalEvents": 1
+    },
+    {
+      "dir": "runtime/m02-api-runtime-Y3w4xJ",
+      "node": "24.23.0",
+      "prisma": "7.10.1",
+      "pg": "8.23.1",
+      "postgresqlScratch": "m02-pg-api-6997941af74b45ada1351f669bab7485",
+      "fixture": "postgresql",
+      "scenario": "passkeys",
+      "calls": 9,
+      "blocked": 0,
+      "sessions": 2,
+      "removed": 1,
+      "removalEvents": 1,
+      "foreignPreserved": 1
+    }
+  ],
+  "aligned": {
+    "dir": "runtime/m02-api-runtime-Y3w4xJ",
+    "node": "24.23.0",
+    "sourceFiles": 129,
+    "sourceSHA256": "dd87f5bea0f62c07e101ab66460fd85bb84094845bca4182b96af2b212223fd3",
+    "prisma": "7.10.1",
+    "runtimeLockSHA256": "e9af4e0eac027789828b998447481812cfba6225069ad4f5867deeb8713223a3",
+    "packages": 95,
+    "postgresOnly": true,
+    "generatedOnly": {
+      "generatedClients": 1,
+      "runtimeUtils": "7.10.1",
+      "callers": 3
+    },
+    "pg": "8.23.1",
+    "binarySHA256": "1a86b01b32f129527aaf4226c334a8f75a0d318fd021c9f05112f3b8bac08c25",
+    "manifestSHA256": "00146f69064675e040398cba36c8dae90d77df1d361310ecf1f670e9722b24ea",
+    "lockSHA256": "e9af4e0eac027789828b998447481812cfba6225069ad4f5867deeb8713223a3"
+  },
+  "frontend": {
+    "dir": "runtime/m02-settings-deps-e4eb345e820f5a18",
+    "builds": [
+      {
+        "rust": true,
+        "output": "m02-website-profile-3ZaPpK",
+        "versions": {
+          "vite": "7.3.8",
+          "esbuild": "0.27.2",
+          "@noble/hashes": "2.0.1",
+          "axios": "1.23.0"
+        },
+        "hashes": {
+          "argon2Worker-CE7CdPKd.js": "66606ef07400f26ac93857010651ade0ea3a37d3dac9129da1b6d3107077d952",
+          "m02-settings-entry-CXf39PRn.mjs": "1f3dff88ef636861c026762093f55369ce3617e98983b93c8dc51edef576bf0c",
+          "no-simd-ByNQZFmN.wasm": "1f16d8de5a6d8a3a4fad5885c4784f57713d3626fd7d55f852fd79ecadbc4f8e",
+          "openPgpArgon2id-CnxGBrnr.js": "525f8c426f0211480e711840d756cacaaa2a494b2819acfa509346885bef635b",
+          "personal-vault-readback-k1rVmGZv.wasm": "749652d5faa0f640927f53a93a4c4a9adb1343ac613f95ab34cb4513c8e134f1",
+          "simd-D3K7xn2B.wasm": "50647e10fc8e0adba4f60726f3f0d77db0e3c73516b05a83ad10390b3a8b4b0e",
+          "vaultReadbackWorker-6tzpAuk6.js": "5deccd8aefcbef54e9468da1573753019c02efa299eaa3d2e533aa63de8ff609",
+          "websiteRustReadback-B0mMvHYm.mjs": "8d4218c576f9f4d885636c64aa2669b703d2f0d24d75e367233d052f2dc06777",
+          "entry.mjs": "4462b4215dc02490535d06e4e1386d66085d65a01909a1939d3b02938226cede"
+        },
+        "wasm": "personal-vault-readback-k1rVmGZv.wasm",
+        "worker": "vaultReadbackWorker-6tzpAuk6.js",
+        "dependencyGraphs": {
+          "scripts/fixtures/m02-settings-entry.mjs": [
+            "@noble/hashes",
+            "axios"
+          ],
+          "src/workers/argon2Worker.ts": [
+            "@noble/hashes"
+          ],
+          "src/workers/vaultReadbackWorker.ts": []
+        },
+        "matchesBaseline": "SETTINGS_READBACK_RESULTS.json"
+      },
+      {
+        "rust": true,
+        "output": "m02-website-profile-sNRDqi",
+        "versions": {
+          "vite": "7.3.8",
+          "esbuild": "0.27.2",
+          "@noble/hashes": "2.0.1",
+          "axios": "1.23.0"
+        },
+        "hashes": {
+          "argon2Worker-CE7CdPKd.js": "66606ef07400f26ac93857010651ade0ea3a37d3dac9129da1b6d3107077d952",
+          "m02-recovery-entry-UQO8CiM6.mjs": "142e1aaed0a56d768e3347f302857b0f46831408638d23dc03337d907c7c3d29",
+          "no-simd-ByNQZFmN.wasm": "1f16d8de5a6d8a3a4fad5885c4784f57713d3626fd7d55f852fd79ecadbc4f8e",
+          "openPgpArgon2id-CnxGBrnr.js": "525f8c426f0211480e711840d756cacaaa2a494b2819acfa509346885bef635b",
+          "personal-vault-readback-k1rVmGZv.wasm": "749652d5faa0f640927f53a93a4c4a9adb1343ac613f95ab34cb4513c8e134f1",
+          "simd-D3K7xn2B.wasm": "50647e10fc8e0adba4f60726f3f0d77db0e3c73516b05a83ad10390b3a8b4b0e",
+          "vaultReadbackWorker-6tzpAuk6.js": "5deccd8aefcbef54e9468da1573753019c02efa299eaa3d2e533aa63de8ff609",
+          "websiteRustReadback-BmtwafbG.mjs": "eea7325d4ca85e8adf971a7061da17fe8ff62f9858c041fdfa044e1b5083a1ff",
+          "entry.mjs": "0bf8867abbe47db4f31464b4a19fc608269db1242115a5fed4901b742de2b80f"
+        },
+        "wasm": "personal-vault-readback-k1rVmGZv.wasm",
+        "worker": "vaultReadbackWorker-6tzpAuk6.js",
+        "dependencyGraphs": {
+          "scripts/fixtures/m02-recovery-entry.mjs": [
+            "@noble/hashes",
+            "axios"
+          ],
+          "src/workers/argon2Worker.ts": [
+            "@noble/hashes"
+          ],
+          "src/workers/vaultReadbackWorker.ts": []
+        },
+        "matchesBaseline": "RECOVERY_READBACK_RESULTS.json"
+      }
+    ],
+    "manifestSHA256": "6da34201481ef2f5c2bcbc012098a13742226fd31e28d4abc7840d9e7deadd0e",
+    "lockSHA256": "e4eb345e820f5a1871121d3332a51834aae8e81a52df78117e9c9f593fd3d567",
+    "installedVersionsMatched": 532,
+    "checkoutAxios": "1.21.1"
+  },
+  "checks": {
+    "syntax": 7,
+    "securityAuditRegression": "passed",
+    "alignedNpmCiOffline": "passed",
+    "alignedNpmLsOffline": "passed",
+    "postgresqlShutdownChecks": 3,
+    "dependencyGraphUnitTests": 4,
+    "clientBuilds": 2,
+    "sourceReview": "independent passkey handler and fixture review found no blocking issue",
+    "newAdvisoryScan": false,
+    "cloud": false,
+    "browser": false,
+    "externalAlertDelivery": false,
+    "nativeSanitizers": false,
+    "workerRuntime": false,
+    "load": false,
+    "releasePackage": false
+  },
+  "patchFiles": [
+    {
+      "path": "backend/routes/auth.js",
+      "sha256": "debcdcd23407fd1398dbb5ad7b062236cf4df993808b1d19e243c06dbd797b6f"
+    },
+    {
+      "path": "backend/scripts/run-disposable-sqlite.js",
+      "sha256": "95f2bf68957a852dc831895f078d6904082cd01e0a3b25cbc499340688aee366"
+    },
+    {
+      "path": "backend/tests/api-m02-scenario.js",
+      "sha256": "16b51d74d111ce2925722b9567fd9ecc34372cc46f5f0bac9af97068efee6c50"
+    },
+    {
+      "path": "backend/tests/fixtures/m02-passkey-removal.js",
+      "sha256": "9dc053916a47a233679c31bea7d6336c719fc02e17359d440e54df03a4902122"
+    },
+    {
+      "path": "backend/tests/secret-rotation-postgresql-check.js",
+      "sha256": "279dcff91628b15bd2a21672ff872594c4334dcaa1dc00dfeb86775a2fdcc445"
+    },
+    {
+      "path": "frontend/scripts/fixtures/m02-website-dependencies.test.mjs",
+      "sha256": "3d10aa2a9158cc792a4d3ce083433d8f7d3b6bcb6be207c0a0b010f03977d1b8"
+    },
+    {
+      "path": "frontend/scripts/fixtures/m02-website-harness.mjs",
+      "sha256": "1d1a09a61908a024bdf5dd32bbeafd59dbc7986c79133ec5e6758815270d602c"
+    }
+  ]
+}
